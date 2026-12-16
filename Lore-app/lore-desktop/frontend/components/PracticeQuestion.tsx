@@ -41,7 +41,7 @@ export function PracticeQuestion({
   completed?: boolean;
 }) {
   const {value, draft, result, conflict, dirty, writingDraft, busy, status, error, saving, awaitingSubmission,
-    change, save, adoptRemote, overwriteRemote, setBusy, setError, setResult} = usePracticeDraft({
+    change, save, pendingLock, lockPrediction, adoptRemote, overwriteRemote, setBusy, setError, setResult} = usePracticeDraft({
     slug, nodeId, workspace, version, question: item.id, remoteDraft, remoteResult, outdated,
   });
 
@@ -126,7 +126,7 @@ export function PracticeQuestion({
           <span className="whitespace-pre-wrap break-words">{option}</span>
         </label>)}
       </div> : prediction ? <div className="grid min-w-0 gap-4">
-        <PredictionField label="1. 预测结果" value={prediction.prediction} disabled={prediction.locked}
+        <PredictionField label="1. 预测结果" value={prediction.prediction} disabled={prediction.locked || pendingLock}
           onChange={text => change(text ? JSON.stringify({...prediction, prediction: text}) : "")}/>
         {prediction.locked ? <>
           <p role="status" className="flex items-center gap-2 text-sm text-[var(--link)]"><CheckCircle2 size={16}/>预测已锁定</p>
@@ -136,8 +136,9 @@ export function PracticeQuestion({
             <PredictionField label="3. 对照与解释" value={prediction.comparison}
               onChange={text => change(JSON.stringify({...prediction, comparison: text}))}/>
           </div>
-        </> : <Action tone="subtle" className="justify-self-start" busy={busy} disabled={!!conflict || outdated || !prediction.prediction.trim()}
-          onClick={() => void save(false, draft, JSON.stringify({...prediction, locked: true}))}>
+        </> : <Action tone="subtle" className="justify-self-start" busy={pendingLock || (busy && !writingDraft)}
+          data-practice-command disabled={!!conflict || outdated || !prediction.prediction.trim()}
+          onClick={() => lockPrediction(JSON.stringify({...prediction, locked: true}))}>
           <LockKeyhole size={16} aria-hidden="true"/>锁定预测
         </Action>}
       </div> : <label className="grid gap-2 text-sm font-medium">

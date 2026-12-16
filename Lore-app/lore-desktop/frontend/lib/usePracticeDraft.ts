@@ -65,9 +65,20 @@ export function usePracticeDraft({
   const saving = useRef(false);
   const flushRef = useRef<(() => void) | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingLock, setPendingLock] = useState<string>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const operation = useRef<string | null>(recovered?.operation ?? null);
+  useEffect(() => {
+    if (!pendingLock) return;
+    if (conflict || outdated) {
+      setPendingLock(undefined);
+      return;
+    }
+    if (busy || saving.current || remoteDraft.revision > draft.revision) return;
+    setPendingLock(undefined);
+    void save(false, draft, pendingLock);
+  });
   useEffect(() => {
     if (recovery?.operation && recovery.operation === remoteResult?.operation &&
         readRecovery(recoveryKey)?.operation === recovery.operation) writeRecovery(recoveryKey, null);
@@ -201,5 +212,6 @@ export function usePracticeDraft({
 
   return {value, draft, result, conflict, dirty, writingDraft, busy, status, error, saving,
     awaitingSubmission: !!operation.current,
-    change, save, adoptRemote, overwriteRemote, setBusy, setError, setResult};
+    change, save, pendingLock: pendingLock !== undefined, lockPrediction: setPendingLock,
+    adoptRemote, overwriteRemote, setBusy, setError, setResult};
 }

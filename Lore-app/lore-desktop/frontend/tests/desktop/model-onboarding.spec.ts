@@ -367,8 +367,18 @@ test("answer sheet keeps question types, locks predictions and reveals feedback 
   await expect(prediction.locator("pre")).toHaveText("13 / 5");
   await expect(prediction.getByText("整数商是 2。")).toBeHidden();
   await expect(prediction.getByLabel("2. 实测结果")).toBeHidden();
+  let releaseAutosave = () => {};
+  const allowAutosave = new Promise<void>(resolve => {releaseAutosave = resolve;});
+  const autosaveRequested = page.waitForRequest(request => request.url().endsWith("/practice-draft"));
+  await page.route("**/practice-draft", async route => {
+    await allowAutosave;
+    await route.continue();
+  }, {times: 1});
   await prediction.getByLabel("1. 预测结果").fill("我预测会显示 2");
+  await autosaveRequested;
   await prediction.getByRole("button", {name: "锁定预测"}).click();
+  releaseAutosave();
+  await expect(prediction.getByText("预测已锁定", {exact: true})).toBeVisible();
   await expect(prediction.getByLabel("1. 预测结果")).toBeDisabled();
   await page.reload();
   await expect(prediction).toBeVisible();
