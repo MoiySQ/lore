@@ -135,12 +135,23 @@ jobs:
           python -m venv backend/.venv
           backend/.venv/Scripts/python.exe -m pip install --require-hashes -r backend/requirements.lock.txt
       - name: Prepare Rust MSVC
+        id: rust
         shell: pwsh
         run: |
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain installation failed' }
           rustup default stable
           if ($LASTEXITCODE -ne 0) { throw 'Failed to select the stable Rust toolchain' }
+          "version=$((rustc --version).Split(' ')[1])" >> $env:GITHUB_OUTPUT
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            Lore-app/lore-desktop/desktop/src-tauri/target
+          key: ${{ runner.os }}-${{ runner.arch }}-lore-rust-${{ steps.rust.outputs.version }}-${{ hashFiles('Lore-app/lore-desktop/desktop/src-tauri/Cargo.lock') }}
       - name: Prepare Inno Setup
         shell: pwsh
         run: |
@@ -154,10 +165,18 @@ jobs:
           if ($setup.ExitCode -ne 0) { throw "Inno Setup exited with $($setup.ExitCode)" }
           "LORE_ISCC=$(Join-Path $compilerDir 'ISCC.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm run pack --prefix desktop
-      - run: node desktop/tests/installer-smoke.cjs
-      - name: Source Tauri smoke
-        run: node desktop/tests/smoke.cjs
-      - run: node desktop/tests/smoke.cjs --release
+      - name: Save Rust build cache
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            Lore-app/lore-desktop/desktop/src-tauri/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Test the installed, source, and portable Tauri application
+        shell: pwsh
+        run: ./desktop/tests/windows-ci.ps1
       - name: Stage release installer
         if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
