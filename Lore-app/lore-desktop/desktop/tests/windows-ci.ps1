@@ -29,8 +29,13 @@ if ($SettingsFile) {
             if (Test-IsAdministrator) {
                 throw 'The WebView2 checks require a standard Windows process token.'
             }
-            $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
-            $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+            $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+            $profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$($identity.User.Value)"
+            $profile = Get-ItemPropertyValue -LiteralPath $profileKey -Name ProfileImagePath
+            $env:USERPROFILE = [Environment]::ExpandEnvironmentVariables($profile)
+            $env:LOCALAPPDATA = Join-Path $env:USERPROFILE 'AppData/Local'
+            $env:APPDATA = Join-Path $env:USERPROFILE 'AppData/Roaming'
+            $env:TEMP = Join-Path (Split-Path -Parent $SettingsFile) 'Temp'
             $env:TMP = $env:TEMP
             New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
             $env:LORE_RELEASE_DIR = $settings.ReleaseDirectory
@@ -56,14 +61,13 @@ if ($env:GITHUB_ACTIONS -ne 'true') {
 # Hosted images can keep an administrator token even for a limited scheduled
 # task. Build as the runner, then run smoke checks as a fresh standard user.
 $project = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$sourceExecutable = & $node -e 'console.log(require("./desktop/build.cjs").prepareSource())' |
-    Select-Object -Last 1
-if ($LASTEXITCODE -ne 0 -or !$sourceExecutable -or !(Test-Path -LiteralPath $sourceExecutable -PathType Leaf)) {
-    throw 'Source runtime build failed.'
-}
 $release = $env:LORE_RELEASE_DIR
 if (!$release) { $release = Join-Path $project 'desktop/release' }
 $scratch = [IO.Directory]::CreateTempSubdirectory('lore-ci-').FullName
+$sourceExecutable = Join-Path $scratch 'Lore.exe'
+Copy-Item -LiteralPath (Join-Path $release 'Lore/Lore.exe') -Destination $sourceExecutable
+& $node -e 'require("./desktop/build.cjs").buildFrontend(".next-desktop")'
+if ($LASTEXITCODE -ne 0) { throw 'Source frontend build failed.' }
 $settings = @{
     Node = $node
     ReleaseDirectory = $release
@@ -83,7 +87,6 @@ try {
     $acl = @(
         @{ Path = $project; Access = '(OI)(CI)RX' },
         @{ Path = $release; Access = '(OI)(CI)RX' },
-        @{ Path = $sourceExecutable; Access = 'RX' },
         @{ Path = (Join-Path $project 'frontend/.next-desktop'); Access = '(OI)(CI)M' },
         @{ Path = $scratch; Access = '(OI)(CI)M' }
     )
@@ -93,7 +96,7 @@ try {
     }
     $credential = [PSCredential]::new("$env:COMPUTERNAME\$name", $password)
     $arguments = '-NoProfile -NonInteractive -File "{0}" -SettingsFile "{1}"' -f $PSCommandPath, $settingsFile
-    $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $project -WindowStyle Hidden -PassThru -Wait
+    $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -Credential $credential -LoadUserProfile -UseNewEnvironment -WorkingDirectory $project -WindowStyle Hidden -PassThru -Wait
     if (Test-Path -LiteralPath $settings.Log) {
         Get-Content -LiteralPath $settings.Log
     }

@@ -40,7 +40,7 @@ export function PracticeQuestion({
   onComplete?: (operation: string, checked: number[]) => Promise<void>;
   completed?: boolean;
 }) {
-  const {value, draft, result, conflict, dirty, writingDraft, busy, status, error, saving, awaitingSubmission,
+  const {value, result, conflict, dirty, writingDraft, busy, status, error, saving, awaitingSubmission,
     change, save, pendingLock, lockPrediction, adoptRemote, overwriteRemote, setBusy, setError, setResult} = usePracticeDraft({
     slug, nodeId, workspace, version, question: item.id, remoteDraft, remoteResult, outdated,
   });
