@@ -16,6 +16,8 @@
 AppId=StudyMate.Desktop
 AppName=Lore
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
+VersionInfoTextVersion={#AppVersion}
 AppPublisher=Lore
 DefaultDirName={localappdata}\Programs\Lore
 DefaultGroupName=Lore

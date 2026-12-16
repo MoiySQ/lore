@@ -1,6 +1,6 @@
 [package]
 name = "lore-desktop"
-version = "0.1.0"
+version = "1.26.1217"
 edition = "2024"
 
 [[bin]]
