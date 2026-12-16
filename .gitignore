@@ -9,3 +9,6 @@ __pycache__/
 .env
 .env.*
 !.env.example
+
+# Local data from checkouts that used the previous project directory.
+/StudyMate-app/

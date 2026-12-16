@@ -1,2 +1,2 @@
 @echo off
-call "%~dp0StudyMate-app\studymate-desktop\start-desktop.cmd"
+call "%~dp0Lore-app\lore-desktop\start-desktop.cmd"

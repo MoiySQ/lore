@@ -1,7 +1,0 @@
-{
-  "productName": "Lore",
-  "version": "0.1.0",
-  "identifier": "com.studymate.desktop",
-  "app": { "windows": [] },
-  "bundle": { "active": false }
-}

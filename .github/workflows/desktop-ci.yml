@@ -5,15 +5,15 @@ on:
     branches: [main]
     tags: ['v*']
     paths:
-      - 'StudyMate-app/studymate-desktop/**'
-      - 'StudyMate-app/preset/skills/**'
-      - 'StudyMate-app/templates/**'
+      - 'Lore-app/lore-desktop/**'
+      - 'Lore-app/preset/skills/**'
+      - 'Lore-app/templates/**'
       - '.github/workflows/desktop-ci.yml'
   pull_request:
     paths:
-      - 'StudyMate-app/studymate-desktop/**'
-      - 'StudyMate-app/preset/skills/**'
-      - 'StudyMate-app/templates/**'
+      - 'Lore-app/lore-desktop/**'
+      - 'Lore-app/preset/skills/**'
+      - 'Lore-app/templates/**'
       - '.github/workflows/desktop-ci.yml'
   workflow_dispatch:
 
@@ -43,62 +43,62 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: |
-            StudyMate-app/studymate-desktop/frontend/package-lock.json
-            StudyMate-app/studymate-desktop/engine-node/package-lock.json
+            Lore-app/lore-desktop/frontend/package-lock.json
+            Lore-app/lore-desktop/engine-node/package-lock.json
 
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
           cache: pip
           cache-dependency-path: |
-            StudyMate-app/studymate-desktop/backend/requirements.lock.txt
-            StudyMate-app/studymate-desktop/backend/requirements-dev.lock.txt
+            Lore-app/lore-desktop/backend/requirements.lock.txt
+            Lore-app/lore-desktop/backend/requirements-dev.lock.txt
 
       - name: Set up engine-node
-        working-directory: StudyMate-app/studymate-desktop/engine-node
+        working-directory: Lore-app/lore-desktop/engine-node
         run: |
           node setup.mjs
           node --test "tests/*.test.mjs"
 
       - name: Install frontend dependencies
-        working-directory: StudyMate-app/studymate-desktop/frontend
+        working-directory: Lore-app/lore-desktop/frontend
         run: npm ci
 
       - name: Install backend dependencies
-        working-directory: StudyMate-app/studymate-desktop/backend
+        working-directory: Lore-app/lore-desktop/backend
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
           .venv/bin/python -m pip install --require-hashes -r requirements-dev.lock.txt
 
       - name: Backend tests and syntax check
-        working-directory: StudyMate-app/studymate-desktop/backend
+        working-directory: Lore-app/lore-desktop/backend
         run: |
           .venv/bin/python -m pytest tests
           .venv/bin/python -m compileall app
 
       - name: Frontend strict unused declarations
-        working-directory: StudyMate-app/studymate-desktop/frontend
+        working-directory: Lore-app/lore-desktop/frontend
         run: npx tsc --noEmit --incremental false --noUnusedLocals --noUnusedParameters
 
       - name: Frontend lint
-        working-directory: StudyMate-app/studymate-desktop/frontend
+        working-directory: Lore-app/lore-desktop/frontend
         run: npm run lint
 
       - name: Frontend component tests
-        working-directory: StudyMate-app/studymate-desktop/frontend
+        working-directory: Lore-app/lore-desktop/frontend
         run: npm run test:component
 
       - name: Frontend production build
-        working-directory: StudyMate-app/studymate-desktop/frontend
+        working-directory: Lore-app/lore-desktop/frontend
         run: npm run build
 
       - name: Install Playwright Chromium
-        working-directory: StudyMate-app/studymate-desktop/frontend
+        working-directory: Lore-app/lore-desktop/frontend
         run: npx playwright install --with-deps chromium
 
       - name: E2E smoke
-        working-directory: StudyMate-app/studymate-desktop/frontend
+        working-directory: Lore-app/lore-desktop/frontend
         run: npm run test:e2e:desktop
 
       - name: Upload E2E failure artifacts
@@ -106,7 +106,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: desktop-e2e-results-${{ github.run_attempt }}
-          path: StudyMate-app/studymate-desktop/frontend/test-results/
+          path: Lore-app/lore-desktop/frontend/test-results/
           if-no-files-found: ignore
           retention-days: 7
 
@@ -117,7 +117,7 @@ jobs:
     timeout-minutes: 35
     defaults:
       run:
-        working-directory: StudyMate-app/studymate-desktop
+        working-directory: Lore-app/lore-desktop
     steps:
       - uses: actions/checkout@v7
         with:
@@ -130,7 +130,7 @@ jobs:
           python-version: '3.13'
       - run: npm ci --prefix frontend
       - run: node setup.mjs
-        working-directory: StudyMate-app/studymate-desktop/engine-node
+        working-directory: Lore-app/lore-desktop/engine-node
       - run: |
           python -m venv backend/.venv
           backend/.venv/Scripts/python.exe -m pip install --require-hashes -r backend/requirements.lock.txt
@@ -152,7 +152,7 @@ jobs:
           }
           $setup = Start-Process -FilePath $compilerSetup -ArgumentList @('/PORTABLE=1', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $compilerDir + '"')) -WindowStyle Hidden -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Inno Setup exited with $($setup.ExitCode)" }
-          "STUDYMATE_ISCC=$(Join-Path $compilerDir 'ISCC.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "LORE_ISCC=$(Join-Path $compilerDir 'ISCC.exe')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: npm run pack --prefix desktop
       - run: node desktop/tests/installer-smoke.cjs
       - name: Source Tauri smoke
@@ -163,7 +163,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: StudyMate-app/studymate-desktop/desktop/release/StudyMate-Setup.exe
+          path: Lore-app/lore-desktop/desktop/release/Lore-Setup.exe
           if-no-files-found: error
 
   publish:
@@ -183,5 +183,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" release/StudyMate-Setup.exe \
+          gh release create "$RELEASE_TAG" release/Lore-Setup.exe \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
