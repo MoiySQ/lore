@@ -7,7 +7,7 @@
 
 ## 工程目录
 
-- `StudyMate-app/studymate-desktop/desktop/`：Electron 主进程和打包脚本。
+- `StudyMate-app/studymate-desktop/desktop/`：Tauri 桌面壳和 Windows 打包脚本。
 - `StudyMate-app/studymate-desktop/backend/`：本机 Python 服务及测试。
 - `StudyMate-app/studymate-desktop/frontend/`：桌面界面及测试。
 - `StudyMate-app/studymate-desktop/engine-node/`：上游引擎依赖及 CLI。

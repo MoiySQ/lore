@@ -61,7 +61,7 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
   const onProgress = useCallback((id: string, value: QuestionProgress) => {
     setProgress(previous => previous[id]?.draft === value.draft && previous[id]?.submitted === value.submitted
       ? previous : {...previous, [id]: value});
-  }, []);
+  }, [setProgress]);
 
   useEffect(() => {
     let active = true;

@@ -3,14 +3,15 @@
 ## 启动
 
 在 Windows 上双击仓库根目录 `启动桌面版.cmd`，也可以运行本目录的 `start-desktop.cmd`。
-Electron 自动启动本机服务；退出窗口后服务一并停止。
+Tauri 通过系统 WebView2 显示界面，并管理 Next.js 和 FastAPI 本机服务。退出应用后服务会一并停止。
 源码运行使用 `data/`。把整个发布目录复制到另一台电脑后，直接启动 `StudyMate.exe`，
 学习数据和启动日志会写入 `%LOCALAPPDATA%/StudyMate/`。仓库启动器会继续使用现有的
 开发目录学习数据。需要指定其他已有数据目录时，在启动前设置 `STUDYMATE_DATA_DIR`。
 
 ## 安装与打包
 
-使用 Node 24、Python 3.13 和 Inno Setup 6.7，在本目录运行：
+使用 Node 24、Python 3.13、Rust stable（MSVC）、Visual Studio C++ Build Tools 和 Inno Setup 6.7。
+构建与运行要求见 [Tauri Windows 环境](https://v2.tauri.app/start/prerequisites/)。在本目录运行：
 
 ```powershell
 python -m venv backend/.venv
@@ -18,15 +19,16 @@ backend/.venv/Scripts/python.exe -m pip install --require-hashes -r backend/requ
 npm.cmd ci --prefix engine-node
 node engine-node/setup.mjs
 npm.cmd ci --prefix frontend
-npm.cmd ci --prefix desktop
 winget install --id JRSoftware.InnoSetup -e
 npm.cmd run pack --prefix desktop
 ```
 
 双击 `desktop/release/StudyMate-Setup.exe` 启动安装向导。可选安装目录和桌面快捷方式，
-默认安装到当前用户的应用目录，并在开始菜单中创建入口。学习数据存放在独立的 `%LOCALAPPDATA%/StudyMate/`，卸载后可继续用于重装。
-发布版自带界面、Python 运行时、Node 和课件引擎。安装包以单线程、8 MiB 字典压缩。
-可用 `STUDYMATE_ISCC` 指定 Inno Setup 编译器的完整路径。
+默认安装到当前用户的应用目录，并在开始菜单中创建 Lore 入口。学习数据存放在独立的 `%LOCALAPPDATA%/StudyMate/`，卸载后可继续用于重装。
+发布版自带界面、Python、Node 和课件引擎。安装程序在缺少 WebView2 时通过 Microsoft 引导程序联网安装；免安装版需要系统已有 WebView2。
+升级沿用上一代安装标识和学习数据目录。首次启动会尝试导入旧浏览器的本地存储。
+安装包以单线程、8 MiB 字典压缩。
+可用 `STUDYMATE_ISCC` 指定 Inno Setup 编译器，用 `STUDYMATE_CARGO` 指定 cargo，用 `STUDYMATE_WEBVIEW2_BOOTSTRAPPER` 提供已下载的 Microsoft 引导程序。
 向导使用 Inno Setup 6.7.3 随附源码中的简体中文社区译本，译本原样保存在 `desktop/installer-languages/`。
 需要单独构建免安装目录时，运行 `npm.cmd run pack --prefix desktop -- --portable`。
 免安装目录为 `desktop/release/StudyMate/`，复制时须保留其中的 `resources/`。
@@ -36,7 +38,7 @@ npm.cmd run pack --prefix desktop
 
 运行 `node desktop/tests/packaged-smoke.cjs` 可以从包含中文和空格的临时路径验证发布目录，
 同时测量服务启动和课程详情接口耗时。
-在尚未注册安装 StudyMate 的 Windows 测试用户下运行 `node desktop/tests/installer-smoke.cjs`，
+在尚未注册安装 Lore 或旧版 StudyMate 的 Windows 测试用户下运行 `node desktop/tests/installer-smoke.cjs`，
 可验证中文安装、已安装运行时和卸载。
 
 ## 验证
@@ -102,7 +104,7 @@ Playwright Chromium。测试端口为 8291 和 3811，不占用桌面应用端�
 
 ### 源码与发布版验证
 
-- 源码 Electron 冒烟运行 `node desktop/tests/smoke.cjs`。发布版运行
+- 源码 Tauri 冒烟运行 `node desktop/tests/smoke.cjs`。发布版运行
   `node desktop/tests/packaged-smoke.cjs` 和 `node desktop/tests/smoke.cjs --release`。
   可为打包和两条发布版检查设置同一个 `STUDYMATE_RELEASE_DIR`，将验证包写入独立目录。
 - 前端额外检查使用 `npx.cmd tsc --noEmit --incremental false --noUnusedLocals --noUnusedParameters`。

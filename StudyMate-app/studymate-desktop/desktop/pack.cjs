@@ -1,16 +1,13 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const { API_PORT } = require("./runtime.cjs");
+const {buildShell, buildFrontend, root, run} = require("./build.cjs");
 
 if (process.platform !== "win32") throw Error("请在 Windows 上构建发行版");
-const root = path.resolve(__dirname, "..");
 const project = path.dirname(root);
 const frontend = path.join(root, "frontend");
 const backend = path.join(root, "backend");
 const engine = path.join(root, "engine-node");
-const electron = path.dirname(require("electron"));
 const python = path.join(backend, ".venv", "Scripts", "python.exe");
 const dist = ".next-desktop-release";
 const release = process.env.STUDYMATE_RELEASE_DIR ? path.resolve(process.env.STUDYMATE_RELEASE_DIR) : path.join(__dirname, "release");
@@ -34,13 +31,6 @@ function findCompiler() {
 
 const compiler = portableOnly ? undefined : findCompiler();
 
-function run(binary, args, cwd, options = {}) {
-  const result = spawnSync(binary, args, {cwd, windowsHide: true, stdio: "inherit", ...options});
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw Error(`${path.basename(binary)} 退出（${result.status}）`);
-  return result.stdout?.trim();
-}
-
 function copy(source, destination, filter) {
   fs.mkdirSync(path.dirname(destination), {recursive: true});
   fs.cpSync(source, destination, {recursive: true, dereference: true, ...(filter ? {filter} : {})});
@@ -52,59 +42,67 @@ const required = [
   path.join(project, "preset", "skills", "local-qa", "SKILL.md"),
   path.join(project, "preset", "skills", "learning-coach", "SKILL.md"),
   path.join(project, "templates", "MEMORY.md"),
-  path.join(electron, "electron.exe"),
 ];
 const missing = required.filter(file => !fs.existsSync(file));
 if (missing.length) throw Error("缺少构建文件，请先安装工程依赖。\n" + missing.join("\n"));
 
-const basePython = run(python, ["-c", "import sys; print(sys.base_prefix)"], backend, {
-  encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: {...process.env, PYTHONUTF8: "1"},
-});
-run(process.execPath, [path.join(frontend, "node_modules", "next", "dist", "bin", "next"), "build"], frontend, {
-  env: {...process.env, STUDYMATE_STANDALONE: "1", STUDYMATE_NEXT_DIST: dist, BACKEND_PORT: String(API_PORT),
-    BACKEND_ORIGIN: `http://127.0.0.1:${API_PORT}`, NEXT_TELEMETRY_DISABLED: "1"},
-});
+async function pack() {
+  const shell = buildShell();
+  const basePython = run(python, ["-c", "import sys; print(sys.base_prefix)"], backend, {
+    encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: {...process.env, PYTHONUTF8: "1"},
+  });
+  buildFrontend(dist, true);
 
-fs.mkdirSync(release, {recursive: true});
-// Keep the compiler's input path short even when the project lives deep in a Windows profile.
-const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "smp-"));
-const stage = path.join(temporary, "StudyMate");
-try {
-  assemble(stage);
-  const publications = [[stage, output]];
-  if (compiler) {
-    const setup = path.join(temporary, "installer");
-    run(compiler, ["/Q", `/O${setup}`, `/DAppVersion=${require("./package.json").version}`,
-      `/DPayloadDir=${stage}`, `/DTargetArchitecture=${architecture}`, path.join(__dirname, "StudyMate.iss")], __dirname);
-    publications.push([path.join(setup, "StudyMate-Setup.exe"), installer]);
+  fs.mkdirSync(release, {recursive: true});
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), "lp"));
+  const setup = compiler ? fs.mkdtempSync(path.join(os.tmpdir(), "lpi")) : undefined;
+  try {
+    assemble(stage, shell, basePython);
+    const publications = [[stage, output]];
+    if (compiler) {
+      const bootstrapper = path.join(setup, "MicrosoftEdgeWebview2Setup.exe");
+      await prepareBootstrapper(bootstrapper);
+      run(compiler, ["/Q", `/O${setup}`, `/DAppVersion=${require("./package.json").version}`,
+        `/DPayloadDir=${stage}`, `/DTargetArchitecture=${architecture}`, `/DWebView2Bootstrapper=${bootstrapper}`,
+        path.join(__dirname, "StudyMate.iss")], __dirname);
+      publications.push([path.join(setup, "StudyMate-Setup.exe"), installer]);
+    }
+    publish(publications);
+    console.log(compiler ? installer : path.join(output, "StudyMate.exe"));
+  } finally {
+    fs.rmSync(stage, {recursive: true, force: true, maxRetries: 3});
+    if (setup) fs.rmSync(setup, {recursive: true, force: true, maxRetries: 3});
   }
-  publish(publications);
-  console.log(compiler ? installer : path.join(output, "StudyMate.exe"));
-} finally {
-  fs.rmSync(temporary, {recursive: true, force: true, maxRetries: 3});
 }
 
-function assemble(stage) {
+async function prepareBootstrapper(file) {
+  const existing = process.env.STUDYMATE_WEBVIEW2_BOOTSTRAPPER;
+  if (existing) {
+    copy(path.resolve(existing), file);
+  } else {
+    const result = await fetch("https://go.microsoft.com/fwlink/p/?LinkId=2124703", {signal: AbortSignal.timeout(120_000)});
+    if (!result.ok) throw Error(`WebView2 引导程序下载失败（HTTP ${result.status}）。`);
+    fs.writeFileSync(file, Buffer.from(await result.arrayBuffer()));
+  }
+  run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "$ErrorActionPreference = 'Stop'; " +
+    "Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1'); " +
+    "$s = Get-AuthenticodeSignature -LiteralPath $env:LORE_BOOTSTRAPPER_FILE; " +
+    "if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') " +
+    "{ throw 'Invalid Microsoft WebView2 Bootstrapper signature' }"], __dirname, {
+    env: {...process.env, PSModulePath: "", LORE_BOOTSTRAPPER_FILE: file},
+  });
+}
+
+pack().catch(error => { console.error(error.message); process.exitCode = 1; });
+
+function assemble(stage, shell, basePython) {
   const resources = path.join(stage, "resources");
-  const app = path.join(resources, "app");
   const runtime = path.join(resources, "studymate");
   const packagedPython = path.join(resources, "python");
   const packagedFrontend = path.join(runtime, "frontend");
 
-  for (const entry of fs.readdirSync(electron)) {
-    if (entry === "resources") continue;
-    const source = path.join(electron, entry);
-    if (entry === "locales") {
-      for (const locale of ["zh-CN.pak", "en-US.pak"]) {
-        copy(path.join(source, locale), path.join(stage, entry, locale));
-      }
-    } else {
-      copy(source, path.join(stage, entry === "electron.exe" ? "StudyMate.exe" : entry));
-    }
-  }
-  for (const file of ["package.json", "main.cjs", "runtime.cjs", "icon.png"]) {
-    copy(path.join(__dirname, file), path.join(app, file));
-  }
+  copy(shell, path.join(stage, "StudyMate.exe"));
   copy(path.join(project, "LICENSE"), path.join(stage, "LICENSE-StudyMate.txt"));
   copy(path.join(project, "preset", "skills"), path.join(resources, "preset", "skills"));
   copy(path.join(project, "templates"), path.join(resources, "templates"));
@@ -135,7 +133,7 @@ function assemble(stage) {
   run(path.join(packagedPython, "python.exe"), ["-c", "import app.desktop_app, sqlite3, ssl, uvicorn"],
     path.join(runtime, "backend"), {env: {...process.env, PYTHONHOME: packagedPython, PYTHONNOUSERSITE: "1",
       PYTHONPATH: "", PYTHONDONTWRITEBYTECODE: "1"}});
-  fs.writeFileSync(path.join(resources, "studymate-release.json"), JSON.stringify({layout: 1}), "utf8");
+  fs.writeFileSync(path.join(resources, "lore-tauri.json"), JSON.stringify({layout: 2}), "utf8");
 }
 
 function publish(entries) {

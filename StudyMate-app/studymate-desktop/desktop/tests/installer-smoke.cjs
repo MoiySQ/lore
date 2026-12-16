@@ -10,11 +10,11 @@ if (process.platform !== "win32") throw Error("The installer smoke test requires
 const uninstallKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\StudyMate.Desktop_is1";
 const registry = spawnSync("reg.exe", ["query", uninstallKey, "/reg:64"], {windowsHide: true});
 if (registry.error) throw registry.error;
-assert.notEqual(registry.status, 0, "Run installer smoke under a Windows user without a registered StudyMate installation.");
+assert.notEqual(registry.status, 0, "Run installer smoke under a Windows user without a registered Lore or StudyMate installation.");
 
 const release = process.env.STUDYMATE_RELEASE_DIR ?? path.resolve(__dirname, "../release");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "studymate-installer-test-"));
-const installed = path.join(scratch, "StudyMate");
+const installed = path.join(scratch, "离线 Lore");
 const uninstall = path.join(installed, "unins000.exe");
 let succeeded = false;
 let uninstalling = false;
@@ -42,7 +42,7 @@ async function smoke() {
     assert.ok(fs.existsSync(path.join(installed, "StudyMate.exe")));
     assert.ok(fs.existsSync(uninstall));
     run(process.execPath, [path.join(__dirname, "packaged-smoke.cjs")], {
-      env: {...process.env, STUDYMATE_RELEASE_DIR: scratch},
+      env: {...process.env, STUDYMATE_TEST_INSTALL_DIR: installed},
     });
     await removeInstallation();
     assert.ok(!fs.existsSync(path.join(installed, "StudyMate.exe")));

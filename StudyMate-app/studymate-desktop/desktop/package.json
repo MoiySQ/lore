@@ -2,13 +2,8 @@
   "name": "studymate-desktop",
   "version": "0.1.0",
   "private": true,
-  "main": "main.cjs",
   "scripts": {
-    "start": "electron .",
+    "start": "node start.cjs",
     "pack": "node pack.cjs"
-  },
-  "devDependencies": {
-    "electron": "45.3.2"
-  },
-  "productName": "StudyMate"
+  }
 }

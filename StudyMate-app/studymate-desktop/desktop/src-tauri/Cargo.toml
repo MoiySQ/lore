@@ -1,0 +1,30 @@
+[package]
+name = "lore-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "StudyMate"
+path = "src/main.rs"
+
+[dependencies]
+getrandom = "0.3"
+serde_json = "1"
+tauri = "=2.13.1"
+tauri-plugin-single-instance = "2"
+webview2-com = "0.39"
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+tauri-build = "2"
+
+[profile.release]
+opt-level = "s"
+strip = true
