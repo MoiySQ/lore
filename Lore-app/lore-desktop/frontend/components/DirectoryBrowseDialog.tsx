@@ -82,9 +82,9 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
         role="dialog"
         aria-modal="true"
         aria-label="选择文件夹"
-        className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] shadow-2xl ring-1 ring-[var(--border)]/50"
+        className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] shadow-2xl ring-1 ring-[var(--border)]"
       >
-        <header className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)]/70 px-4 py-3">
+        <header className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] bg-surface-subtle px-4 py-3">
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand/10 text-brand">
             <FolderOpen className="h-4 w-4 shrink-0" />
           </div>
@@ -99,7 +99,7 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
               type="button"
               data-testid="dir-back"
               onClick={back}
-              className="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-[var(--foreground)]/70 transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+              className="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
               title="返回上一级"
             >
               <ChevronLeft className="h-3.5 w-3.5 shrink-0" />
@@ -108,7 +108,7 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
           )}
           <span
             data-testid="dir-current-path"
-            className="min-w-0 flex-1 break-all font-mono text-xs text-[var(--foreground)]/70"
+            className="min-w-0 flex-1 break-all font-mono text-xs text-secondary"
             title={currentPath}
           >
             {currentPath}
@@ -117,14 +117,14 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
 
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {loading && (
-            <div className="flex items-center justify-center gap-2 py-10 text-xs text-[var(--foreground)]/60">
+            <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted">
               <Loader2 className="h-4 w-4 animate-spin opacity-50" />
               正在读取目录…
             </div>
           )}
 
           {!loading && error && (
-            <div className="mx-2 my-2 flex flex-col items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+            <div className="mx-2 my-2 flex flex-col items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2 text-xs text-danger">
               <div className="flex items-start gap-2">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 break-all">读取目录失败：{error}</span>
@@ -143,7 +143,7 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
           {!loading && !error && (
             <>
               {dirs.length === 0 && (
-                <p className="px-2 py-4 text-center text-xs text-[var(--foreground)]/40">
+                <p className="px-2 py-4 text-center text-xs text-muted">
                   此目录下没有子目录
                 </p>
               )}
@@ -155,7 +155,7 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
                     data-testid="dir-row"
                     data-path={path}
                     onClick={() => enter(path)}
-                    className="group flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-[var(--foreground)]/80 transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+                    className="group flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                   >
                     <FolderOpen className="h-4 w-4 shrink-0 opacity-50" />
                     <span className="min-w-0 flex-1 truncate">{name}</span>
@@ -175,7 +175,7 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
                 );
               })}
               {truncated && (
-                <p className="px-2 py-2 text-[11px] text-[var(--foreground)]/45">
+                <p className="px-2 py-2 text-[11px] text-muted">
                   子目录过多，仅显示前 {dirs.length} 个
                 </p>
               )}
@@ -187,7 +187,7 @@ export function DirectoryBrowseDialog({ open, onClose, onSelect }: DirectoryBrow
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border px-4 py-2 text-sm text-[var(--foreground)]/80 transition-colors hover:bg-[var(--muted)]"
+            className="rounded-xl border px-4 py-2 text-sm text-secondary transition-colors hover:bg-[var(--muted)]"
             style={{ borderColor: "var(--border)" }}
           >
             取消

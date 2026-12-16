@@ -692,7 +692,7 @@ export function ProvidersView() {
   if (loadError) {
     return (
       <div className="h-full px-6 py-8">
-        <div className="mx-auto flex max-w-4xl items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
+        <div className="mx-auto flex max-w-4xl items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-4 py-3 text-sm text-danger">
           加载设置失败：{loadError}
         </div>
       </div>
@@ -897,7 +897,7 @@ export function ProvidersView() {
                             {draft.kind === "custom" && (
                               <button
                                 onClick={() => void deleteProvider()}
-                                className="flex w-full items-center px-3 py-1.5 text-left text-xs text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                                className="flex w-full items-center px-3 py-1.5 text-left text-xs text-danger hover:bg-red-500/10"
                               >
                                 删除
                               </button>
@@ -910,7 +910,7 @@ export function ProvidersView() {
                 </header>
 
                 {actionError && (
-                  <p role="alert" className="mb-4 break-words rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2 text-sm text-red-600 dark:text-red-400">
+                  <p role="alert" className="mb-4 break-words rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2 text-sm text-danger">
                     {actionError}
                   </p>
                 )}
@@ -967,6 +967,7 @@ export function ProvidersView() {
                       <Field label="API 格式">
                         <select
                           value={draft.api_format}
+                          title={API_FORMAT_LABEL[draft.api_format]}
                           onChange={(e) => updateDraft({ api_format: e.target.value as ApiFormat })}
                           className="w-full rounded-lg border bg-transparent px-3 py-2 text-sm outline-none focus:border-brand-light"
                           style={{ borderColor: "var(--border)" }}
@@ -1067,7 +1068,7 @@ export function ProvidersView() {
                                 {m.enabled === false && <ModelBadge>已停用</ModelBadge>}
                               </div>
                             </div>
-                            <div className="flex shrink-0 flex-wrap items-center gap-0.5">
+                            <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-0.5">
                               {draft.enabled && m.enabled !== false && m.name.trim() && !isDefault && (
                                 <button type="button" onClick={() => void activate(m.name.trim())} disabled={saveState === "saving"}
                                   aria-label={`设为默认模型 ${m.name}`}
@@ -1100,7 +1101,7 @@ export function ProvidersView() {
                                 onClick={() => updateModels((models) => models.filter((_, idx) => idx !== i))}
                                 title={`删除 ${m.name || "未命名模型"}`}
                                 aria-label={`删除 ${m.name || "未命名模型"}`}
-                                className="flex h-8 w-8 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10"
+                                className="flex h-8 w-8 items-center justify-center rounded-lg text-danger transition-colors hover:bg-red-500/10"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -1118,7 +1119,7 @@ export function ProvidersView() {
                                 "mt-1 break-all text-[11px]",
                                 state.status === "ok"
                                   ? "text-emerald-600 dark:text-emerald-400"
-                                  : "text-red-600 dark:text-red-400",
+                                  : "text-danger",
                               )}
                             >
                               {state.status === "ok"

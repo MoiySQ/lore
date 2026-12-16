@@ -27,8 +27,8 @@ const IMPORTANCE_LABEL: Record<MisconceptionImportance, string> = {
 };
 
 const IMPORTANCE_BADGE: Record<MisconceptionImportance, string> = {
-  high: "bg-red-500/15 text-red-600 dark:text-red-400",
-  medium: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+  high: "bg-red-500/15 text-danger",
+  medium: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
   low: "bg-[var(--muted)]",
 };
 
@@ -68,12 +68,17 @@ export function MisconceptionsView() {
   const [error, setError] = useState<string | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
+  const formDialog = useRef<HTMLDialogElement>(null);
   const [editing, setEditing] = useState<MisconceptionItem | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const draftConsumed = useRef(false);
+
+  useEffect(() => {
+    if (formOpen) formDialog.current?.showModal();
+  }, [formOpen]);
 
   // 挂载时消费全局 draft：预填新建表单并预选科目
   useEffect(() => {
@@ -171,6 +176,7 @@ export function MisconceptionsView() {
   };
 
   const closeForm = () => {
+    formDialog.current?.close();
     setFormOpen(false);
     setEditing(null);
     setFormError(null);
@@ -265,7 +271,7 @@ export function MisconceptionsView() {
             setSubjectSlug(e.target.value);
             setNodeId("");
           }}
-          className="max-w-[11rem] truncate rounded-lg border bg-transparent px-2 py-1 text-xs outline-none"
+          className="min-h-8 max-w-[11rem] truncate rounded-lg border bg-transparent px-2 py-1 text-xs hover:bg-[var(--muted)]"
           style={{ borderColor: "var(--border)" }}
           title="学科"
           aria-label="学科"
@@ -282,11 +288,12 @@ export function MisconceptionsView() {
           {(["", "high", "medium", "low"] as const).map((opt) => (
             <button
               key={opt || "all"}
+              aria-pressed={importance === opt}
               onClick={() => setImportance(opt)}
               className={clsx(
-                "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                "min-h-8 rounded-full border px-2.5 py-1 text-xs transition-colors",
                 importance === opt
-                  ? "border-brand bg-brand/10 text-brand"
+                  ? "border-brand bg-brand/10 text-brand-dark dark:text-[var(--link)]"
                   : "hover:bg-[var(--muted)]",
               )}
               style={importance === opt ? undefined : { borderColor: "var(--border)" }}
@@ -300,7 +307,7 @@ export function MisconceptionsView() {
           value={nodeId}
           onChange={(e) => setNodeId(e.target.value)}
           disabled={!subjectSlug}
-          className="max-w-[11rem] truncate rounded-lg border bg-transparent px-2 py-1 text-xs outline-none disabled:opacity-40"
+          className="min-h-8 max-w-[11rem] truncate rounded-lg border bg-transparent px-2 py-1 text-xs enabled:hover:bg-[var(--muted)] disabled:opacity-50"
           style={{ borderColor: "var(--border)" }}
           title="节点"
           aria-label="节点"
@@ -316,7 +323,7 @@ export function MisconceptionsView() {
         <div className="ml-auto">
           <button
             onClick={openCreate}
-            className="flex items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-xs text-white hover:bg-brand-light"
+            className="flex min-h-8 items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-xs text-white hover:brightness-95 active:brightness-90"
           >
             <Plus className="h-3.5 w-3.5" />
             记一条
@@ -330,34 +337,35 @@ export function MisconceptionsView() {
           {!subjectSlug && (
             <div className="flex flex-col items-center justify-center gap-1 py-24 text-center">
               <NotebookPen className="mb-2 h-8 w-8 opacity-30" />
-              <p className="text-sm opacity-60">先选择一门科目查看概念本。</p>
-              <p className="text-xs opacity-40">
-                聊天中 assistant 消息右侧的「记入概念本」按钮可把问答一键存到这里。
+              <p className="text-sm font-medium">先选择一门科目查看概念本。</p>
+              <p className="text-balance text-xs leading-5 opacity-75">
+                也可以在对话中点击「记入概念本」，保存问答。
               </p>
             </div>
           )}
 
           {subjectSlug && loading && (
-            <div className="flex justify-center py-16">
-              <Loader2 className="h-5 w-5 animate-spin opacity-50" />
+            <div role="status" className="flex justify-center py-16">
+              <Loader2 className="h-5 w-5 animate-spin opacity-70" />
+              <span className="sr-only">正在加载概念本</span>
             </div>
           )}
 
           {subjectSlug && !loading && error && (
-            <div className="flex items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
+            <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-4 py-3 text-sm text-danger">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{error}</span>
+              <span className="min-w-0 break-words">{error}</span>
             </div>
           )}
 
           {subjectSlug && !loading && !error && items.length === 0 && (
-            <p className="py-16 text-center text-sm opacity-50">暂无概念本条目</p>
+            <p className="py-16 text-center text-sm opacity-75">暂无概念本条目</p>
           )}
 
           {items.map((item) => (
             <div
               key={item.id}
-              className="group rounded-xl border p-4"
+              className="rounded-xl border bg-[var(--surface-card)] p-4"
               style={{ borderColor: "var(--border)" }}
             >
               <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -369,7 +377,7 @@ export function MisconceptionsView() {
                 >
                   {IMPORTANCE_LABEL[item.importance]}
                 </span>
-                <span className="text-xs opacity-50">{item.date}</span>
+                <span className="text-xs opacity-75">{item.date}</span>
                 {item.node && (
                   <Link
                     href={courseURL(subjectSlug, activeWorkspace, item.node)}
@@ -383,18 +391,18 @@ export function MisconceptionsView() {
               </div>
 
               <div className="flex items-start justify-between gap-2">
-                <h3 className="text-sm font-semibold leading-snug">{item.topic}</h3>
-                <div className="flex shrink-0 gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                <h3 className="min-w-0 break-words pt-1 text-sm font-semibold leading-snug">{item.topic}</h3>
+                <div className="flex shrink-0 gap-1">
                   <button
                     onClick={() => openEdit(item)}
-                    className="rounded p-1 opacity-60 hover:bg-[var(--muted)] hover:opacity-100"
+                    className="grid h-8 w-8 place-items-center rounded-lg opacity-75 hover:bg-[var(--muted)] hover:opacity-100 focus-visible:opacity-100"
                     title="编辑"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
                   <button
                     onClick={() => void handleDelete(item)}
-                    className="rounded p-1 opacity-60 hover:bg-[var(--muted)] hover:opacity-100"
+                    className="grid h-8 w-8 place-items-center rounded-lg text-danger hover:bg-red-500/10"
                     title="删除"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -413,149 +421,155 @@ export function MisconceptionsView() {
 
       {/* 新建 / 编辑弹层 */}
       {formOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        <dialog
+          ref={formDialog}
+          aria-label={editing ? "编辑概念" : "记入概念本"}
+          className="m-auto w-[min(36rem,calc(100%_-_2rem))] overflow-hidden rounded-2xl border bg-[var(--surface-card)] p-0 text-[var(--foreground)] shadow-raised backdrop:bg-[var(--overlay)]"
+          onCancel={closeForm}
           onClick={closeForm}
         >
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={editing ? "编辑概念" : "记入概念本"}
-            className="flex max-h-[90vh] w-full max-w-xl flex-col gap-3 overflow-y-auto rounded-2xl border bg-[var(--background)] p-5 shadow-xl"
-            style={{ borderColor: "var(--border)" }}
+            className="flex max-h-[90dvh] flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex shrink-0 items-center justify-between border-b px-5 py-3">
               <h2 className="text-base font-semibold">
                 {editing ? "编辑概念" : "记入概念本"}
               </h2>
               <button
                 onClick={closeForm}
-                className="rounded p-1 opacity-50 hover:bg-[var(--muted)] hover:opacity-100"
+                className="rounded-lg p-2 opacity-75 hover:bg-[var(--muted)] hover:opacity-100"
                 title="关闭"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <FormField label="科目" required>
-              <select
-                value={subjectSlug}
-                aria-label="科目"
-                onChange={(e) => {
-                  setSubjectSlug(e.target.value);
-                  // 节点按科目归档，切科目后清掉旧科目的节点选择
-                  setNodeId("");
-                  setForm((f) => ({ ...f, node: "" }));
-                }}
-                className="w-full truncate rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
-                style={{ borderColor: "var(--border)" }}
-              >
-                <option value="">选择科目…</option>
-                {subjects.map((s) => (
-                  <option key={s.slug} value={s.slug}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </FormField>
-            {!subjectSlug && (
-              <p className="text-xs opacity-60">概念本按科目归档，请先选择科目后再保存。</p>
-            )}
-
-            <FormField label="主题" required>
-              <input
-                value={form.topic}
-                onChange={(e) => setForm((f) => ({ ...f, topic: e.target.value }))}
-                placeholder="例如：把 TCP 三次握手记成了两次"
-                className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
-                style={{ borderColor: "var(--border)" }}
-              />
-            </FormField>
-
-            <FormField label="当时的问题" required>
-              <textarea
-                value={form.question}
-                onChange={(e) => setForm((f) => ({ ...f, question: e.target.value }))}
-                rows={3}
-                placeholder="你当时问的是什么？"
-                className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
-                style={{ borderColor: "var(--border)" }}
-              />
-            </FormField>
-
-            <FormField label="误解点" required>
-              <textarea
-                value={form.misunderstanding}
-                onChange={(e) => setForm((f) => ({ ...f, misunderstanding: e.target.value }))}
-                rows={3}
-                placeholder="当时的错误理解是什么？"
-                className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
-                style={{ borderColor: "var(--border)" }}
-              />
-            </FormField>
-
-            <FormField label="答案要点" required>
-              <textarea
-                value={form.answer_summary}
-                onChange={(e) => setForm((f) => ({ ...f, answer_summary: e.target.value }))}
-                rows={4}
-                placeholder="正确理解的一句话总结"
-                className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
-                style={{ borderColor: "var(--border)" }}
-              />
-            </FormField>
-
-            <FormField label="待跟进（可选）">
-              <input
-                value={form.follow_up}
-                onChange={(e) => setForm((f) => ({ ...f, follow_up: e.target.value }))}
-                placeholder="例如：下次用抓包验证一下 SYN/ACK"
-                className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
-                style={{ borderColor: "var(--border)" }}
-              />
-            </FormField>
-
-            <div className="flex gap-3">
-              <FormField label="重要度" className="w-32">
+            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4">
+              <FormField label="科目" required>
                 <select
-                  value={form.importance}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, importance: e.target.value as MisconceptionImportance }))
-                  }
-                  className="w-full rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
-                  style={{ borderColor: "var(--border)" }}
-                >
-                  {IMPORTANCE_OPTIONS.map((imp) => (
-                    <option key={imp} value={imp}>
-                      {IMPORTANCE_LABEL[imp]}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-
-              <FormField label="关联节点" className="flex-1">
-                <select
-                  value={form.node}
-                  onChange={(e) => setForm((f) => ({ ...f, node: e.target.value }))}
+                  required
+                  value={subjectSlug}
+                  aria-label="科目"
+                  onChange={(e) => {
+                    setSubjectSlug(e.target.value);
+                    // 节点按科目归档，切科目后清掉旧科目的节点选择
+                    setNodeId("");
+                    setForm((f) => ({ ...f, node: "" }));
+                  }}
                   className="w-full truncate rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
                   style={{ borderColor: "var(--border)" }}
                 >
-                  <option value="">不关联节点</option>
-                  {nodeOptions(form.node).map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.title}
+                  <option value="">选择科目…</option>
+                  {subjects.map((s) => (
+                    <option key={s.slug} value={s.slug}>
+                      {s.name}
                     </option>
                   ))}
                 </select>
               </FormField>
+              {!subjectSlug && (
+                <p className="text-xs leading-5 opacity-75">概念本按科目归档，请先选择科目后再保存。</p>
+              )}
+
+              <FormField label="主题" required>
+                <input
+                  required
+                  value={form.topic}
+                  onChange={(e) => setForm((f) => ({ ...f, topic: e.target.value }))}
+                  placeholder="例如：把 TCP 三次握手记成了两次"
+                  className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  style={{ borderColor: "var(--border)" }}
+                />
+              </FormField>
+
+              <FormField label="当时的问题" required>
+                <textarea
+                  required
+                  value={form.question}
+                  onChange={(e) => setForm((f) => ({ ...f, question: e.target.value }))}
+                  rows={3}
+                  placeholder="你当时问的是什么？"
+                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  style={{ borderColor: "var(--border)" }}
+                />
+              </FormField>
+
+              <FormField label="误解点" required>
+                <textarea
+                  required
+                  value={form.misunderstanding}
+                  onChange={(e) => setForm((f) => ({ ...f, misunderstanding: e.target.value }))}
+                  rows={3}
+                  placeholder="当时的错误理解是什么？"
+                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  style={{ borderColor: "var(--border)" }}
+                />
+              </FormField>
+
+              <FormField label="答案要点" required>
+                <textarea
+                  required
+                  value={form.answer_summary}
+                  onChange={(e) => setForm((f) => ({ ...f, answer_summary: e.target.value }))}
+                  rows={4}
+                  placeholder="正确理解的一句话总结"
+                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  style={{ borderColor: "var(--border)" }}
+                />
+              </FormField>
+
+              <FormField label="待跟进（可选）">
+                <input
+                  value={form.follow_up}
+                  onChange={(e) => setForm((f) => ({ ...f, follow_up: e.target.value }))}
+                  placeholder="例如：下次用抓包验证一下 SYN/ACK"
+                  className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  style={{ borderColor: "var(--border)" }}
+                />
+              </FormField>
+
+              <div className="flex flex-wrap gap-3">
+                <FormField label="重要度" className="w-28">
+                  <select
+                    value={form.importance}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, importance: e.target.value as MisconceptionImportance }))
+                    }
+                    className="w-full rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
+                    style={{ borderColor: "var(--border)" }}
+                  >
+                    {IMPORTANCE_OPTIONS.map((imp) => (
+                      <option key={imp} value={imp}>
+                        {IMPORTANCE_LABEL[imp]}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+
+                <FormField label="关联节点" className="min-w-0 flex-[1_1_9rem]">
+                  <select
+                    value={form.node}
+                    onChange={(e) => setForm((f) => ({ ...f, node: e.target.value }))}
+                    className="w-full truncate rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
+                    style={{ borderColor: "var(--border)" }}
+                  >
+                    <option value="">不关联节点</option>
+                    {nodeOptions(form.node).map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.title}
+                      </option>
+                    ))}
+                  </select>
+                </FormField>
+              </div>
             </div>
 
             {formError && (
-              <p className="break-all text-xs text-red-500">{formError}</p>
+              <p role="alert" className="max-h-[18dvh] shrink-0 overflow-auto break-words bg-red-500/10 px-5 py-2 text-sm text-danger">{formError}</p>
             )}
 
-            <div className="flex justify-end gap-2">
+            <div className="flex shrink-0 justify-end gap-2 border-t px-5 py-3">
               <button
                 onClick={closeForm}
                 className="rounded-lg px-3 py-1.5 text-sm hover:bg-[var(--muted)]"
@@ -565,14 +579,14 @@ export function MisconceptionsView() {
               <button
                 onClick={() => void submitForm()}
                 disabled={submitting || !subjectSlug}
-                className="flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-sm text-white hover:bg-brand-light disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-sm text-white enabled:hover:brightness-95 enabled:active:brightness-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {editing ? "保存修改" : "保存"}
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );
@@ -582,7 +596,7 @@ function CardSection({ label, children }: { label: string; children: React.React
   if (!children) return null;
   return (
     <div className="mt-2">
-      <div className="mb-0.5 text-[11px] font-medium opacity-50">{label}</div>
+      <div className="mb-0.5 text-xs font-medium opacity-75">{label}</div>
       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed opacity-80">{children}</p>
     </div>
   );
@@ -600,10 +614,10 @@ function FormField({
   children: React.ReactNode;
 }) {
   return (
-    <label className={clsx("flex flex-col gap-1", className)}>
-      <span className="text-xs opacity-60">
+    <label className={clsx("flex shrink-0 flex-col gap-1", className)}>
+      <span className="text-xs">
         {label}
-        {required && <span className="ml-0.5 text-red-500">*</span>}
+        {required && <span aria-hidden="true" className="ml-0.5 text-danger">*</span>}
       </span>
       {children}
     </label>

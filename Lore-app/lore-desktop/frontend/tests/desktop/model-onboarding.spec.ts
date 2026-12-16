@@ -13,8 +13,12 @@ test("first run can stay offline and remembers the choice after reloading", asyn
   page.on("pageerror", error => failures.push(error.message));
   await page.goto("/");
   await expect(page.getByRole("heading", {name: "首页", exact: true})).toBeVisible();
-  await expect(page.getByRole("region", {name: "连接 AI 学习助手"})).toBeVisible();
-  await expect(page.getByRole("link", {name: "体验 3 分钟样课"})).toBeVisible();
+  const setup = page.getByRole("region", {name: "连接 AI 学习助手"});
+  await expect(setup).toBeVisible();
+  await expect(setup).toContainText("费用由接口提供商收取");
+  await expect(setup.getByRole("link", {name: "配置 AI 接口"})).toHaveAttribute("href", "/settings/providers");
+  await expect(page.locator('main a[href="/settings/providers"]')).toHaveCount(1);
+  await expect(page.locator('a[href="/sample"]')).toHaveCount(0);
   const focus = await page.getByRole("region", {name: "继续学习"}).boundingBox();
   const overview = await page.getByRole("complementary", {name: "学习概览"}).boundingBox();
   expect(overview!.x).toBeGreaterThan(focus!.x);
@@ -29,9 +33,14 @@ test("first run can stay offline and remembers the choice after reloading", asyn
   await page.getByRole("button", {name: "暂不启用"}).click();
   await expect(page.getByRole("heading", {name: "首页", exact: true})).toBeVisible();
   await expect(page.getByRole("region", {name: "连接 AI 学习助手"})).toHaveCount(0);
+  await expect(page.getByRole("link", {name: "连接模型", exact: true})).toHaveAttribute("href", "/settings/providers");
   await page.reload();
   await expect(page.getByRole("region", {name: "连接 AI 学习助手"})).toHaveCount(0);
   await expect(page.getByRole("heading", {name: "首页", exact: true})).toBeVisible();
+  expect((await request.get("/sample")).status()).toBe(404);
+  await page.goto("/courses");
+  await expect(page.getByRole("link", {name: "创建第一门课程"})).toBeVisible();
+  await page.goto("/");
   await page.getByRole("link", {name: "新对话", exact: true}).click();
   await expect(page.getByTitle("发送", {exact: true})).toBeDisabled();
   await expect(page.getByText("配置模型后即可开始对话 →")).toBeVisible();
@@ -159,7 +168,7 @@ test("adding a preset keeps its model library empty", async ({page}) => {
 test("idle homepage avoids repeated course list and task requests", async ({page}) => {
   await page.goto("/");
   await page.getByRole("button", {name: "暂不启用"}).click();
-  await expect(page.getByRole("heading", {name: "从一节短课开始"})).toBeVisible();
+  await expect(page.getByRole("heading", {name: "从你的学习目标开始"})).toBeVisible();
   const requests: string[] = [];
   page.on("request", request => {if (/\/api\/(courses|course-jobs|home\/today)(\?|$)/.test(request.url())) requests.push(request.url());});
   await page.waitForTimeout(8500);
@@ -188,6 +197,8 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   const goal = page.getByRole("textbox", {name: "学习目标", exact: true});
   await expect(goal).toHaveValue("用表格把销售数据做成可读的图表");
   expect(submits).toHaveLength(0);
+  const advanced = page.locator("summary").filter({hasText: "高级设置"});
+  await advanced.press("Enter");
   await page.getByRole("radio", {name: "零基础", exact: true}).click();
   const search = page.getByRole("checkbox", {name: /联网查资料/});
   await expect(search).toBeChecked();
@@ -196,6 +207,8 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   await expect(page.getByRole("region", {name: "课程库"})).toBeVisible();
   await courseNav.getByRole("link", {name: "AI 开课"}).click();
   await expect(goal).toHaveValue("用表格把销售数据做成可读的图表");
+  await expect(advanced).toContainText("零基础");
+  await advanced.click();
   await expect(page.getByRole("radio", {name: "零基础", exact: true})).toBeChecked();
   await expect(search).not.toBeChecked();
   await page.getByRole("button", {name: "生成我的课程"}).click();
@@ -233,7 +246,19 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   await expect(outline).toBeHidden();
   await page.getByRole("button", {name: "展开课时目录"}).click();
   await expect(outline).toBeVisible();
-  await expect(page.getByRole("article", {name: "课件正文"}).getByRole("img", {name: /一次浏览器请求的流程/})).toBeVisible();
+  const flow = page.getByRole("region", {name: "一次浏览器请求的流程"});
+  await expect(flow).toBeVisible();
+  await expect(flow.locator("polyline")).toHaveCount(6);
+  await expect(flow.locator("[data-kind=decision]").first()).toContainText("有可用缓存？");
+  await page.getByText("查看文字流程", {exact: true}).click();
+  await expect(page.getByText("有 → 浏览器收到响应", {exact: true})).toBeVisible();
+  await expect(page.getByText("超时重试 → 向服务器发起请求", {exact: true})).toBeVisible();
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({width: 340, height: 670});
+  await expect(flow).toBeVisible();
+  expect(await flow.evaluate(region => region.scrollWidth > region.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(340);
+  await page.setViewportSize(viewport);
   await expect(page.getByRole("button", {name: "标记本课学完"})).toHaveCount(0);
   await page.getByRole("link", {name: "开始独立验收", exact: true}).click();
   const answer = page.getByRole("region", {name: "作答区"});
@@ -256,9 +281,39 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   await expect(lessonTabs.getByRole("link", {name: "课件", exact: true})).toBeVisible();
   await lessonTabs.getByRole("link", {name: "课件", exact: true}).click();
   await expect(page).toHaveURL(/courses\?subject=.*&node=demo.core&section=reading$/);
+  await expect(page.locator(".lesson-flow")).toHaveCount(0);
   await expect(page.getByRole("link", {name: "开始独立验收", exact: true})).toBeVisible();
   await page.getByRole("link", {name: "开始独立验收", exact: true}).click();
   await expect(page.getByText("展开实操任务与自查说明", {exact: true})).toBeVisible();
+});
+
+test("AI 开课可选择任务模型并生成全部课时", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const provider = settings.providers[0];
+  Object.assign(provider, {api_key: "sk-fixture-only", enabled: true, models: [
+    {name: "fixture-default", enabled: true}, {name: "fixture-course", enabled: true},
+  ]});
+  settings.active = {provider_id: provider.id, model: "fixture-default"};
+  expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+  await page.goto("/generate");
+  const models = page.getByLabel("课程生成模型");
+  await expect(models).toBeEnabled();
+  const goal = page.getByRole("textbox", {name: "学习目标"});
+  await goal.fill("理解网络通信过程");
+  await page.getByRole("checkbox", {name: /联网查资料/}).uncheck();
+  await models.selectOption({label: `${provider.name} / fixture-course`});
+  await page.getByLabel("生成范围").selectOption({label: "大纲和全部课时"});
+  await expect(goal).toHaveValue("理解网络通信过程");
+  const started = page.waitForResponse(response =>
+    response.request().method() === "PUT" && response.url().includes("/api/course-jobs/"));
+  await page.getByRole("button", {name: "生成全部课时"}).click();
+  const submitted = await started;
+  expect(submitted.ok()).toBe(true);
+  const job = await submitted.json();
+  expect(job.model.model).toBe("fixture-course");
+  await expect(page.getByRole("status").filter({hasText: "全课 2 节已准备好"})).toBeVisible({timeout: 30000});
+  await expect(page.getByRole("progressbar", {name: "已完成 2/2 节"})).toHaveAttribute("value", "2");
+  expect((await (await request.get("/api/settings")).json()).active.model).toBe("fixture-default");
 });
 
 test("a model settings outage can be retried without showing a configuration prompt", async ({page}) => {

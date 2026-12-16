@@ -166,7 +166,7 @@ export function PracticeQuestion({
       {awaitingSubmission ? (busy ? "正在确认提交记录" : "提交尚未确认")
         : writingDraft ? "正在保存草稿" : dirty ? "草稿尚未写入本机学习记录" : status}
     </p>}
-    {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+    {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
     {result && <div className="mt-3 space-y-2 rounded-lg bg-[var(--muted)] p-3 text-sm">
       <p className="whitespace-pre-wrap break-words">上次提交　{displayAnswer(result.answer)}</p>
       {review && "correct" in review && <div role="status">

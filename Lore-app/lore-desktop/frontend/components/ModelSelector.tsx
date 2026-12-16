@@ -169,7 +169,7 @@ export function ModelSelector({
             style={{ borderColor: "var(--border)", background: "var(--background)" }}
           >
             {error && (
-              <p className="border-b border-red-300/50 bg-red-500/10 px-3 py-2 text-[11px] text-red-600 dark:text-red-400">
+              <p className="border-b border-red-300/50 bg-red-500/10 px-3 py-2 text-[11px] text-danger">
                 {error}
               </p>
             )}

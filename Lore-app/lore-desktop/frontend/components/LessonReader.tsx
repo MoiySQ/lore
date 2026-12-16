@@ -7,9 +7,20 @@ import { ArrowUpRight, CheckCircle2, ClipboardList, Lightbulb, TriangleAlert } f
 import type { LessonReading } from "@/lib/types";
 import { openCourseSource } from "@/lib/learning";
 import { Action } from "./LearningUI";
+import { LessonFlow } from "./LessonFlow";
 import Markdown from "./Markdown";
 
 type Block = {kind: "markdown"; text: string} | {kind: "directive"; name: string; label: string; text: string};
+
+function flowSource(svg: string | undefined) {
+  const payload = svg?.match(/^<svg[^>]*>\s*<desc>lore-flow:([A-Za-z0-9+/]+={0,2})<\/desc>/)?.[1];
+  if (!payload) return;
+  try {
+    return new TextDecoder("utf-8", {fatal: true}).decode(Uint8Array.from(atob(payload), char => char.charCodeAt(0)));
+  } catch {
+    return;
+  }
+}
 
 function lessonSections(source: string) {
   const lines = source.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "").split(/\r?\n/);
@@ -38,7 +49,7 @@ function lessonSections(source: string) {
       sections.push(section);
       continue;
     }
-    const directive = !fence && /^::: (quiz|practice|code|tip|warn|note|figure|svg|resources|related)(?:\s+(.*))?$/.exec(line);
+    const directive = !fence && /^::: (quiz|practice|code|tip|warn|note|figure|svg|flow|resources|related)(?:\s+(.*))?$/.exec(line);
     if (directive) {
       let end = i + 1;
       let innerFence = "";
@@ -130,9 +141,9 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
     if (/^https?:\/\//i.test(safe)) return key === "src" ? "" : URL.parse(safe)?.href ?? "";
     if (/^[\w+.-]+:/.test(safe)) return "";
     const location = new URL(sourceUrl, "http://lesson.local");
-    const result = new URL(safe, location);
+    const result = URL.parse(safe, location);
     const scope = location.pathname.split("/files/")[0];
-    if (!result.pathname.startsWith(`${scope}/files/`)) return "";
+    if (!result || result.origin !== location.origin || !result.pathname.startsWith(`${scope}/files/`)) return "";
     return result.pathname + result.search + result.hash;
   }
 
@@ -181,14 +192,26 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
             {questions.map(item => <InlineQuestion key={item.id} item={item} renderMarkdown={markdown}/>)}
           </div> : null;
         }
+        if (block.name === "flow") return <LessonFlow key={n} source={block.text}/>;
         if (block.name === "svg" || block.name === "figure") {
-          const alt = /^alt:\s*(.*)$/m.exec(block.text)?.[1] ?? "";
-          const caption = /^caption:\s*(.*)$/m.exec(block.text)?.[1];
+          const alt = /^alt:[ \t]*(.*)$/m.exec(block.text)?.[1] ?? "";
+          const caption = /^caption:[ \t]*(.*)$/m.exec(block.text)?.[1];
           const svg = /<svg\b[\s\S]*?<\/svg>/i.exec(block.text)?.[0];
+          const flow = flowSource(svg);
+          if (flow) return <LessonFlow key={n} source={flow}/>;
+          // The old figure's alt text joins steps with 顿号, which can also occur inside a step.
+          const legacySteps = svg?.startsWith('<svg viewBox="0 0 360 ') && caption && alt.startsWith(`${caption}。依次是`)
+            ? [...svg.matchAll(/<text x="180"[^>]*>([^<]*)<\/text>/g)].map(([, step]) => step.replaceAll("&amp;", "&").replaceAll("&quot;", '"').replaceAll("&#x27;", "'"))
+            : null;
+          if (legacySteps && legacySteps.length >= 2 && legacySteps.length <= 5 &&
+              legacySteps.join("、") === alt.slice(`${caption}。依次是`.length) &&
+              legacySteps.every(step => !step.includes("|") && !step.includes("->"))) {
+            return <LessonFlow key={n} source={[caption, ...legacySteps].join("\n")}/>;
+          }
           const src = block.name === "figure" ? urlTransform(block.label, "src") : svg &&
             `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/^<svg\b(?![^>]*\bxmlns=)/i, '<svg xmlns="http://www.w3.org/2000/svg"'))}`;
           if (!src) return caption ? <p key={n}>{caption}</p> : null;
-          return <figure className="rounded-xl bg-[var(--surface-subtle)] p-4 text-center" key={n}>
+          return <figure className="lesson-figure text-center" key={n}>
             {/* The SVG is loaded in image mode, without an executable document. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={src} alt={alt}
@@ -201,7 +224,7 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
           const hasMetadata = /^(?:caption|alt):/.test(metadata);
           const caption = hasMetadata ? /(?:^|\n)caption:\s*([\s\S]+?)(?=\nalt:|$)/.exec(metadata)?.[1].trim() : "";
           const body = hasMetadata ? code.join("\n\n") : block.text;
-          return <figure key={n} className="min-w-0 rounded-xl border bg-[var(--surface-subtle)] p-4">
+          return <figure key={n} className="lesson-figure">
             {block.label && <div className="mb-2 text-xs font-medium">{block.label}</div>}
             <pre className="overflow-auto whitespace-pre"><code>{body.trimEnd()}</code></pre>
             {caption && <figcaption className="mt-2 text-sm">{markdown(caption)}</figcaption>}
@@ -220,7 +243,7 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
     </section>;
     })}
     <dialog aria-label="课程资料" ref={dialog} onClose={() => {setPreviewUrl(""); setPreview(undefined);}}
-      className="max-h-[85vh] w-[min(44rem,90vw)] overflow-y-auto rounded-xl border bg-[var(--surface-card)] p-5 text-[var(--foreground)] backdrop:bg-black/40">
+      className="m-auto max-h-[85vh] w-[min(44rem,90vw)] overflow-y-auto rounded-xl border bg-[var(--surface-card)] p-5 text-[var(--foreground)] backdrop:bg-black/40">
       <div className="mb-3 flex justify-end">
         <Action tone="subtle" onClick={() => dialog.current?.close()}>关闭资料</Action>
       </div>

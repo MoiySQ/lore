@@ -2,6 +2,76 @@ import {expect, test} from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 
+test("retrying an unbound lesson keeps the default separate from the new course draft", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const provider = settings.providers[0];
+  Object.assign(provider, {enabled: true, has_key: true, models: [
+    {name: "default", enabled: true}, {name: "alternative", enabled: true, display_name: "长名称".repeat(30)},
+  ]});
+  settings.active = {provider_id: provider.id, model: "default"};
+  const job = {id: crypto.randomUUID(), kind: "lesson", status: "failed", stage: "课件准备中断",
+    model: null, error: "请重试", ready: false, started: false, course: null};
+  await page.route("**/api/settings", route => route.fulfill({json: settings}));
+  await page.route("**/api/course-jobs", route => route.fulfill({json: job}));
+  const retry = `**/api/course-jobs/${job.id}/retry`;
+  await page.route(retry, route => route.fulfill({json: job}));
+  await page.setViewportSize({width: 760, height: 660});
+  await page.goto("/courses?view=create");
+  const picker = page.getByLabel("继续生成的模型");
+  await expect(picker).toHaveValue("0");
+  await page.getByLabel("课程生成模型").selectOption("1");
+  await expect(picker).toHaveValue("0");
+  await picker.selectOption("1");
+  const main = page.locator("main");
+  expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await picker.press("Tab");
+  const button = page.getByRole("button", {name: "继续准备课件"});
+  await expect(button).toBeFocused();
+  const sent = page.waitForRequest(retry);
+  await button.press("Enter");
+  expect((await sent).postDataJSON().model).toMatchObject({provider_id: provider.id, model: "alternative"});
+});
+
+test("course creation distinguishes unavailable settings from an empty model list", async ({page}) => {
+  await page.route("**/api/settings", route => route.fulfill({status: 503, body: "offline"}));
+  await page.setViewportSize({width: 760, height: 660});
+  await page.goto("/courses?view=create");
+  const picker = page.getByLabel("课程生成模型");
+  await expect(page.getByRole("button", {name: "重新检查"})).toBeVisible();
+  await expect(picker).toContainText("模型读取失败");
+  await page.route("**/api/settings", route => route.fulfill({json: {providers: [], active: {provider_id: "", model: ""}}}));
+  await page.getByRole("button", {name: "重新检查"}).press("Enter");
+  await expect(picker).toContainText("暂无可用模型");
+  await expect(picker).toBeDisabled();
+  await expect(page.getByRole("link", {name: "模型设置", exact: true})).toHaveAttribute("href", "/settings/providers");
+  await expect(page.getByRole("button", {name: "生成我的课程"})).toBeDisabled();
+});
+
+test("a failed connection test only marks its own button busy and handles non-JSON errors", async ({page}) => {
+  await page.route("**/api/desktop-sync/settings", route => route.fulfill({json: {
+    url: "https://sync.example.invalid/", username: "", password_set: false, last_sync: null,
+  }}));
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => {finish = resolve;});
+  await page.route("**/api/desktop-sync/test", async route => {
+    await pending;
+    await route.fulfill({status: 503, body: "Service Unavailable"});
+  });
+  await page.goto("/settings/sync");
+  const check = page.getByRole("button", {name: "测试连接"});
+  const sync = page.getByRole("button", {name: "立即同步"});
+  try {
+    await check.click();
+    await expect(check).toHaveAttribute("aria-busy", "true");
+    await expect(sync).toHaveAttribute("aria-busy", "false");
+    await expect(sync).toBeDisabled();
+  } finally {
+    finish();
+  }
+  await expect(page.getByRole("region", {name: "云同步"}).getByRole("alert")).toHaveText("同步服务暂时不可用。");
+  await expect(check).toBeEnabled();
+});
+
 test("theme settings and sidebar stay synchronized with the system theme", async ({page}) => {
   await page.emulateMedia({colorScheme: "light"});
   await page.goto("/settings/theme");
@@ -100,25 +170,33 @@ test("legacy QA records remain internal on the course and library screens", asyn
   const slug = "legacy-desktop-ticket";
   const id = "desktoplegacy01";
   const course = path.join(workspace, ".learning", "subjects", slug);
-  fs.mkdirSync(course, {recursive: true});
+  fs.mkdirSync(path.dirname(course), {recursive: true});
+  fs.mkdirSync(course);
   fs.writeFileSync(path.join(course, "subject.yaml"), "name: Desktop legacy fixture\nslug: legacy-desktop-ticket\n");
   fs.writeFileSync(path.join(course, "curriculum.yaml"), "nodes: []\nedges: []\n");
   const ticketFile = path.join(data, "local", "tickets.json");
-  const tickets = fs.existsSync(ticketFile) ? JSON.parse(fs.readFileSync(ticketFile, "utf8")) : [];
+  const previousTickets = fs.existsSync(ticketFile) ? fs.readFileSync(ticketFile, "utf8") : undefined;
+  const tickets = previousTickets === undefined ? [] : JSON.parse(previousTickets);
   fs.writeFileSync(ticketFile, JSON.stringify([...tickets, {
     id, slug, kind: "produce", base_label: "workspace", status: "待处理", node_id: null,
     created_at: Date.now() / 1000, updated_at: Date.now() / 1000, retries: 0,
     problems: [{owner: "讲解", path: "lessons/01.md", line: "", message: "桌面旧质检工单"}], artifacts: [],
   }]));
-  await page.goto("/courses?subject=" + slug);
-  await expect(page.getByRole("heading", {name: "Desktop legacy fixture"})).toBeVisible();
-  await expect(page.getByTestId("subject-tickets-entry")).toHaveCount(0);
-  await expect(page.getByText(/质检工单|待确认的旧工单/)).toHaveCount(0);
-  await page.getByRole("link", {name: "课程库", exact: true}).click();
-  await expect(page.getByRole("heading", {name: "我的课程"})).toBeVisible();
-  await expect(page.getByTestId("pending-ownership-entry")).toHaveCount(0);
-  const stored = await (await request.get("/api/tickets/" + id)).json();
-  expect(stored.workspace).toBeFalsy();
+  try {
+    await page.goto("/courses?subject=" + slug);
+    await expect(page.getByRole("heading", {name: "Desktop legacy fixture"})).toBeVisible();
+    await expect(page.getByTestId("subject-tickets-entry")).toHaveCount(0);
+    await expect(page.getByText(/质检工单|待确认的旧工单/)).toHaveCount(0);
+    await page.getByRole("link", {name: "课程库", exact: true}).click();
+    await expect(page.getByRole("heading", {name: "我的课程"})).toBeVisible();
+    await expect(page.getByTestId("pending-ownership-entry")).toHaveCount(0);
+    const stored = await (await request.get("/api/tickets/" + id)).json();
+    expect(stored.workspace).toBeFalsy();
+  } finally {
+    if (previousTickets === undefined) fs.rmSync(ticketFile, {force: true});
+    else fs.writeFileSync(ticketFile, previousTickets);
+    expect((await request.delete(`/api/courses/${slug}`)).ok()).toBe(true);
+  }
 });
 
 test("home is visible while the runtime check is still in flight", async ({page}) => {

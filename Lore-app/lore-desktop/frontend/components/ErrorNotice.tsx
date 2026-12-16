@@ -32,7 +32,7 @@ export function ErrorNotice({ error, text, className }: {
       data-error-phase={info.phase} data-error-tone={neutral ? "neutral" : "danger"}
       className={clsx("my-3 rounded-xl border px-4 py-3 text-sm", className,
         neutral ? "border-amber-400/50 bg-amber-500/10 text-amber-800 dark:text-amber-300"
-          : "border-red-400/50 bg-red-500/10 text-red-700 dark:text-red-300")}>
+          : "border-red-400/50 bg-red-500/10 text-danger")}>
       <div className="flex items-start gap-2">
         <AlertCircle aria-hidden="true" data-testid="error-notice-icon" className="mt-0.5 h-4 w-4 shrink-0" />
         <span data-testid="error-notice-summary" className="min-w-0 flex-1 break-words">{info.summary}</span>

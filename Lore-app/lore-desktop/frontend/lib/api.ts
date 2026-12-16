@@ -589,9 +589,10 @@ export const api = {
 
   getCourseJob: (signal: AbortSignal) =>
     jsonFetch<import("./learning").CourseJob | null>("/api/course-jobs", {cache: "no-store", signal}),
-  createCourseJob: (id: string, goal: string, level: string, webSearch = true) =>
+  createCourseJob: (id: string, goal: string, level: string, webSearch: boolean,
+    allLessons = false, model: import("./types").ActiveProvider | null = null) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}`, {
-      method: "PUT", body: JSON.stringify({goal, level, web_search: webSearch}),
+      method: "PUT", body: JSON.stringify({goal, level, web_search: webSearch, all_lessons: allLessons, model}),
     }),
   createLessonJob: (id: string, slug: string, nodeId: string) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${id}`, {
@@ -601,8 +602,10 @@ export const api = {
     jsonFetch<import("./learning").CourseJob[]>(`/api/course-jobs/history/${encodeURIComponent(slug)}`, {cache: "no-store", signal}),
   cancelCourseJob: (id: string) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${id}/cancel`, {method: "POST"}),
-  retryCourseJob: (id: string) =>
-    jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}/retry`, {method: "POST"}),
+  retryCourseJob: (id: string, model?: import("./types").ActiveProvider) =>
+    jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}/retry`, {
+      method: "POST", ...(model && {body: JSON.stringify({model})}),
+    }),
   getPracticeState: (slug: string, node: string, signal?: AbortSignal) =>
     jsonFetch<import("./learning").PracticeState>(`${practicePath(slug, node)}/practice-state`, {signal, cache: "no-store"}),
   savePracticeDraft: (slug: string, node: string, payload: import("./learning").PracticeWrite) =>
@@ -628,8 +631,6 @@ export const api = {
     jsonFetch(`${practicePath(slug, nodeId)}/reading-position`, {
       method: "PUT", ...(bookmark && {body: JSON.stringify(bookmark), keepalive: true}),
     }),
-  getSampleProgress: () => jsonFetch<{complete: boolean}>("/api/sample-progress"),
-  completeSample: () => jsonFetch<{complete: boolean}>("/api/sample-progress", {method: "PUT"}),
   getSettings: (signal?: AbortSignal) => jsonFetch<AppSettings>("/api/settings", {cache: "no-store", signal}),
   completeOnboarding: () => jsonFetch<{ok: boolean}>("/api/settings/onboarding", {method: "POST"}),
   getToday: (workspace: WorkspaceParam, signal: AbortSignal) =>

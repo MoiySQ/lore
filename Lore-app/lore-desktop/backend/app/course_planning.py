@@ -25,6 +25,8 @@ from .models import GenerateCourseRequest
 OUTLINE_RULES = "\n".join([
     "第一课使用概念或实操类型，提供足以开始学习的示例，并能安排随堂练习。",
     "每课 objective 写一个可观察的行为和一个可检验的通过标准，优先使用解释、比较、预测、修正或交付等动词。",
+    "title 写读者要完成的动作或问题；problem 只写一个实际场景与必要已知条件，practice 只写任务及验收证据。"
+    "三个字段分工，避免重复同一句目标、套写「本课先跟做再独立完成」或为旁支单独排课。",
     "按 prerequisites 逐步引入所需概念。practice 写清用什么证据核对目标，例子使用真实可陈述的边界条件。",
     "不要假设某种数据结构是任务所必需，除非目标明确要求它。说明哪些前提会影响做法；运行耗时、工具或比赛环境未经核实只作示例。",
     "仅保留有把握的资源引用；没有提供本地书稿时，不要编造 reference/ 路径。",
@@ -127,6 +129,7 @@ async def plan_learning_course(
     intent: LearningIntent, *, slug: str, check_cancel: Callable[[], None] | None = None,
     update_stage: Callable[[str], None] | None = None,
     observe: Callable[..., None] | None = None,
+    provider: dict[str, Any] | None = None,
 ):
     if not intent.goal.strip():
         raise HTTPException(422, "请选择一个方向或说说想学什么")
@@ -134,7 +137,7 @@ async def plan_learning_course(
         raise HTTPException(422, "slug 格式非法：只允许小写字母、数字，用连字符分隔")
     if cs.subject_dir(slug).exists():
         raise HTTPException(409, f"slug 已存在：{slug}")
-    provider = require_provider()
+    provider = provider if provider is not None else require_provider()
     starting_point, needs_install, diagnostic = learner_entry(intent)
     fixture = "course_plan_setup" if needs_install else "course_plan_diagnostic" if diagnostic else "course_plan"
     if intent.web_search and update_stage:
@@ -165,7 +168,8 @@ async def plan_learning_course(
         ("首课 problem 必须包含「起点自测」，简述一个检查学员是否具备目标技能的小任务、通过条件，以及答不出来时"
          "需要回顾的内容。首课的 objective 仍然写本课应用成果，不能只写摸底或复习。"
          if diagnostic else ""),
-        "先设计一项结课挑战，再倒推必须掌握的技能，删掉不会用于最终任务的支线。",
+        "先设计一项结课挑战，再倒推必须掌握的技能。只为独立且会用到的能力设课，合并仅为拆分步骤而重复的节点。"
+        "在引入后续技能的例子中自然用一次前课能力，主要概念在首次真正需要时引入。",
         "路线至少包含一节教学课与一节结课实操；只用概念、实操两种课型，按需安排其他课时。",
         "第一课让学习者尽快做出一个可核对的结果。每节课只推进一个主要能力，先跟做再独立完成一个新变式。",
         "选择学习者所在平台和应用场景可用的真实工具，遵守用户指定工具并把示例、实操和结课任务串在同一环境中。"
@@ -210,7 +214,8 @@ async def plan_learning_course(
                 prompt = "\n".join((
                     "输出 JSON 对象。files 为空数组，data 包含 nodes 和 edges，report.brief 包含 name、purpose、environment（tool、compatibility、verification）。",
                     "每个节点只写 id、title、objective、kind、status、prerequisites、problem、practice。"
-                    "按依赖顺序安排短课，第一课无前置。每条 edge 包含 from、to、reason。",
+                    "从结课任务倒推必需技能，按依赖顺序安排，每课一个成果。problem 只给场景与条件，不复述目标。"
+                    "第一课无前置。每条 edge 包含 from、to、reason。",
                     f"普通课时 practice 写「随堂自测：<短变式>」，最后一节实操写「{PRACTICE_FORMAT}」。初始 status 为未开始。",
                     starting_point, intent.model_dump_json(exclude={"web_search"}), research.prompt_text(),
                 ))

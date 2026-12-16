@@ -13,8 +13,9 @@ export function cn(...values: ClassValue[]) {
 
 const action = cva("inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 disabled:cursor-not-allowed disabled:opacity-60", {
   variants: {tone: {
-    primary: "bg-brand text-white hover:bg-brand-dark",
-    subtle: "border border-[var(--border)] bg-[var(--surface-card)] hover:bg-[var(--muted)]",
+    primary: "bg-brand text-white hover:brightness-95 active:brightness-90 disabled:filter-none",
+    subtle: "border border-[var(--border)] bg-[var(--surface-card)] [&:not(:disabled):hover]:bg-[var(--muted)] [&:not(:disabled):active]:border-brand",
+    danger: "bg-red-700 text-white hover:bg-red-800 active:bg-red-900 disabled:bg-red-700",
   }}, defaultVariants: {tone:"primary"},
 });
 
@@ -24,7 +25,7 @@ export function ActionLink({href, tone, className, children, ...props}: React.Co
 
 export function LearningPage({className, children}: {className?: string; children: ReactNode}) {
   return <div className="h-full overflow-y-auto">
-    <div className={cn("mx-auto max-w-6xl px-4 py-7 sm:px-8 sm:py-10", className)}>{children}</div>
+    <div className={cn("learning-page-content mx-auto max-w-6xl", className)}>{children}</div>
   </div>;
 }
 

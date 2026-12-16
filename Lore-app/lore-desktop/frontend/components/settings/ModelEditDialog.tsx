@@ -59,7 +59,7 @@ export function EnableSwitch({
       onClick={() => onChange(!checked)}
       className={clsx(
         "relative h-6 w-11 shrink-0 rounded-full border transition-colors disabled:opacity-60",
-        checked ? "border-transparent bg-brand" : "border-current bg-[var(--muted)] text-[var(--foreground)]/25",
+        checked ? "border-transparent bg-brand" : "border-current bg-[var(--muted)] text-muted",
       )}
     >
       <span
@@ -468,7 +468,7 @@ export function ModelEditDialog({ title, initial, onSave, onCancel }: ModelEditD
                             onClick={() => removeVariant(index)}
                             title={`删除档位 ${variant || "未命名"}`}
                             aria-label={`删除推理档位 ${index + 1}`}
-                            className="flex h-5 w-5 items-center justify-center rounded-full text-red-500 opacity-60 hover:bg-red-500/10 hover:opacity-100"
+                            className="flex h-5 w-5 items-center justify-center rounded-full text-danger opacity-60 hover:bg-red-500/10 hover:opacity-100"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -540,7 +540,7 @@ export function ModelEditDialog({ title, initial, onSave, onCancel }: ModelEditD
             </div>
           </div>
 
-          {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+          {error && <p className="text-xs text-danger">{error}</p>}
 
           <div className="flex items-center justify-end gap-2 border-t pt-4" style={{ borderColor: "var(--border)" }}>
             <button

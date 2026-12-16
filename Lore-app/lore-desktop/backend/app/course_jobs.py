@@ -19,7 +19,8 @@ from pydantic import BaseModel, Field
 from . import concurrency, config, curriculum_store as cs, produce, workspace_ctx
 from .common import require_provider
 from .course_planning import LearningIntent, plan_learning_course
-from .llm import request_observer
+from .llm import is_fixture_mode, request_observer
+from .models import ActiveRef
 from .scope import account_id, account_workspace
 
 router = APIRouter(prefix="/api/course-jobs", tags=["course jobs"])
@@ -75,13 +76,17 @@ def initialize() -> None:
             );
         """)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(course_jobs)")}
-        for name in ("slug", "node_id", "ticket", "content_checkpoint"):
+        for name in ("slug", "node_id", "ticket", "content_checkpoint", "model_ref", "retry_model_ref"):
             if name not in columns:
                 db.execute(f"ALTER TABLE course_jobs ADD COLUMN {name} TEXT")
         if "web_search" not in columns:
             db.execute("ALTER TABLE course_jobs ADD COLUMN web_search INTEGER NOT NULL DEFAULT 0")
         if "milestone" not in columns:
             db.execute("ALTER TABLE course_jobs ADD COLUMN milestone INTEGER NOT NULL DEFAULT 0")
+        if "all_lessons" not in columns:
+            db.execute("ALTER TABLE course_jobs ADD COLUMN all_lessons INTEGER NOT NULL DEFAULT 0")
+        if "completed_lessons" not in columns:
+            db.execute("ALTER TABLE course_jobs ADD COLUMN completed_lessons INTEGER NOT NULL DEFAULT 0")
         db.execute("CREATE INDEX IF NOT EXISTS course_jobs_lesson ON course_jobs(uid, slug, node_id, created)")
         db.execute("DROP INDEX IF EXISTS course_jobs_active")
         db.execute("""CREATE UNIQUE INDEX course_jobs_active ON course_jobs(uid)
@@ -126,6 +131,9 @@ def public_job(row: sqlite3.Row, snapshot: tuple | None = None) -> dict:
         "goal": row["goal"], "kind": "lesson" if row["node_id"] else "course", "ticket": row["ticket"],
         "milestone": (3 if row["node_id"] else 4) if row["status"] == "ready" else row["milestone"],
         "level": row["level"],
+        "all_lessons": bool(row["all_lessons"]),
+        "completed_lessons": row["completed_lessons"],
+        "model": json.loads(model_ref) if (model_ref := row["retry_model_ref"] or row["model_ref"]) else None,
     }
 
 
@@ -134,7 +142,8 @@ def unpublished_slugs() -> set[str]:
         return set()
     with database() as db:
         rows = db.execute(
-            "SELECT id FROM course_jobs WHERE uid=? AND node_id IS NULL AND status!='ready'",
+            """SELECT id FROM course_jobs WHERE uid=? AND node_id IS NULL AND status!='ready'
+               AND completed_lessons=0""",
             (account_id.get(),),
         ).fetchall()
     return {slug_for(row["id"]) for row in rows}
@@ -149,7 +158,27 @@ def unpublished_nodes(slug: str) -> set[str]:
                GROUP BY node_id HAVING MAX(status='ready')=0""",
             (account_id.get(), slug),
         ).fetchall()
-    return {row["node_id"] for row in rows}
+        batch = db.execute(
+            """SELECT completed_lessons FROM course_jobs WHERE uid=? AND id=?
+               AND all_lessons=1 AND status!='ready'""",
+            (account_id.get(), uuid_for_slug(slug)),
+        ).fetchone()
+        published = {row["node_id"] for row in db.execute(
+            "SELECT node_id FROM course_jobs WHERE uid=? AND slug=? AND status='ready'",
+            (account_id.get(), slug),
+        )} if batch else set()
+    pending = {row["node_id"] for row in rows}
+    if batch:
+        nodes = (cs.get_curriculum(slug) or {}).get("nodes") or []
+        pending.update(node["id"] for node in nodes[batch["completed_lessons"]:] if node["id"] not in published)
+    return pending
+
+
+def uuid_for_slug(slug: str) -> str:
+    if slug.startswith("course-") and len(slug) == 39:
+        with suppress(ValueError):
+            return str(UUID(slug[7:]))
+    return ""
 
 
 def latest(db, uid: str):
@@ -171,6 +200,24 @@ class LessonRequest(BaseModel):
     resume_failed: bool = False
     slug: str = Field(min_length=1, max_length=100)
     node_id: str = Field(min_length=1, max_length=100)
+
+
+class CourseRequest(LearningIntent):
+    all_lessons: bool = False
+    model: ActiveRef | None = None
+
+
+class RetryRequest(BaseModel):
+    model: ActiveRef
+
+
+def job_provider(model: ActiveRef | None) -> dict[str, Any]:
+    if model is None or is_fixture_mode():
+        return require_provider()
+    provider = config.get_session_provider(model.model_dump())
+    if not provider or not provider.get("api_key"):
+        raise HTTPException(422, "所选课程模型不可用，请在 AI 开课页选择已连接的模型。")
+    return provider
 
 
 def find(db, uid: str, key: str):
@@ -213,7 +260,7 @@ def latest_lesson_job(db, uid: str, slug: str, node_id: str):
 
 
 @router.put("/{job_id}", status_code=202)
-def enqueue(job_id: UUID, intent: LearningIntent | LessonRequest):
+def enqueue(job_id: UUID, intent: LessonRequest | CourseRequest):
     with workspace_ctx.bind(account_workspace()):
         result = _enqueue(job_id, intent)
     wake_workers()
@@ -235,6 +282,18 @@ def _enqueue(job_id: UUID, intent: LearningIntent | LessonRequest):
         if not goal:
             raise HTTPException(422, "请选择一个方向或说说想学什么")
     web_search = isinstance(intent, LearningIntent) and intent.web_search
+    all_lessons = isinstance(intent, CourseRequest) and intent.all_lessons
+    model = intent.model if isinstance(intent, CourseRequest) else None
+    model_ref = model.model_dump_json() if model else None
+    settings = (goal, level, web_search, all_lessons, model_ref)
+
+    def matches(row: sqlite3.Row) -> bool:
+        return (row["slug"], row["node_id"]) == (slug, node_id) and (
+            node_id is not None or (
+                row["goal"], row["level"], bool(row["web_search"]), bool(row["all_lessons"]), row["model_ref"]
+            ) == settings
+        )
+
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         if slug and not cs.get_subject(slug):
@@ -245,20 +304,12 @@ def _enqueue(job_id: UUID, intent: LearningIntent | LessonRequest):
             (uid, uid, key, key),
         ).fetchone()
         if row:
-            same_request = (row["slug"], row["node_id"]) == (slug, node_id)
-            if node_id is None:
-                same_request = same_request and (row["goal"], row["level"], bool(row["web_search"])) == (
-                    goal, level, web_search
-                )
-            if not same_request:
+            if not matches(row):
                 raise HTTPException(409, "此请求已用于另一个目标。")
             return public_job(row)
         active = latest(db, uid)
         if active and active["status"] in ACTIVE:
-            same = (active["slug"], active["node_id"]) == (slug, node_id) if node_id else (
-                not active["node_id"] and (active["goal"], active["level"], bool(active["web_search"])) == (goal, level, web_search)
-            )
-            if same:
+            if matches(active):
                 remember_request(db, uid, key, active["id"])
                 return public_job(active)
             raise HTTPException(409, f"正在准备「{active['goal']}」。当前目标已保留，请在该任务结束后提交。")
@@ -269,11 +320,11 @@ def _enqueue(job_id: UUID, intent: LearningIntent | LessonRequest):
                 remember_request(db, uid, key, previous["id"])
                 return public_job(find(db, uid, previous["id"]))
         if not node_id:
-            require_provider()
+            job_provider(model)
         db.execute(
-            """INSERT INTO course_jobs(uid,id,goal,level,slug,node_id,created,status,stage,web_search)
-               VALUES (?,?,?,?,?,?,?,'queued',?,?)""",
-            (uid, key, goal, level, slug, node_id, time.time(), WAITING, web_search),
+            """INSERT INTO course_jobs(uid,id,goal,level,slug,node_id,created,status,stage,web_search,all_lessons,model_ref)
+               VALUES (?,?,?,?,?,?,?,'queued',?,?,?,?)""",
+            (uid, key, goal, level, slug, node_id, time.time(), WAITING, web_search, all_lessons, model_ref),
         )
         row = find(db, uid, key)
     return public_job(row)
@@ -306,7 +357,7 @@ def queue_retry(db, uid: str, key: str) -> None:
 
 
 @router.post("/{job_id}/retry", status_code=202)
-def retry(job_id: UUID):
+def retry(job_id: UUID, payload: RetryRequest | None = None):
     uid, key = account_id.get(), str(job_id)
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -318,6 +369,10 @@ def retry(job_id: UUID):
         active = latest(db, uid)
         if active and active["status"] in ACTIVE:
             raise HTTPException(409, "请等当前课程准备完毕后再重试。")
+        if payload is not None:
+            job_provider(payload.model)
+            db.execute("UPDATE course_jobs SET retry_model_ref=? WHERE uid=? AND id=?",
+                       (payload.model.model_dump_json(), uid, key))
         queue_retry(db, uid, key)
         row = find(db, uid, key)
     wake_workers()
@@ -379,39 +434,19 @@ async def run(row: sqlite3.Row) -> None:
             )
         trace("job_status", stage=stage, status=status)
 
-    try:
-        with workspace_ctx.bind(account_workspace()):
-            check_cancel()
-            course_saved = cs.get_subject(slug) is not None
-            if not course_saved and uid == "local":
-                from .course_archive import is_archived
+    provider = None
 
-                if is_archived(slug):
-                    raise HTTPException(409, "这门课已归档，请恢复课程后重试。")
-            if not course_saved:
-                if row["node_id"]:
-                    raise HTTPException(404, "课程已删除。")
-                intent = LearningIntent(goal=row["goal"], level=row["level"], web_search=bool(row["web_search"]))
-                plan = await plan_learning_course(
-                    intent, slug=slug, check_cancel=check_cancel, update_stage=update,
-                    observe=trace if tracing else None,
-                )
-                if not isinstance(plan, dict):
-                    details = json.loads(plan.body).get("problems", [])
-                    message = "课程路线未通过检查。"
-                    if details:
-                        message += " " + "；".join(details[:2])
-                    raise HTTPException(422, message)
-                course_saved = True
-                nodes = plan["curriculum"]["nodes"]
-            else:
-                nodes = (cs.get_curriculum(slug) or {}).get("nodes") or []
-            if not nodes:
-                raise HTTPException(422, "未找到可用的课程大纲。")
-            index = next((i for i, n in enumerate(nodes, 1) if n["id"] == row["node_id"]), None) if row["node_id"] else 1
-            if index is None:
-                raise HTTPException(404, "大纲已更新，原目标课时已不存在。")
-            node = nodes[index - 1]
+    def selected_provider() -> dict[str, Any]:
+        nonlocal provider
+        if provider is None:
+            binding = row["retry_model_ref"] or row["model_ref"]
+            model = ActiveRef.model_validate_json(binding) if binding else None
+            provider = job_provider(model)
+        return provider
+
+    try:
+        async def prepare(node: dict, index: int, total: int, checkpoint: str | None) -> None:
+            prefix = f"第 {index}/{total} 节 · {node['title']} · " if row["all_lessons"] else ""
             outline_step = 0 if row["node_id"] else 1
             node_id, kind = node["id"], node["kind"]
             base = cs.subject_dir(slug)
@@ -468,9 +503,9 @@ async def run(row: sqlite3.Row) -> None:
                               "总控复检": "重新检查课件内容", "备用派工": "继续准备课件"}
                     if event.get("stage") in labels:
                         material_steps = {"出题": 1, "检查": 2, "总控复检": 2}
-                        update(labels[event["stage"]], milestone=outline_step + material_steps.get(event["stage"], 0))
+                        update(prefix + labels[event["stage"]], milestone=outline_step + material_steps.get(event["stage"], 0))
                 elif event["event"] == "retry":
-                    update("模型未交付正文，改用简化请求" if event.get("code") == "compact_delivery" else "根据检查结果修改课件")
+                    update(prefix + ("模型未交付正文，改用简化请求" if event.get("code") == "compact_delivery" else "根据检查结果修改课件"))
                 elif event["event"] == "error":
                     message = event.get("message", "")
                     if event.get("code") == "role_empty":
@@ -479,21 +514,22 @@ async def run(row: sqlite3.Row) -> None:
                         failure = "等待模型生成本课材料超时。已完成的材料已保留，可以继续准备。"
                     elif event.get("code") == "incomplete_role_delivery":
                         failure = "本节课的材料还未准备齐全。已完成的部分会保留。"
+                    elif event.get("code") == "lesson_readability":
+                        failure = "讲解仍有重复内容或过长段落。可以更换模型后继续。"
                     elif message.startswith(("节点不存在", "按大纲顺序产课", "请先")):
                         failure = message
 
             try:
-                update("核查现有课件", milestone=outline_step)
+                update(prefix + "核查现有课件", milestone=outline_step)
                 if produce.lesson_availability(base, index, node_id, kind)["state"] == "ready":
                     finished, _ = await produce.render_and_check(base, node_id, index, emit)
                 if not finished:
                     check_cancel()
-                    checkpoint = row["content_checkpoint"]
                     options = {"resume_content": checkpoint, "use_role_tools": False}
-                    await produce.run_produce(base, slug, node_id, require_provider(), emit, **options)
+                    await produce.run_produce(base, slug, node_id, selected_provider(), emit, **options)
                 if not finished:
                     check_cancel()
-                    raise HTTPException(502, failure or "本节课未能完成检查。可以重新准备课件。")
+                    raise HTTPException(502, prefix + (failure or "本节课未能完成检查。可以重新准备课件。"))
                 check_cancel()
                 if tracing:
                     try:
@@ -502,9 +538,56 @@ async def run(row: sqlite3.Row) -> None:
                         trace("artifact_summary_unavailable")
                     else:
                         trace("artifact_summary", **artifact_summary)
-                update("课件已准备好" if row["node_id"] else "第一课已准备好", "ready")
             finally:
                 lease.release()
+
+        with workspace_ctx.bind(account_workspace()):
+            check_cancel()
+            course_saved = cs.get_subject(slug) is not None
+            if not course_saved and uid == "local":
+                from .course_archive import is_archived
+
+                if is_archived(slug):
+                    raise HTTPException(409, "这门课已归档，请恢复课程后重试。")
+            if not course_saved:
+                if row["node_id"]:
+                    raise HTTPException(404, "课程已删除。")
+                intent = LearningIntent(goal=row["goal"], level=row["level"], web_search=bool(row["web_search"]))
+                plan = await plan_learning_course(
+                    intent, slug=slug, check_cancel=check_cancel, update_stage=update,
+                    observe=trace if tracing else None, provider=selected_provider(),
+                )
+                if not isinstance(plan, dict):
+                    details = json.loads(plan.body).get("problems", [])
+                    message = "课程路线未通过检查。"
+                    if details:
+                        message += " " + "；".join(details[:2])
+                    raise HTTPException(422, message)
+                course_saved = True
+                nodes = plan["curriculum"]["nodes"]
+            else:
+                nodes = (cs.get_curriculum(slug) or {}).get("nodes") or []
+            if not nodes:
+                raise HTTPException(422, "未找到可用的课程大纲。")
+            if row["all_lessons"]:
+                completed = row["completed_lessons"]
+                checkpoint = row["content_checkpoint"]
+                for index, node in enumerate(nodes[completed:], completed + 1):
+                    await prepare(node, index, len(nodes), checkpoint)
+                    with database() as db:
+                        db.execute(
+                            """UPDATE course_jobs SET completed_lessons=?, content_checkpoint=NULL, ticket=NULL
+                               WHERE uid=? AND id=?""", (index, uid, key),
+                        )
+                    checkpoint = None
+                update(f"全课 {len(nodes)} 节已准备好", "ready")
+            else:
+                index = (next((i for i, n in enumerate(nodes, 1) if n["id"] == row["node_id"]), None)
+                         if row["node_id"] else 1)
+                if index is None:
+                    raise HTTPException(404, "大纲已更新，原目标课时已不存在。")
+                await prepare(nodes[index - 1], index, 1, row["content_checkpoint"])
+                update("课件已准备好" if row["node_id"] else "第一课已准备好", "ready")
     except JobCancelled:
         update("已停止生成，已保存的材料可以继续使用", "cancelled")
     except (HTTPException, concurrency.ConflictError) as exc:

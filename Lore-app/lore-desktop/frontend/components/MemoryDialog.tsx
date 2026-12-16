@@ -126,10 +126,10 @@ export function MemoryDialog({ sessionId, onClose, onWritten, initialEntries }: 
         role="dialog"
         aria-modal="true"
         aria-label="沉淀记忆"
-        className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface-card)] shadow-2xl ring-1 ring-[var(--border)]/50"
+        className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-[var(--border)] bg-[var(--surface-card)] shadow-2xl ring-1 ring-[var(--border)]"
       >
         <header
-          className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] bg-[var(--surface-subtle)]/70 px-5 py-3.5"
+          className="flex shrink-0 items-center gap-2.5 border-b border-[var(--border)] bg-surface-subtle px-5 py-3.5"
         >
           <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand/10 text-brand">
             <Brain className="h-4 w-4 shrink-0" />
@@ -137,7 +137,7 @@ export function MemoryDialog({ sessionId, onClose, onWritten, initialEntries }: 
           <span className="min-w-0 flex-1 font-serif text-base font-semibold text-[var(--foreground)]">沉淀记忆</span>
           <button
             onClick={onClose}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--foreground)]/50 transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
             title="关闭"
           >
             <X className="h-4 w-4" />
@@ -145,7 +145,7 @@ export function MemoryDialog({ sessionId, onClose, onWritten, initialEntries }: 
         </header>
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
-          <p className="mb-4 text-xs text-[var(--foreground)]/60 leading-relaxed">
+          <p className="mb-4 text-xs text-muted leading-relaxed">
             从本会话提炼值得长期记住的内容：只记跨科目、跨会话仍成立的偏好与习惯。
             逐条勾选后可改分节与文案，确认后写入 MEMORY.md。
           </p>
@@ -159,7 +159,7 @@ export function MemoryDialog({ sessionId, onClose, onWritten, initialEntries }: 
 
           {!loading && error && (
             <div className="flex flex-col gap-3">
-              <div className="flex items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2.5 text-xs text-red-600 dark:text-red-400">
+              <div className="flex items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2.5 text-xs text-danger">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 break-all">{error}</span>
               </div>
@@ -237,7 +237,7 @@ export function MemoryDialog({ sessionId, onClose, onWritten, initialEntries }: 
           )}
 
           {saveError && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-red-300/50 bg-red-500/10 px-3 py-2 text-xs text-danger">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span className="min-w-0 flex-1 break-all">{saveError}</span>
             </div>

@@ -18,6 +18,7 @@ test("学习意愿和基础传入，规划失败可重试", async ({page}) => {
   });
   await page.goto("/generate");
   await page.getByLabel("学习目标").fill("学做数据报表");
+  await page.locator("summary").filter({hasText: "高级设置"}).click();
   await page.getByText("零基础",{exact:true}).click();
   await page.getByRole("button",{name:"生成我的课程"}).click();
   await expect(page.getByText(/大纲未通过校验/)).toBeVisible();

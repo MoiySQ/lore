@@ -188,18 +188,6 @@ def reading_position(slug: str, node_id: str, bookmark: ReadingBookmark | None =
     return {"ok": True}
 
 
-@router.get("/sample-progress")
-def get_sample():
-    return {"complete": "@sample" in positions()}
-
-
-@router.put("/sample-progress")
-def complete_sample():
-    with database() as db:
-        db.execute("INSERT OR REPLACE INTO positions VALUES ('@sample','profit',?)", (time.time(),))
-    return {"complete": True}
-
-
 @router.get("/courses/{slug}/nodes/{node_id}/practice-state")
 def practice_state(slug: str, node_id: str):
     version, items = bank(slug, node_id)
@@ -220,7 +208,13 @@ def practice_state(slug: str, node_id: str):
         results = {}
         for row in rows:
             results[row["question"]] = record(row, items.get(row["question"]))
-        drafts = {question: saved(db, (*lesson, question)) for question in items}
+        drafts = {question: {"value": "", "revision": 0} for question in items}
+        if drafts:
+            for row in db.execute(
+                "SELECT question,revision,value FROM drafts WHERE slug=? AND node=? AND content=?", lesson
+            ):
+                if row["question"] in drafts:
+                    drafts[row["question"]] = {"value": row["value"], "revision": row["revision"]}
         history = [
             {"kind": "draft", "question": row["question"], "value": row["value"]}
             for row in db.execute(

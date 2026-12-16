@@ -18,17 +18,17 @@ export function CoursesWorkspace({initialSection}: {initialSection?: LessonSecti
 
   if (subject) return <CourseGraphView subject={subject} initialSection={initialSection} key={JSON.stringify([params.get("workspace") ?? activeWorkspace, subject])}/>;
 
-  return <LearningPage className={creating ? "flex min-h-full w-full max-w-none flex-col" : undefined}>
-    <header className="mb-6">
+  return <LearningPage>
+    <header className="courses-header mb-6">
       <h1 className="text-3xl font-semibold tracking-tight">我的课程</h1>
-      <nav aria-label="课程区" className="mt-4 flex w-fit max-w-full gap-1 rounded-xl border bg-[var(--surface-subtle)] p-1">
+      <nav aria-label="课程区" className="mt-4 grid w-fit max-w-full grid-cols-2 gap-1 rounded-xl border bg-[var(--surface-subtle)] p-1">
         {[
           {href: "/courses", label: "课程库", icon: BookOpen, active: !creating},
           {href: COURSE_CREATE_URL, label: "AI 开课", icon: Sparkles, active: creating},
         ].map(({href, label, icon: Icon, active}) =>
           <Link key={href} href={href} aria-current={active ? "page" : undefined}
-            className={cn("flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm transition-colors",
-              active ? "bg-[var(--surface-card)] font-semibold text-[var(--link)] shadow-xs" : "hover:bg-[var(--muted)]")}>
+            className={cn("flex min-h-9 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors",
+              active ? "bg-[var(--surface-card)] text-[var(--link)] shadow-sm" : "hover:bg-[var(--muted)]")}>
             <Icon size={16} aria-hidden="true"/>{label}
           </Link>)}
       </nav>

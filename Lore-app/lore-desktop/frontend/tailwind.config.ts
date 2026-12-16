@@ -9,6 +9,9 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        secondary: "var(--text-secondary)",
+        muted: "var(--text-muted)",
+        danger: "var(--text-danger)",
         // 品牌色走 CSS 变量（globals.css 定义，暗色模式下自动换更亮调，支持蓝/绿调色方案），支持 /opacity 修饰
         brand: {
           DEFAULT: "rgb(var(--brand-rgb) / <alpha-value>)",

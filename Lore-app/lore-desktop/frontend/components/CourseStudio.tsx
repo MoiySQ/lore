@@ -1,19 +1,21 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { api } from "@/lib/api";
 import { activeCourseJob as active, useCourseJobPolling } from "@/lib/useCourseJobPolling";
 import { useWorkspace } from "@/lib/workspace";
 import { friendlyError, prepareLesson, type CourseJob, type CourseJobCourse } from "@/lib/learning";
+import type { ActiveProvider } from "@/lib/types";
 import { useRuntime } from "./Runtime";
 
 type Job = Pick<CourseJob, "stage" | "error"> & Partial<Omit<CourseJob, "stage" | "error">>;
-type CourseDraft = {goal: string; level: string; webSearch: boolean};
+type CourseDraft = {goal: string; level: string; webSearch: boolean; allLessons: boolean; model?: ActiveProvider};
 type Studio = {
-  draft: CourseDraft; setDraft: (draft: CourseDraft) => void;
+  draft: CourseDraft; setDraft: Dispatch<SetStateAction<CourseDraft>>;
   job: Job | null; busy: boolean; reset: () => void;
-  start: (goal: string, level: string, webSearch: boolean, resume?: CourseJobCourse) => Promise<void>;
-  retry: (id?: string) => Promise<void>;
+  persistentJobs: boolean;
+  start: (model: ActiveProvider, resume?: CourseJobCourse) => Promise<void>;
+  retry: (id?: string, model?: ActiveProvider) => Promise<void>;
   cancel: () => Promise<void>;
   prepare: (target: import("@/lib/learning").LessonTarget) => Promise<void>;
 };
@@ -24,7 +26,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
   const {activeWorkspace, refreshSubjects, refreshSessions} = useWorkspace();
   const {shared, capabilities} = useRuntime();
   const persistentJobs = capabilities?.courseJobs ?? shared;
-  const [draft, setDraft] = useState<CourseDraft>({goal: "", level: "自动判断", webSearch: true});
+  const [draft, setDraft] = useState<CourseDraft>({goal: "", level: "自动判断", webSearch: true, allLessons: false});
   const [job, setJob] = useState<Job | null>(null);
   const [networkError, setNetworkError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -32,7 +34,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
   const revision = useRef(0);
   const latest = useRef<CourseJob | null>(null);
   const dismissed = useRef<string | undefined>(undefined);
-  const request = useRef<{id: string; goal: string; level: string; webSearch: boolean} | null>(null);
+  const request = useRef<{id: string; input: string} | null>(null);
   const busy = submitting || (!!job && (job.status ? active(job.status) : !job.ready && !job.error));
   const reset = () => {
     if (busy || lock.current) return;
@@ -56,9 +58,10 @@ export function CourseStudio({children}: {children: ReactNode}) {
     if (active(result.status)) dismissed.current = undefined;
     if (previous?.id !== result.id || previous.status !== result.status || previous.stage !== result.stage ||
         previous.course?.target.slug !== result.course?.target.slug || previous.error !== result.error ||
-        previous.milestone !== result.milestone) {
+        previous.milestone !== result.milestone || previous.completed_lessons !== result.completed_lessons) {
       setJob(result);
-      if (result.ready && (!previous?.ready || previous.id !== result.id)) void refreshSubjects();
+      if ((result.ready && (!previous?.ready || previous.id !== result.id)) ||
+          (result.completed_lessons && result.completed_lessons !== previous?.completed_lessons)) void refreshSubjects();
     }
   }
   const pollUnavailable = useCourseJobPolling(persistentJobs, revision, lock, latest, receive);
@@ -85,22 +88,24 @@ export function CourseStudio({children}: {children: ReactNode}) {
     }
   }
 
-  async function retry(requestedJob?: string) {
+  async function retry(requestedJob?: string, model?: ActiveProvider) {
     const id = requestedJob ?? job?.id;
-    if (persistentJobs && id) await submitRemote(() => api.retryCourseJob(id), !requestedJob);
-    else if (job?.course) await start("", "自动判断", draft.webSearch, job.course);
+    if (persistentJobs && id) await submitRemote(() => api.retryCourseJob(id, model), !requestedJob);
+    else if (job?.course) await start(undefined, job.course);
   }
 
-  async function start(goal: string, level: string, webSearch: boolean, resume?: CourseJobCourse) {
-    if (lock.current || (!resume && !goal.trim())) return;
+  async function start(model?: ActiveProvider, resume?: CourseJobCourse) {
+    const {goal, level, webSearch, allLessons} = draft;
+    const input = goal.trim();
+    if (lock.current || (!resume && !input)) return;
     if (persistentJobs) {
-      const input = goal.trim();
-      if (request.current?.goal !== input || request.current.level !== level || request.current.webSearch !== webSearch) {
-        request.current = {id: crypto.randomUUID(), goal: input, level, webSearch};
+      const key = JSON.stringify([input, level, webSearch, allLessons, model]);
+      if (request.current?.input !== key) {
+        request.current = {id: crypto.randomUUID(), input: key};
       }
       const id = request.current.id;
       await submitRemote(async () => {
-        const result = await api.createCourseJob(id, input, level, webSearch);
+        const result = await api.createCourseJob(id, input, level, webSearch, allLessons, model);
         request.current = null;
         return result;
       });
@@ -149,7 +154,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
     : networkError
     ? {...job, stage: job?.stage || "暂时无法开课", error: networkError}
     : pollUnavailable && job ? {...job, error: "暂时连不上学习服务，生成可能仍在进行。"} : job;
-  return <Context.Provider value={{job: visible, busy, reset, start, retry, cancel, prepare, draft, setDraft}}>
+  return <Context.Provider value={{job: visible, busy, reset, start, retry, cancel, prepare, draft, setDraft, persistentJobs}}>
     {children}
   </Context.Provider>;
 }

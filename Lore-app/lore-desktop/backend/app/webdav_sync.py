@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import zlib
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -298,7 +299,7 @@ def decode(data: bytes | BinaryIO) -> dict[str, bytes]:
                 check_limits(len(rows), total)
                 files[row.filename] = payload
             return files
-    except (BadZipFile, ValueError, RuntimeError, NotImplementedError):
+    except (BadZipFile, EOFError, zlib.error, ValueError, RuntimeError, NotImplementedError):
         raise HTTPException(422, "WebDAV 上的文件不是有效的 Lore 同步快照。") from None
 
 

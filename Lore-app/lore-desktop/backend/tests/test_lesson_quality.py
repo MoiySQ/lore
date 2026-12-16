@@ -3,7 +3,17 @@ from __future__ import annotations
 import asyncio
 
 from app import llm, produce, roles
-from app.lesson_quality import review_lesson
+from app.lesson_quality import readability_problems, review_lesson
+
+
+def test_readability_flags_template_repetition_but_accepts_a_short_example():
+    repeated = "打开终端后检查当前工作目录，再运行脚本并观察第一行输出，确认这行输出和脚本中的字符串一致，然后记录你在终端中看到的文字。"
+    draft = f"## 学习目标\n{repeated}\n## 最短步骤\n{repeated}\n## 本课小结\n{repeated}"
+    assert len(readability_problems(draft)) == 2
+    assert readability_problems("## 观察结果\n" + repeated * 10)
+    assert readability_problems("## 运行脚本\n将以下代码保存为 `hello.py`。\n\n"
+                                "```python\nprint('你好')\n```\n\n"
+                                "运行 `python hello.py`，终端会输出「你好」。") == []
 
 
 

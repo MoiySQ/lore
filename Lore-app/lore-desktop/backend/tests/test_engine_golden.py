@@ -252,6 +252,8 @@ def test_golden_export_and_reading_node_mode(client, monkeypatch, produce_subjec
 
     monkeypatch.setenv("STUDYMATE_ENGINE", "node")
     slug, _base = produce_subject
+    produced = client.post(f"/api/courses/{slug}/nodes/demo.intro/produce", json={})
+    assert "done" in {name for name, _ in _sse_events(produced)}
     first = client.get(f"/api/courses/{slug}/reading").json()
     assert first["engine"] == "node" and first["fresh"] is False
     assert (DATA_DIR / "exports" / slug / "index.html").is_file()
@@ -262,3 +264,6 @@ def test_golden_export_and_reading_node_mode(client, monkeypatch, produce_subjec
     assert forced.json()["engine"] == "node"
     served = client.get(f"/api/exports/{slug}/index.html")
     assert served.status_code == 200 and "text/html" in served.headers["content-type"]
+    data = client.get(f"/api/exports/{slug}/data.js")
+    assert data.status_code == 200 and "超时重试 → 向服务器发起请求" in data.text
+    assert "lore-flow:" in data.text

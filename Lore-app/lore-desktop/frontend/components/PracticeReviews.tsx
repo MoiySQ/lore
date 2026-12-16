@@ -50,7 +50,7 @@ export function PracticeReviews() {
     onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-semibold">错题复习</summary>
     <div className="mt-3 max-h-72 space-y-3 overflow-y-auto" aria-label="错题复习">
-      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       {!items.length && !error && <p className="text-sm opacity-70">答题卡中加入概念本的题目会出现在这里。</p>}
       {items.map(review => <article key={review.id} className="rounded-xl border border-[var(--border)] p-3 text-sm">
         <h3 className="font-medium">{review.prompt}</h3>

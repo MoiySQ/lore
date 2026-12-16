@@ -19,35 +19,50 @@ export function useCourseJobPolling(
   useEffect(() => {receiveRef.current = receive;});
   useEffect(() => {
     if (!shared) return;
-    const controller = new AbortController();
+    let disposed = false;
+    let request: AbortController | undefined;
     let timer: number;
-    let polling = false;
+    let failures = 0;
     async function poll() {
-      if (controller.signal.aborted || polling) return;
+      if (disposed || request) return;
       window.clearTimeout(timer);
       if (document.hidden) return;
-      polling = true;
+      const controller = new AbortController();
+      request = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 10_000);
       const started = revision.current;
       try {
         const result = await api.getCourseJob(controller.signal);
-        if (!controller.signal.aborted) setPollUnavailable(false);
-        if (started === revision.current && !lock.current && !controller.signal.aborted) receiveRef.current(result);
+        if (disposed || started !== revision.current || lock.current) return;
+        failures = 0;
+        setPollUnavailable(false);
+        receiveRef.current(result);
       } catch {
-        if (!controller.signal.aborted && activeCourseJob(latest.current?.status)) setPollUnavailable(true);
+        if (disposed || started !== revision.current || lock.current) return;
+        failures++;
+        if (activeCourseJob(latest.current?.status)) setPollUnavailable(true);
       } finally {
-        polling = false;
-        if (!controller.signal.aborted && activeCourseJob(latest.current?.status)) {
-          timer = window.setTimeout(poll, 1600);
+        window.clearTimeout(timeout);
+        request = undefined;
+        if (!disposed) {
+          if (activeCourseJob(latest.current?.status)) timer = window.setTimeout(poll, 1600);
+          else if (failures > 0 && failures <= 3) timer = window.setTimeout(poll, 1600 * 2 ** (failures - 1));
         }
       }
     }
     void poll();
-    const focus = () => {if (!document.hidden) void poll();};
+    const focus = () => {
+      if (document.hidden) return;
+      failures = 0;
+      void poll();
+    };
     document.addEventListener("visibilitychange", focus);
     window.addEventListener("focus", focus);
     window.addEventListener("studymate-course-job", focus);
     return () => {
-      controller.abort(); window.clearTimeout(timer);
+      disposed = true;
+      request?.abort();
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", focus);
       window.removeEventListener("focus", focus);
       window.removeEventListener("studymate-course-job", focus);

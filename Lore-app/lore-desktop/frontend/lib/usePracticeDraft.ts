@@ -59,6 +59,7 @@ export function usePracticeDraft({
   const currentValue = useRef(value);
   const [writingDraft, setWritingDraft] = useState(false);
   const [result, setResult] = useState(remoteResult);
+  const awaitingResult = useRef<number | null>(null);
   const [dirty, setDirty] = useState(!!recovered && recovered.value !== remoteDraft.value);
   const [conflict, setConflict] = useState<PracticeDraft | undefined>(() =>
     recovered && recovered.value !== remoteDraft.value && recovered.revision !== remoteDraft.revision ? remoteDraft : undefined);
@@ -104,11 +105,17 @@ export function usePracticeDraft({
     }
   }, [remoteDraft, remoteResult, draft.revision, dirty, value, recoveryKey, busy]);
   useEffect(() => {
+    // A write conflict can arrive before the practice-state refresh with its grading result.
+    if (awaitingResult.current === remoteDraft.revision && draft.revision === remoteDraft.revision) {
+      awaitingResult.current = null;
+      setResult(remoteResult);
+      return;
+    }
     if (remoteResult && remoteResult.operation === result?.operation && remoteResult.feedback && !result.feedback) {
       setResult(remoteResult);
       setError("");
     }
-  }, [remoteResult, result]);
+  }, [remoteResult, result, remoteDraft.revision, draft.revision]);
   function change(text: string) {
     currentValue.current = text;
     writeRecovery(recoveryKey, text === draft.value && !saving.current ? null : {value: text, revision: draft.revision});
@@ -199,6 +206,10 @@ export function usePracticeDraft({
     writeRecovery(recoveryKey, null);
     setDraft(conflict);
     setValue(conflict.value);
+    awaitingResult.current = conflict.revision;
+    setResult(undefined);
+    setStatus("");
+    setError("");
     setConflict(undefined);
     setDirty(false);
     operation.current = null;

@@ -9,6 +9,31 @@ from typing import Any
 from .learning_contract import CHECKPOINT_ANCHOR, criteria_lines
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_META_SECTIONS = {"本课成果", "学习目标", "关键步骤", "最短步骤", "环境与最短步骤", "本课小结"}
+
+
+class LessonReadabilityError(ValueError):
+    pass
+
+
+def readability_problems(text: str) -> list[str]:
+    """Flag concrete repetition and unusually long blocks in new prose drafts."""
+    text = text.replace("\r\n", "\n")
+    text = re.sub(r"\A---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|\Z)", "", text)
+    text = re.sub(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$", "", text, flags=re.M)
+    text = re.sub(r"^::: (?:svg|flow|code|resources|quiz)\b[^\n]*\n[\s\S]*?^:::[ \t]*$", "", text, flags=re.M)
+    headings = re.findall(r"^##[ \t]+(.+)$", text, re.M)
+    problems = []
+    if len(_META_SECTIONS.intersection(heading.strip() for heading in headings)) >= 3:
+        problems.append("删掉重复展开同一过程的目标、步骤和小结，把必要解释放到对应操作旁")
+    prose = re.sub(r"^[ \t]*(?:#{1,6}[ \t]|[|]|:::).*$", "", text, flags=re.M)
+    paragraphs = [" ".join(block.split()) for block in re.split(r"\n[ \t]*\n", prose) if block.strip()]
+    substantive = [block for block in paragraphs if len(block) >= 55]
+    if len(substantive) != len(set(substantive)):
+        problems.append("正文有重复段落，每段只留一个位置")
+    if any(len(block) > 480 and not re.match(r"[-*+] |\d+[.)] ", block) for block in paragraphs):
+        problems.append("正文有过长的连续段落，按读者要完成的步骤拆分，并删掉与本课目标无关的细节")
+    return problems
 
 
 def _python_examples(text: str):

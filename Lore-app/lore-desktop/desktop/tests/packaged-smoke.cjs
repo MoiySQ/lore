@@ -41,10 +41,9 @@ async function smoke() {
   try {
     await start();
     const startupMs = performance.now() - started;
-    assert.match(await (await request("/sample")).text(), /Lore/);
+    assert.match(await (await request("/courses")).text(), /Lore/);
     assert.match(await (await request("/practice")).text(), /Lore/);
     await request("/api/settings/onboarding", "POST");
-    await request("/api/sample-progress", "PUT");
     const jobPath = "/api/course-jobs/" + randomUUID();
     await request(jobPath, "PUT", {goal: "理解网络通信"});
     let job;
@@ -123,10 +122,9 @@ async function smoke() {
     await start();
     const restartMs = performance.now() - restart;
     assert.equal(await app.page.evaluate(() => localStorage.getItem("studymate-theme")), "dark");
-    assert.equal((await (await request("/api/sample-progress")).json()).complete, true);
     assert.equal((await (await request(jobPath)).json()).status, "ready");
     console.log(JSON.stringify({startupMs: Math.round(startupMs), restartMs: Math.round(restartMs), courseApiP95Ms: Math.round(samples[28]),
-      samples: samples.length, checks: "sample, course generation, Markdown reader, static export, attachments, SSE, preference persistence, restart, crash cleanup"}));
+      samples: samples.length, checks: "course library, course generation, Markdown reader, static export, attachments, SSE, preference persistence, restart, crash cleanup"}));
     succeeded = true;
   } finally {
     await app?.close({crash: succeeded});

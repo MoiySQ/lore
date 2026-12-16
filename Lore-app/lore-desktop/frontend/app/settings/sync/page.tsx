@@ -2,8 +2,9 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRuntime } from "@/components/Runtime";
-import { Action } from "@/components/LearningUI";
+import { Action, LearningError } from "@/components/LearningUI";
 
+type SyncAction = "auto" | "upload" | "download";
 type Settings = {url: string; username: string; password_set: boolean; last_sync: string | null};
 type Changes = {added: number; modified: number; removed: number};
 type SyncResult =
@@ -28,8 +29,10 @@ async function request<T>(route: string, method = "GET", body?: object, signal?:
     method, signal, cache: "no-store", headers: {"Content-Type": "application/json"},
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = await response.json();
-  if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "同步服务暂时不可用。");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || typeof data !== "object" || Array.isArray(data)) {
+    throw Error(typeof data?.detail === "string" && data.detail.trim() ? data.detail : "同步服务暂时不可用。");
+  }
   return data as T;
 }
 
@@ -42,7 +45,8 @@ export default function SyncSettingsPage() {
   const [url, setUrl] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<SyncAction | "save" | "test" | null>(null);
+  const busy = pending !== null;
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [conflict, setConflict] = useState<Extract<SyncResult, {result: "conflict"}>>();
@@ -59,9 +63,9 @@ export default function SyncSettingsPage() {
     return () => controller.abort();
   }, [syncEnabled, loadAttempt]);
 
-  async function run(action: () => Promise<void>) {
+  async function run(name: SyncAction | "save" | "test", action: () => Promise<void>) {
     if (busy) return;
-    setBusy(true);
+    setPending(name);
     setError("");
     setMessage("");
     try {
@@ -69,13 +73,13 @@ export default function SyncSettingsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "操作未完成，请重试。");
     } finally {
-      setBusy(false);
+      setPending(null);
     }
   }
 
   function save(event: FormEvent) {
     event.preventDefault();
-    void run(async () => {
+    void run("save", async () => {
       const settings = await request<Settings>("settings", "PUT", {url, username, password: password || null});
       setSaved(settings);
       setUrl(settings.url);
@@ -86,11 +90,11 @@ export default function SyncSettingsPage() {
     });
   }
 
-  function sync(choice: "auto" | "upload" | "download") {
+  function sync(choice: SyncAction) {
     if (choice !== "auto" && !window.confirm(choice === "upload"
       ? "将本机学习数据上传为云端版本？当前云端文件会先备份到本机。"
       : "应用云端学习数据？当前本机资料会先备份。")) return;
-    void run(async () => {
+    void run(choice, async () => {
       const result = await request<SyncResult>("run", "POST", {
         choice, expected_local: conflict?.local, expected_remote: conflict?.remote,
       });
@@ -115,7 +119,7 @@ export default function SyncSettingsPage() {
     </header>
     {!saved && (loadError
       ? <div className="flex flex-wrap items-center gap-2">
-          <p role="alert">{loadError}</p>
+          <LearningError text={loadError} modelSettings={false}/>
           <Action tone="subtle" onClick={() => {setLoadError(""); retryLoad(attempt => attempt + 1);}}>重新加载设置</Action>
         </div>
       : <p role="status">正在加载同步设置…</p>)}
@@ -133,15 +137,15 @@ export default function SyncSettingsPage() {
           placeholder={saved?.password_set ? "本次启动已设置" : "仅在本次启动期间保留"}/>
       </label>
       <div className="flex flex-wrap gap-2">
-        <Action type="submit" disabled={busy || !saved}>保存设置</Action>
-        <Action type="button" tone="subtle" disabled={busy || !ready} onClick={() => void run(async () => {
+        <Action type="submit" busy={pending === "save"} disabled={busy || !saved}>保存设置</Action>
+        <Action type="button" tone="subtle" busy={pending === "test"} disabled={busy || !ready} onClick={() => void run("test", async () => {
           await request("test", "POST");
           setMessage("WebDAV 目录可访问。");
         })}>测试连接</Action>
       </div>
     </form>
     <div className="flex flex-wrap items-center gap-3">
-      <Action busy={busy} disabled={!ready} onClick={() => sync("auto")}>立即同步</Action>
+      <Action busy={pending === "auto"} disabled={busy || !ready} onClick={() => sync("auto")}>立即同步</Action>
       {saved?.last_sync && <span className="text-sm opacity-70">上次同步 {new Date(saved.last_sync).toLocaleString()}</span>}
     </div>
     {conflict && <section className="rounded-xl border border-[var(--border)] p-4 text-sm" aria-label="同步冲突">
@@ -165,12 +169,12 @@ export default function SyncSettingsPage() {
       </p>}
       {conflict.backup_dir && <p className="mt-2 break-all opacity-70">备份目录 {conflict.backup_dir}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
-        <Action tone="subtle" disabled={busy || !ready} onClick={() => sync("upload")}>使用本机版本</Action>
-        {conflict.remote !== null && <Action tone="subtle" disabled={busy || !ready} onClick={() => sync("download")}>使用云端版本</Action>}
+        <Action tone="subtle" busy={pending === "upload"} disabled={busy || !ready} onClick={() => sync("upload")}>使用本机版本</Action>
+        {conflict.remote !== null && <Action tone="subtle" busy={pending === "download"} disabled={busy || !ready} onClick={() => sync("download")}>使用云端版本</Action>}
       </div>
     </section>}
-    {message && <p role="status" className="text-sm">{message}</p>}
-    {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+    {message && <p role="status" className="break-words text-sm">{message}</p>}
+    <LearningError text={error} modelSettings={false}/>
     <p className="text-sm opacity-65">模型密钥和 WebDAV 凭据保存在本机。首次同步前请确认目录属于你。</p>
   </section>;
 }

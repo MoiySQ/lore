@@ -1,6 +1,6 @@
 import { api, normalizeError, produceNode } from "./api";
 import {lessonURL, type LessonTarget} from "./courseRoutes";
-import type {LessonAvailability} from "./types";
+import type {ActiveProvider, LessonAvailability} from "./types";
 
 export {lessonURL, practiceURL, type LessonTarget} from "./courseRoutes";
 
@@ -12,6 +12,9 @@ export type CourseJob = {
   goal?: string;
   level?: string;
   milestone?: number;
+  all_lessons?: boolean;
+  completed_lessons?: number;
+  model?: ActiveProvider | null;
   kind?: "course" | "lesson";
   ticket?: string | null;
   stage: string;

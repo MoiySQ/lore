@@ -843,17 +843,17 @@ export function ChatView() {
                     alt="Lore"
                     className="mb-5 h-20 w-20 rounded-2xl shadow-xs"
                   />}
-                  <h1 className="mb-2.5 font-serif text-3xl sm:text-4xl font-medium tracking-tight text-[var(--foreground)]">
+                  <h1 className="mb-2.5 text-balance font-serif text-[clamp(1.5rem,9cqw,2.25rem)] font-medium leading-tight tracking-tight text-[var(--foreground)]">
                     {shared ? "今天想弄懂什么？" : greeting}
                   </h1>
                   {shared ? <div className="mt-3">
-                    <p className="text-sm leading-6 opacity-70">问一个具体问题，或先做一道练习。</p>
+                    <p className="text-balance text-sm leading-6 text-secondary">问一个具体问题，或先做一道练习。</p>
                     <button type="button" onClick={() => composerFillRef.current?.fill("请出一道适合我当前进度的练习题。")}
                       className="mt-4 inline-flex min-h-9 items-center gap-2 rounded-xl border bg-[var(--surface-card)] px-3 text-sm transition-colors hover:bg-[var(--muted)]">
                       <Brain size={16} className="text-[var(--link)]" aria-hidden="true"/>来一道练习
                     </button>
                   </div> : <>
-                  <p className="mb-7 max-w-md text-sm text-[var(--foreground)]/60 leading-relaxed">
+                  <p className="mb-7 max-w-md text-sm text-muted leading-relaxed">
                     Lore 会陪你讲概念、做练习、跑项目。直接输入问题，或从下面的起点开始。
                   </p>
                   <div className="flex max-w-[720px] flex-wrap justify-center gap-2.5">
@@ -861,7 +861,7 @@ export function ChatView() {
                       <button
                         key={s}
                         onClick={() => composerFillRef.current?.fill(s)}
-                        className="rounded-full border border-[var(--border)] bg-[var(--surface-card)] px-4 py-2 text-sm text-[var(--foreground)]/85 shadow-xs transition-colors hover:border-brand/40 hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+                        className="rounded-full border border-[var(--border)] bg-[var(--surface-card)] px-4 py-2 text-sm text-secondary shadow-xs transition-colors hover:border-brand/40 hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                       >
                         {s}
                       </button>
@@ -883,7 +883,7 @@ export function ChatView() {
               {!shared && !hasMessages && subjectsLoaded && subjects.length === 0 && (
                 <p
                   data-testid="no-subject-hint"
-                  className="mx-auto mb-4 max-w-2xl text-center text-xs text-[var(--foreground)]/50"
+                  className="mx-auto mb-4 max-w-2xl text-center text-xs text-muted"
                 >
                   当前工作区还没有科目。可在下方关联行「工作区」里选择项目文件夹，或点击「AI 开课」。
                 </p>
@@ -1018,7 +1018,7 @@ export function ChatView() {
                             ) : deleting ? (
                               <span
                                 data-testid="turn-delete-confirm"
-                                className="flex items-center gap-2 rounded-md bg-red-500/10 px-2 py-0.5 text-[11px] text-red-600 dark:text-red-400"
+                                className="flex items-center gap-2 rounded-md bg-red-500/10 px-2 py-0.5 text-[11px] text-danger"
                               >
                                 删除本轮（问答一起删）？
                                 <button
@@ -1043,7 +1043,7 @@ export function ChatView() {
                                 <button
                                   type="button"
                                   onClick={() => handleCopyMessage(i, clean)}
-                                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--foreground)]/50 hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                                   title="复制回答"
                                 >
                                   {copiedIndex === i ? (
@@ -1061,7 +1061,7 @@ export function ChatView() {
                                 <button
                                   type="button"
                                   onClick={() => saveToMisconceptions(i, clean)}
-                                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--foreground)]/50 hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                                   title="记入概念本"
                                 >
                                   <NotebookPen className="h-3 w-3" />
@@ -1072,7 +1072,7 @@ export function ChatView() {
                                   data-testid="turn-delete"
                                   disabled={!sessionId || streaming || building || unsynced}
                                   onClick={() => setConfirmDeleteIndex(i)}
-                                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--foreground)]/50 hover:bg-red-500/10 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:text-red-400"
+                                  className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted hover:bg-red-500/10 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
                                   title="删除本轮（用户提问与这条回复一起删）"
                                 >
                                   <Trash2 className="h-3 w-3" />
@@ -1084,7 +1084,7 @@ export function ChatView() {
                         )}
 
                         {showCursor && (
-                          <div className="flex items-center gap-2 py-1 text-sm text-[var(--foreground)]/60">
+                          <div className="flex items-center gap-2 py-1 text-sm text-muted">
                             <Loader2 className="h-4 w-4 animate-spin text-brand" />
                             <span className="text-xs">Lore 正在思考…</span>
                           </div>
@@ -1178,7 +1178,7 @@ export function ChatView() {
                 )}
               >
                 <label className="flex items-center gap-1.5 text-xs">
-                  <span className="shrink-0 text-[11px] text-[var(--foreground)]/50">科目</span>
+                  <span className="shrink-0 text-[11px] text-muted">科目</span>
                   <select
                     value={activeSubjectSlug ?? ""}
                     onChange={(e) => {
@@ -1200,7 +1200,7 @@ export function ChatView() {
 
                 {!shared && <label className="flex items-center gap-1.5 text-xs">
                   <FolderOpen className="h-3 w-3 shrink-0 opacity-50" />
-                  <span className="shrink-0 text-[11px] text-[var(--foreground)]/50">工作区</span>
+                  <span className="shrink-0 text-[11px] text-muted">工作区</span>
                   <select
                     value={activeWorkspace ?? ""}
                     onChange={(e) => {
@@ -1428,7 +1428,7 @@ function KindMessageCard({
       data-testid={isError ? "orchestration-error" : "orchestration-stage"}
       className={clsx(
         "rounded-xl px-4 py-2 text-xs",
-        isError ? "border border-red-300/50 bg-red-500/10 text-red-600 dark:text-red-400" : "opacity-80",
+        isError ? "border border-red-300/50 bg-red-500/10 text-danger" : "opacity-80",
       )}
       style={isError ? undefined : { background: "var(--muted)" }}
     >
@@ -1459,7 +1459,7 @@ function IconAction({
       aria-label={title}
       disabled={disabled}
       onClick={onClick}
-      className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--foreground)]/50 transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-40"
+      className="flex h-6 w-6 items-center justify-center rounded-md text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-40"
     >
       {children}
     </button>
@@ -1500,7 +1500,7 @@ function AssessmentStatus({ outcome }: { outcome: AssessmentOutcome }) {
       className={clsx(
         "flex w-fit flex-col gap-0.5 rounded-lg border px-2.5 py-1.5 text-xs",
         failed
-          ? "border-red-300/60 bg-red-500/10 text-red-600 dark:text-red-400"
+          ? "border-red-300/60 bg-red-500/10 text-danger"
           : "border-emerald-300/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
       )}
     >
@@ -1799,7 +1799,7 @@ function UserMessageEditor({
         </div>
       )}
 
-      {error && <p className="mt-1.5 text-[11px] text-red-500">{error}</p>}
+      {error && <p className="mt-1.5 text-[11px] text-danger">{error}</p>}
 
       <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2" style={{ borderColor: "var(--border)" }}>
         <div className="flex items-center gap-1.5">
@@ -1817,7 +1817,7 @@ function UserMessageEditor({
             type="button"
             data-testid="message-edit-add-file"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--foreground)]/60 hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
             title="添加附件"
           >
             <Paperclip className="h-3.5 w-3.5" />
@@ -1856,14 +1856,14 @@ function ToolCards({ tools }: { tools: ToolActivity[] }) {
         <details
           key={tool.id}
           data-testid="tool-card"
-          className={clsx("rounded-lg border px-2.5 py-1.5 text-xs", tool.status === "error" && "border-red-400/50 bg-red-500/10 text-red-700 dark:text-red-300")}
+          className={clsx("rounded-lg border px-2.5 py-1.5 text-xs", tool.status === "error" && "border-red-400/50 bg-red-500/10 text-danger")}
           style={tool.status === "error" ? undefined : { borderColor: "var(--border)", background: "var(--muted)" }}
         >
           <summary className="flex cursor-pointer list-none items-center gap-1.5">
             {tool.status === "running" ? (
               <Loader2 className="h-3 w-3 shrink-0 animate-spin text-brand" />
             ) : tool.status === "error" ? (
-              <AlertCircle className="h-3 w-3 shrink-0 text-red-500" />
+              <AlertCircle className="h-3 w-3 shrink-0 text-danger" />
             ) : (
               <Wrench className="h-3 w-3 shrink-0 text-emerald-500" />
             )}

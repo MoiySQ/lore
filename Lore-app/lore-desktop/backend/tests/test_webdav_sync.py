@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from zipfile import ZipFile
@@ -12,6 +13,19 @@ from fastapi import HTTPException
 
 from app import config, course_jobs, learning_activity, webdav_sync as sync
 from app.scope import account_id
+
+
+@pytest.mark.parametrize("failure", [EOFError, zlib.error])
+def test_snapshot_read_errors_report_invalid_snapshot(monkeypatch, failure):
+    data = sync.encode({"sessions/notes.json": b"{}"})
+
+    def unreadable(*args):
+        raise failure
+
+    monkeypatch.setattr(ZipFile, "read", unreadable)
+    with pytest.raises(HTTPException, match="有效的 Lore 同步快照") as error:
+        sync.decode(data)
+    assert error.value.status_code == 422
 
 
 @pytest.fixture
@@ -87,7 +101,8 @@ def test_two_desktops_sync_without_mixing_credentials_or_overwriting_changes(tmp
                              "active": {"provider_id": "only-on-first-device"}}), encoding="utf-8")
     token = account_id.set(devices[0])
     try:
-        learning_activity.complete_sample()
+        with learning_activity.database() as db:
+            db.execute("INSERT INTO positions VALUES ('course', 'lesson', 1)")
     finally:
         account_id.reset(token)
     assert run(0)["result"] == "uploaded"
@@ -102,7 +117,7 @@ def test_two_desktops_sync_without_mixing_credentials_or_overwriting_changes(tmp
     assert (profiles[1] / "settings.json").read_text() == "local credentials"
     token = account_id.set(devices[1])
     try:
-        assert learning_activity.get_sample() == {"complete": True}
+        assert "course" in learning_activity.positions()
     finally:
         account_id.reset(token)
     assert run(1)["result"] == "unchanged"

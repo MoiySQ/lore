@@ -40,7 +40,7 @@ from .lesson_paths import (
     lab_entry_link as lab_entry_link,
 )
 from .lesson_delivery import _delivered_digest, _missing_delivery_files, _write_and_promote
-from .lesson_quality import review_lesson
+from .lesson_quality import LessonReadabilityError, readability_problems, review_lesson
 from .quiz_bank import read_quiz_file
 
 PRACTICE_GUIDANCE = (
@@ -50,11 +50,15 @@ PRACTICE_GUIDANCE = (
 )
 
 VISUAL_GUIDANCE = (
-    "从一个可以观察的现象引出新概念，可用一句生活类比，再说明类比在哪里失效。"
-    "解释启动、编译、请求调用等顺序时，用一张简明流程图。用 ~~~course-flow 开头，第一行写图标题，"
-    "接下来逐行列 2–5 个步骤（每步最多 22 字），最后用 ~~~ 结束。"
-    "要展示条件分支、版本/参数对比或可核对的数据，用 Markdown 表格，写清条件、单位或来源。"
-    "紧接图表解释学生应观察什么。自己绘制的图标为示意图，不伪造实际软件截图、基准值或运行日志。"
+    "流程图是可选项。只有需要同时看清分支、汇合、回路或难以用文字说明的顺序时才画。"
+    "顺着两三条命令就能做完的操作直接写步骤。"
+    "确实需要图时用 ~~~course-flow，首行写标题。简单顺序可逐行写 2–8 个步骤；"
+    "有分支时每行写 `a | start | 进入任务`、`b | decision | 条件满足？` 或 "
+    "`c | end | 完成 | 可选补充说明` 一类的节点，类型限 start、step、decision、end，"
+    "再逐行写 `a -> b`、`b -> c | 是` 一类的连线。最多 8 个节点、12 条线。"
+    "图标题不超过 60 字，节点标题不超过 48 字，补充说明不超过 64 字，线标签不超过 24 字，用 ~~~ 结束。"
+    "版本、参数或数据对比优先用 Markdown 表格，写清条件、单位或来源。"
+    "把图表与对应操作放在一起，图注只指出该看哪里。不同形式不重复同一组步骤。"
 )
 
 MAX_RETRIES = 2
@@ -451,24 +455,25 @@ def content_values(base: Path, slug: str, node: dict[str, Any], index: int) -> s
         [
             "【本课任务】把下面的节点讲成一节课，产出「课件内容文件」。",
             "Markdown 首部必须使用 YAML front matter，至少包含 title 与 goal。title 使用节点标题，goal 使用节点 objective。",
-            "开场只用一小段交代本课成果，最多两句。开场不另设介绍小节，代码、输出、流程图和排错放在对应正文小节。"
-            "正文给出可复现的例子，并说明决定结果的关键步骤和易错边界。",
+            "第一个屏幕就给读者可执行的第一步或可观察的现象。开场最多两句，不另设目标、背景或导读小节。"
+            "围绕一个完整可复现的例子展开：必要前提、实际操作、预期结果。每一步只解释影响结果的关键条件。",
             ("【Python 安装首课】按打开终端检查、选择下载渠道、完成安装、验证版本、保存并运行第一个脚本的顺序写。"
              "每步给操作位置、命令适用环境和预期现象。含安装后的版本命令、完整的 print 示例及预期输出。"
              "遇到找不到命令时，给出可执行的排查步骤。"
              if research and research.python_setup else ""),
-            ("【Windows 安装核对】根据选用的 Python 版本区分安装管理器和传统安装向导，分别写验证方法。"
-             "安装选项和路径随发行方式变化。where.exe 默认只搜索当前目录与 PATH。"
+            ("【Windows 安装核对】按选用的 Python 版本写一条安装主线。旧环境仅给确有需要的短提示和官方入口。"
              "官方依据：https://docs.python.org/3/using/windows.html"
              if research and research.python_setup and research.device and research.device.system == "Windows" else ""),
             ("【有基础首课】先写一个名为「起点自测」的二级小节。用一项短任务检查本课所需基础，给出可核对的通过标准；"
              "通过就进入应用案例，卡住时提供针对该缺口的简短回顾。"
              if research and research.entry_diagnostic else ""),
-            "同一知识点只完整解释一次。代码、说明、表格各承担不同信息；只有必要时保留对照版本。小节用短标题，避免逐行复述代码或在结尾重讲开头。",
-            "实操类课件给出适用环境和最短运行步骤。Windows 命令按实际终端写；若有跨平台差异，给清楚的替代命令。注明输入约束，样例输出应逐步核对。",
+            "用 2–4 个按任务命名的短小节作为常见篇幅。不要用「本课成果」「关键步骤」「最短步骤」重复展开同一流程。"
+            "交稿前逐段删去可以省掉的文字：检查删了以后读者是否仍能完成目标、理解结果或诊断最可能的失败。"
+            "操作主线只用课程约定的平台和工具。替代平台、内部原理和少见异常只在目标明确需要时展开；必要排错紧挨出错步骤，一条现象配一个动作。",
             PRACTICE_GUIDANCE,
             VISUAL_GUIDANCE,
-            "每处练习锚点对应已讲明的前提或示例；按需布置题目，优先用少量题检查不同技能。",
+            "常规短课优先留一个锚点，让读者先脱离例子预测或完成短变式，作答后再看反馈。"
+            "实操页承担完整任务与参考解，正文只做简短引入与跳转，避免重复题面。",
             "交付汇报按锚点简述：要验证的学习目标、学生已读到的前提、允许用于对照的事实或结果。资料引文只作教学依据。",
             *_node_block(node),
             _checkpoint_values(node, writing_quiz=False),
@@ -547,7 +552,7 @@ def _compact_delivery(route: str, values: str) -> str:
         return values + "\n【简化交付】每个锚点一道题，只交必需文件。"
     lesson = lesson.partition("】\n")[2]
     lesson, delivery_marker, delivery = lesson.partition("\n【交付前自检】")
-    lesson = re.sub(r"^::: svg\b[^\n]*\n[\s\S]*?^:::[ \t]*$", "", lesson, flags=re.M)
+    lesson = re.sub(r"^::: (?:svg|flow)\b[^\n]*\n[\s\S]*?^:::[ \t]*$", "", lesson, flags=re.M)
     spans = re.split(r"(?=^##\s)", lesson, flags=re.M)
     excerpts = []
     for span in spans:
@@ -611,11 +616,22 @@ def fixture_content_envelope(values: str) -> dict[str, Any]:
     lab_link = (
         (f"\n实操任务见 [lab/{seq}-stage/README.md](../lab/{seq}-stage/README.md)。\n" if kind == "实操" else "")
     )
+    flow = (
+        "~~~course-flow\n一次浏览器请求的流程\n"
+        "request | start | 浏览器加载页面\n"
+        "cache | decision | 有可用缓存？\n"
+        "fetch | step | 向服务器发起请求\n"
+        "status | decision | 收到响应？ | 超时后允许重试\n"
+        "response | end | 浏览器收到响应\n"
+        "request -> cache\ncache -> response | 有\ncache -> fetch | 无\n"
+        "fetch -> status\nstatus -> response | 是\nstatus -> fetch | 超时重试\n~~~\n\n"
+        if seq == "0001" and "【Python 安装首课】" not in values else ""
+    )
     content = (
         f"---\ntitle: {title}\ngoal: {goal}\n---\n\n"
         "## 这节课讲什么\n\n"
         f"{goal}。先从一个具体现象入手，把要解决的问题立起来。\n\n"
-        "~~~course-flow\n一次浏览器请求的流程\n浏览器发起请求\n服务器处理请求\n浏览器收到响应\n~~~\n\n"
+        f"{flow}"
         f"::: quiz L1 锚点：{title}的核心判断\n\n:::\n\n"
         "::: practice 练习 | 动手试一试\n\n"
         "按本课要点完成一个小练习，把结果记录下来。\n\n:::\n\n"
@@ -973,9 +989,15 @@ async def dispatch(
             limits = {"course_budget": True} if not use_role_tools else {}
             envelope = await roles.dispatch_role(provider, route, values + correction, fixture_kind=route, **limits)
             if required:
-                missing_delivery = _missing_delivery_files(roles.envelope_files(envelope), required)
+                files = roles.envelope_files(envelope)
+                missing_delivery = _missing_delivery_files(files, required)
                 if missing_delivery:
                     raise ValueError("缺少必需的非空文件：" + "、".join(missing_delivery))
+                if route == "produce_content" and not use_role_tools:
+                    page = next(file["content"] for file in files if file["path"] == required[0])
+                    problems = readability_problems(page)
+                    if problems:
+                        raise LessonReadabilityError("；".join(problems))
             await emit({"event": "role_end", "role_id": role_id, "role": owner, "status": "done"})
             if loop_fallback:
                 await emit({"event": "stage", "stage": "备用派工", "status": "done"})
@@ -1059,6 +1081,7 @@ async def dispatch(
             "event": "error",
             "message": f"{owner}连续 {attempts} 次交付不合规，已停止：{last_error}",
             **({"code": "incomplete_role_delivery", "missing": missing_delivery} if missing_delivery else {}),
+            **({"code": "lesson_readability"} if isinstance(last_error, LessonReadabilityError) else {}),
         }
     )
     return None

@@ -34,6 +34,24 @@ struct Desktop {
     closing: AtomicBool,
 }
 
+// Match the physical panel, but give Tauri logical dimensions so Windows DPI is applied once.
+fn window_preset(width: u32, height: u32) -> (f64, f64) {
+    match (width, height) {
+        (2560.., 1600..) => (1480.0, 900.0),
+        (2560.., 1440..) => (1440.0, 860.0),
+        (2160.., 1200..) => (1360.0, 820.0),
+        _ => (1280.0, 780.0),
+    }
+}
+
+#[test]
+fn desktop_window_presets() {
+    assert_eq!(window_preset(1920, 1080), (1280.0, 780.0));
+    assert_eq!(window_preset(2240, 1400), (1360.0, 820.0));
+    assert_eq!(window_preset(2560, 1440), (1440.0, 860.0));
+    assert_eq!(window_preset(2560, 1600), (1480.0, 900.0));
+}
+
 fn message(
     window: Option<&WebviewWindow>,
     text: &str,
@@ -182,14 +200,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }))
         .setup(move |app| {
+            let (width, height) = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|monitor| window_preset(monitor.size().width, monitor.size().height))
+                .unwrap_or((1340.0, 878.0));
             let window = WebviewWindowBuilder::new(
                 app,
                 "main",
                 WebviewUrl::External("about:blank".parse()?),
             )
             .title("Lore")
-            .inner_size(1340.0, 878.0)
+            .inner_size(width, height)
             .min_inner_size(880.0, 600.0)
+            .prevent_overflow_with_margin(tauri::LogicalSize::new(48.0, 48.0))
+            .center()
             .visible(false)
             .zoom_hotkeys_enabled(true)
             .data_directory(setup.layout.data.join("webview2-profile"))

@@ -1,6 +1,6 @@
 "use client";
 
-import { courseURL } from "@/lib/courseRoutes";
+import { COURSE_CREATE_URL, courseURL } from "@/lib/courseRoutes";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -67,25 +67,25 @@ export function CourseLibrary({courses}: {courses: SubjectSummary[]}) {
   }
   return (
     <section aria-label="课程库">
-        {!courses.length && <div className="rounded-2xl border bg-[var(--surface-card)] px-5 py-10 text-center">
-          <BookOpen size={26} aria-hidden="true" className="mx-auto mb-3 text-[var(--link)]"/>
+        {!courses.length && <div className="learning-card rounded-2xl border bg-[var(--surface-card)]">
+          <BookOpen size={24} aria-hidden="true" className="mb-3 text-[var(--link)]"/>
           <h2 className="text-lg font-semibold">还没有课程</h2>
-          <p className="mb-4 mt-2 text-sm opacity-75">可以从一节短课开始，看看课件和随堂练习。</p>
-          <ActionLink href="/sample" tone="subtle">体验内置样课</ActionLink>
+          <p className="mb-4 mt-2 text-sm opacity-75">创建的课程会显示在这里。</p>
+          <ActionLink href={COURSE_CREATE_URL}>创建第一门课程</ActionLink>
         </div>}
-        {error && !confirmation && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
+        {error && !confirmation && <p role="alert" className="mb-4 break-words text-sm text-danger">{error}</p>}
         <dialog ref={confirmationDialog} onClose={() => setConfirmation(undefined)} onCancel={event => {if (busy) event.preventDefault();}}
           aria-labelledby="course-confirmation-title"
-          className="m-auto w-[min(28rem,calc(100%_-_2rem))] rounded-2xl border bg-[var(--surface-card)] p-5 text-[var(--foreground)] backdrop:bg-black/40">
+          className="m-auto w-[min(28rem,calc(100%_-_2rem))] rounded-2xl border bg-[var(--surface-card)] p-5 text-[var(--foreground)] backdrop:bg-[var(--overlay)]">
           {confirmation && <>
-          <h2 id="course-confirmation-title" className="font-medium">{confirmation.archive ? "归档" : "永久删除"}「{confirmation.name}」？</h2>
+          <h2 id="course-confirmation-title" className="break-words font-medium">{confirmation.archive ? "归档" : "永久删除"}「{confirmation.name}」？</h2>
           <p className="mt-1 text-sm">{confirmation.archive
             ? "课程将移到已归档列表，恢复后可以继续学习。"
             : "课件、学习进度、草稿、作答和复习记录将被删除。此操作无法撤销。"}</p>
-          {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="mt-2 break-words text-sm text-danger">{error}</p>}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <Action tone="subtle" disabled={busy} autoFocus onClick={() => setConfirmation(undefined)}>取消</Action>
-            <Action busy={busy} onClick={() => void run(async () => {
+            <Action tone={confirmation.archive ? "primary" : "danger"} busy={busy} onClick={() => void run(async () => {
               if (confirmation.archive) await api.archiveCourse(confirmation.id);
               else if (confirmation.archived) await api.deleteArchivedCourse(confirmation.id);
               else await api.deleteCourse(confirmation.id);
@@ -95,11 +95,11 @@ export function CourseLibrary({courses}: {courses: SubjectSummary[]}) {
           </div>
           </>}
         </dialog>
-        <ul className="course-library-grid grid gap-4">
+        {!!courses.length && <ul className="course-library-grid grid gap-4">
           {courses.map(course => (
             <li key={course.slug} className="flex min-w-0 flex-col">
               <Link href={courseURL(course.slug)}
-                className="group flex flex-1 flex-col gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-5 transition hover:border-brand/50">
+                className="learning-card group flex flex-1 flex-col gap-4 rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] transition hover:border-brand/50">
                 <div className="flex items-center gap-3">
                   <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-[var(--link)]"><BookOpen size={19}/></span>
                   <h2 className="min-w-0 flex-1 break-words text-base font-semibold">{course.name}</h2>
@@ -114,12 +114,12 @@ export function CourseLibrary({courses}: {courses: SubjectSummary[]}) {
               {desktop && <div className="mt-2 flex justify-end gap-2">
                 <Action tone="subtle" disabled={busy} aria-label={`归档课程 ${course.name}`}
                   onClick={() => confirmAction({name: course.name, id: course.slug, archive: true})}>归档</Action>
-                <Action tone="subtle" disabled={busy} aria-label={`删除课程 ${course.name}`}
+                <Action tone="subtle" className="text-danger" disabled={busy} aria-label={`删除课程 ${course.name}`}
                   onClick={() => confirmAction({name: course.name, id: course.slug})}>删除</Action>
               </div>}
             </li>
           ))}
-        </ul>
+        </ul>}
         {desktop && <details className="mt-6 rounded-xl border border-[var(--border)] p-4"
           onToggle={event => setArchiveOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer font-medium">已归档课程</summary>
@@ -129,14 +129,14 @@ export function CourseLibrary({courses}: {courses: SubjectSummary[]}) {
             </div>}
             {archiveOpen && !archived && !archiveError && <p role="status" className="text-sm opacity-70">正在读取归档课程…</p>}
             {archived?.length === 0 && !archiveError && <p className="text-sm opacity-70">暂无归档课程。</p>}
-            {archived?.map(item => <div key={item.id} className="flex items-center justify-between gap-4">
-              <span className="break-words text-sm">{item.name}</span>
-              <div className="flex shrink-0 gap-2">
+            {archived?.map(item => <div key={item.id} className="flex flex-wrap items-center gap-3 border-b pb-3 last:border-0 last:pb-0">
+              <span className="min-w-0 flex-1 basis-48 break-words text-sm">{item.name}</span>
+              <div className="ml-auto flex flex-wrap gap-2">
                 <Action tone="subtle" disabled={busy} onClick={() => void run(async () => {
                   await api.restoreCourse(item.id);
                   await refreshArchive();
                 })}>恢复</Action>
-                <Action tone="subtle" disabled={busy} aria-label={`删除归档课程 ${item.name}`}
+                <Action tone="subtle" className="text-danger" disabled={busy} aria-label={`删除归档课程 ${item.name}`}
                   onClick={() => confirmAction({name: item.name, id: item.id, archived: true})}>删除</Action>
               </div>
             </div>)}

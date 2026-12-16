@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "@/lib/theme";
@@ -103,7 +103,10 @@ export function Sidebar() {
   const {theme, applyMode} = useTheme();
   const [collapsePreference, setCollapsed] = useState(false);
   const [compactWindow, setCompactWindow] = useState(false);
-  const collapsed = collapsePreference || compactWindow;
+  const [compactOpen, setCompactOpen] = useState(false);
+  const sidebar = useRef<HTMLElement>(null);
+  const toggleButton = useRef<HTMLButtonElement>(null);
+  const collapsed = compactWindow ? !compactOpen : collapsePreference;
   // 区块折叠与会话历史展开都是界面态：不持久化，每次进来回到「收起历史」的默认形态
   const [sessionsOpen, setSessionsOpen] = useState(true);
   const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -125,16 +128,28 @@ export function Sidebar() {
     if (!shared) return;
     const query = window.matchMedia?.("(max-width: 759px)");
     if (!query) return;
-    const update = () => setCompactWindow(query.matches);
+    const update = () => {
+      setCompactWindow(query.matches);
+      setCompactOpen(false);
+    };
     update();
     query.addEventListener?.("change", update);
     return () => query.removeEventListener?.("change", update);
   }, [shared]);
 
+  useEffect(() => {
+    if (!compactOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !sidebar.current?.contains(event.target)) setCompactOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [compactOpen]);
+
   const toggleCollapsed = () => {
+    requestAnimationFrame(() => toggleButton.current?.focus());
     if (compactWindow) {
-      setCompactWindow(false);
-      setCollapsed(false);
+      setCompactOpen(!compactOpen);
       return;
     }
     setCollapsed((prev) => {
@@ -215,6 +230,7 @@ export function Sidebar() {
   };
 
   const handleOpenSession = (id: string) => {
+    setCompactOpen(false);
     void openSession(id).catch(() => undefined);
     router.push("/chat");
   };
@@ -266,8 +282,8 @@ export function Sidebar() {
       className={clsx(
         "group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm transition-colors",
         activeSessionId === s.id
-          ? "bg-brand/10 font-medium text-brand"
-          : "text-[var(--foreground)]/80 hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]",
+          ? "bg-brand/10 font-medium text-brand-dark dark:text-[var(--link)]"
+          : "text-secondary hover:bg-[var(--muted)] hover:text-[var(--foreground)]",
       )}
     >
       {/* 正在产出回复 / 跑编排的会话：条目左侧转圈（2026-10-05 补充拍板） */}
@@ -284,7 +300,7 @@ export function Sidebar() {
 
       {s.subject_slug && (
         <span
-          className="shrink-0 truncate rounded px-1.5 py-0.5 text-[10px] bg-[var(--surface-card)] text-[var(--foreground)]/60 border border-[var(--border)]/50"
+          className="shrink-0 truncate rounded px-1.5 py-0.5 text-[10px] bg-[var(--surface-card)] text-muted border border-[var(--border)]"
           style={{ maxWidth: "4.5rem" }}
           title={subjectName(s.subject_slug)}
         >
@@ -308,7 +324,7 @@ export function Sidebar() {
             e.stopPropagation();
             void handleDelete(s.id, s.title);
           }}
-          className="rounded p-1 opacity-60 transition-opacity hover:opacity-100 hover:text-red-500"
+          className="rounded p-1 opacity-60 transition-opacity hover:opacity-100 hover:text-danger"
           title="删除"
         >
           <Trash2 className="h-3 w-3" />
@@ -319,11 +335,19 @@ export function Sidebar() {
 
   return (
     <aside
+      ref={sidebar}
       className="app-sidebar relative flex shrink-0 flex-col border-r bg-[var(--surface-subtle)] select-none"
+      data-compact-open={compactOpen}
+      onKeyDown={event => {
+        if (compactOpen && event.key === "Escape") toggleCollapsed();
+      }}
+      onBlur={event => {
+        if (compactOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setCompactOpen(false);
+      }}
       style={{ borderColor: "var(--border)", width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : width }}
     >
       {/* 拖拽调宽手柄：折叠态隐藏，展开态沿右边缘左右拖动（180–420px 并持久化） */}
-      {!collapsed && (
+      {!collapsed && !compactWindow && (
         <div
           role="separator"
           aria-orientation="vertical"
@@ -341,10 +365,12 @@ export function Sidebar() {
       {collapsed ? (
         <div className="flex items-center justify-center py-3.5">
           <button
+            ref={toggleButton}
+            aria-expanded={false}
             onClick={toggleCollapsed}
             title="展开侧边栏"
             aria-label="展开侧边栏"
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--foreground)]/70 transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--muted)]"
           >
             <PanelLeftOpen className="h-4 w-4" />
           </button>
@@ -363,10 +389,12 @@ export function Sidebar() {
             Lore
           </span>
           <button
+            ref={toggleButton}
+            aria-expanded
             onClick={toggleCollapsed}
             title="折叠侧边栏"
             aria-label="折叠侧边栏"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--foreground)]/50 transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--muted)]"
           >
             <PanelLeftClose className="h-4 w-4" />
           </button>
@@ -374,7 +402,7 @@ export function Sidebar() {
       )}
 
       {/* 导航 */}
-      <nav className={clsx("flex flex-col gap-1 py-1.5", collapsed ? "px-2" : "px-3")}>
+      <nav aria-label="主导航" className={clsx("flex flex-col gap-1 py-1.5", collapsed ? "px-2" : "px-3")}>
         {navItems.filter(item => shared || item.href !== "/").map((item) => {
           // 「新对话」只在真的没有活动会话时才算选中；否则选中交给会话行，
           // 避免「正在看历史会话」时导航和会话行同时发亮
@@ -386,20 +414,18 @@ export function Sidebar() {
             <Link
               key={item.href}
               href={item.href}
-              onClick={
-                item.startsNewSession
-                  ? () => {
-                      newSession();
-                    }
-                  : undefined
-              }
+              aria-current={active ? "page" : undefined}
+              onClick={() => {
+                setCompactOpen(false);
+                if (item.startsNewSession) newSession();
+              }}
               title={collapsed ? item.label : undefined}
               className={clsx(
                 "flex items-center gap-3 rounded-xl py-2.5 text-sm font-medium transition-colors",
                 collapsed ? "justify-center px-0" : "px-3",
                 active
-                  ? "bg-brand/10 text-[var(--link)]"
-                  : "text-[var(--foreground)]/80 hover:bg-[var(--muted)]/70 hover:text-[var(--foreground)]",
+                  ? "bg-brand/10 text-brand-dark dark:text-[var(--link)]"
+                  : "hover:bg-[var(--muted)]",
               )}
             >
               <Icon className="h-4 w-4 shrink-0" />
@@ -416,7 +442,7 @@ export function Sidebar() {
             <button
               onClick={() => setSessionsOpen((v) => !v)}
               aria-expanded={sessionsOpen}
-              className="flex min-w-0 items-center gap-0.5 rounded-md py-0.5 text-[11px] font-medium tracking-wide uppercase text-[var(--foreground)]/45 transition-colors hover:text-[var(--foreground)]/80"
+              className="flex min-w-0 items-center gap-0.5 rounded-md py-0.5 text-[11px] font-medium tracking-wide uppercase text-muted transition-colors hover:text-secondary"
               title={sessionsOpen ? "收起会话列表" : "展开会话列表"}
             >
               {sessionsOpen ? (
@@ -432,7 +458,7 @@ export function Sidebar() {
             <>
               <div className="flex flex-col gap-0.5">
                 {unboundSessions.length === 0 && (
-                  <p className="px-2 py-2 text-xs text-[var(--foreground)]/40">暂无会话</p>
+                  <p className="px-2 py-2 text-xs text-muted">暂无会话</p>
                 )}
                 {visibleSessions.map(renderSessionRow)}
               </div>
@@ -442,7 +468,7 @@ export function Sidebar() {
                 <button
                   data-testid="session-history-expand"
                   onClick={() => setHistoryExpanded(true)}
-                  className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-[var(--foreground)]/55 transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+                  className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                 >
                   <ChevronRight className="h-3 w-3 shrink-0" />
                   展开历史会话（还有 {hiddenSessionCount} 条）
@@ -452,7 +478,7 @@ export function Sidebar() {
                 <button
                   data-testid="session-history-collapse"
                   onClick={() => setHistoryExpanded(false)}
-                  className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-[var(--foreground)]/55 transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+                  className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                 >
                   <ChevronDown className="h-3 w-3 shrink-0" />
                   收起历史会话
@@ -469,7 +495,7 @@ export function Sidebar() {
               <button
                 onClick={() => setProjectsOpen((v) => !v)}
                 aria-expanded={projectsOpen}
-                className="flex min-w-0 items-center gap-0.5 rounded-md py-0.5 text-[11px] font-medium tracking-wide uppercase text-[var(--foreground)]/45 transition-colors hover:text-[var(--foreground)]/80"
+                className="flex min-w-0 items-center gap-0.5 rounded-md py-0.5 text-[11px] font-medium tracking-wide uppercase text-muted transition-colors hover:text-secondary"
                 title={projectsOpen ? "收起项目列表" : "展开项目列表"}
               >
                 {projectsOpen ? (
@@ -495,14 +521,14 @@ export function Sidebar() {
                       key={group.key}
                       data-testid="project-group"
                       data-workspace={group.path}
-                      className="rounded-xl border border-[var(--border)]/70 px-1 py-1"
+                      className="rounded-xl border border-[var(--border)] px-1 py-1"
                     >
                       <div className="flex items-center gap-0.5 px-1">
                         <button
                           onClick={() => toggleGroup(group.key)}
                           aria-expanded={groupOpen}
                           title={group.path}
-                          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md py-0.5 text-left text-xs font-medium text-[var(--foreground)]/75 transition-colors hover:text-[var(--foreground)]"
+                          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md py-0.5 text-left text-xs font-medium text-secondary transition-colors hover:text-[var(--foreground)]"
                         >
                           {groupOpen ? (
                             <ChevronDown className="h-3.5 w-3.5 shrink-0" />
@@ -514,7 +540,7 @@ export function Sidebar() {
                         <button
                           data-testid="project-delete"
                           onClick={() => void handleDeleteProject(group)}
-                          className="shrink-0 rounded p-1 text-[var(--foreground)]/50 transition-colors hover:bg-[var(--muted)] hover:text-red-500"
+                          className="shrink-0 rounded p-1 text-muted transition-colors hover:bg-[var(--muted)] hover:text-danger"
                           title={`删除项目「${group.name}」`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -522,7 +548,7 @@ export function Sidebar() {
                         <button
                           data-testid="project-new-session"
                           onClick={() => handleNewProjectSession(group.path)}
-                          className="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-[var(--foreground)]/60 transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                          className="flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                           title={`在「${group.name}」新建会话`}
                         >
                           <Plus className="h-3.5 w-3.5" />
@@ -539,7 +565,7 @@ export function Sidebar() {
                             <button
                               data-testid="project-history-expand"
                               onClick={() => toggleGroupHistory(group.key)}
-                              className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-[var(--foreground)]/55 transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+                              className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                             >
                               <ChevronRight className="h-3 w-3 shrink-0" />
                               展开历史会话（还有 {hiddenCount} 条）
@@ -549,7 +575,7 @@ export function Sidebar() {
                             <button
                               data-testid="project-history-collapse"
                               onClick={() => toggleGroupHistory(group.key)}
-                              className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-[var(--foreground)]/55 transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+                              className="mt-1 flex w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-xs text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                             >
                               <ChevronDown className="h-3 w-3 shrink-0" />
                               收起历史会话
@@ -575,13 +601,15 @@ export function Sidebar() {
         <div className={clsx("flex items-center gap-1.5", collapsed && "flex-col gap-2")}>
           <Link
             href="/settings/providers"
+            aria-current={pathname.startsWith("/settings") ? "page" : undefined}
+            onClick={() => setCompactOpen(false)}
             title={collapsed ? "设置" : undefined}
             className={clsx(
               "flex items-center gap-2.5 rounded-xl py-2 text-sm font-medium transition-colors",
               collapsed ? "w-8 justify-center px-0" : "flex-1 px-3",
               pathname.startsWith("/settings")
-                ? "bg-brand/10 text-[var(--link)]"
-                : "text-[var(--foreground)]/80 hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]",
+                ? "bg-brand/10 text-brand-dark dark:text-[var(--link)]"
+                : "hover:bg-[var(--muted)]",
             )}
           >
             <Settings className="h-4 w-4 shrink-0" />
@@ -590,7 +618,7 @@ export function Sidebar() {
           {/* 明暗切换：与设置同一行、位于其右侧 */}
           <button
             onClick={toggleTheme}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--foreground)]/70 transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
             title={theme === "dark" ? "切换到亮色模式" : "切换到暗夜模式"}
           >
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -598,7 +626,7 @@ export function Sidebar() {
         </div>
         <RuntimeFooter collapsed={collapsed} />
         {!shared && !collapsed && (
-          <div className="px-2 pt-2 text-[11px] text-[var(--foreground)]/40 font-mono">
+          <div className="px-2 pt-2 text-[11px] text-muted font-mono">
             v{pkg.version} · learn with doing
           </div>
         )}

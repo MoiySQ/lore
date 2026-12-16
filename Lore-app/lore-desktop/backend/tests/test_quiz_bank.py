@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from uuid import uuid4
 
 import pytest
@@ -10,6 +11,32 @@ from app import config, curriculum_store as cs, learning_activity as practice
 from app.quiz_bank import quiz_items
 from app.routers.lessons import get_quiz
 from app.scope import account_id
+
+
+def test_practice_drafts_are_loaded_once_for_the_current_lesson(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(practice, "require_node", lambda *_: ({"title": "测试课"}, 1))
+    items = {key: {"id": key, "q": key} for key in ("one", "two", "three")}
+    monkeypatch.setattr(practice, "bank", lambda *_: ("v2", items))
+    token = account_id.set("local")
+    try:
+        with practice.database() as db:
+            db.executemany("INSERT INTO drafts VALUES ('fixture','first',?,?,?,?)", [
+                ("v2", "one", 2, "A"), ("v1", "two", 4, "old"), ("v2", "removed", 1, "unused"),
+            ])
+            statements = []
+            db.set_trace_callback(statements.append)
+            monkeypatch.setattr(practice, "database", lambda: nullcontext(db))
+            state = practice.practice_state("fixture", "first")
+        assert state["drafts"] == {
+            "one": {"value": "A", "revision": 2}, "two": {"value": "", "revision": 0},
+            "three": {"value": "", "revision": 0},
+        }
+        assert state["history"] == [{"kind": "draft", "question": "two", "value": "old"}]
+        # One read for the current lesson, one for history, independent of question count.
+        assert len([sql for sql in statements if "FROM drafts" in sql]) == 2
+    finally:
+        account_id.reset(token)
 
 
 def test_overlapping_lesson_ids_do_not_share_questions(monkeypatch, tmp_path):

@@ -69,10 +69,15 @@ def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeyp
     assert curriculum_store.validate_curriculum(result["curriculum"]) == []
 
 
-def test_flow_conversion_uses_native_svg_and_leaves_code_examples_intact():
+def test_flow_conversion_preserves_branches_and_leaves_code_examples_intact():
     demo = "````md\n~~~course-flow\n示例\n模型输入\n产出\n~~~\n````"
     converted = render_flows(f"{demo}\n\n~~~course-flow\n启动流程\n读取配置\n启动 A & B\n~~~\n")
     assert converted.startswith(demo)
-    assert "::: svg\nalt: 启动流程。依次是读取配置、启动 A & B" in converted
-    assert 'fill="currentColor"' in converted
-    assert ">启动 A &amp; B</text>" in converted
+    assert "caption: 启动流程" in converted
+    assert "<desc>lore-flow:" in converted
+    assert "2. 启动 A &amp; B</text>" in converted
+    branch = "路由选择\na | decision | 有缓存？\nb | end | 读缓存\nc | end | 读取文件\na -> b | 有\na -> c | 无"
+    rendered = render_flows(f"~~~course-flow\n{branch}\n~~~~~\n")
+    assert "caption: 路由选择" in rendered
+    assert "有缓存？　有 → 读缓存；无 → 读取文件" in rendered
+    assert render_flows("先读取文件，再核对输出。") == "先读取文件，再核对输出。"

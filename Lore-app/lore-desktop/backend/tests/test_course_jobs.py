@@ -239,6 +239,52 @@ def test_guided_course_requires_checkpoint_evidence_through_final_lesson():
         assert all(node["status"] == "已学完" for node in course["graph"]["nodes"])
 
 
+def test_full_course_resumes_the_failed_lesson_with_the_new_model(monkeypatch):
+    monkeypatch.setattr(course_jobs, "is_fixture_mode", lambda: False)
+    monkeypatch.setattr(course_jobs.config, "get_session_provider", lambda active: {
+        "model": active["model"], "api_key": "fixture-key",
+    })
+    real_plan = course_jobs.plan_learning_course
+    real_produce = course_jobs.produce.run_produce
+    outline_models = []
+    lesson_models = []
+
+    async def plan(intent, **options):
+        outline_models.append(options["provider"]["model"])
+        return await real_plan(intent, **options)
+
+    async def prepare(base, slug, node_id, provider, emit, **options):
+        lesson_models.append((node_id, provider["model"]))
+        if len(lesson_models) == 2:
+            await emit({"event": "error", "code": "role_empty"})
+            return
+        await real_produce(base, slug, node_id, provider, emit, **options)
+
+    monkeypatch.setattr(course_jobs, "plan_learning_course", plan)
+    monkeypatch.setattr(course_jobs.produce, "run_produce", prepare)
+    path = f"/api/course-jobs/{uuid4()}"
+    first_model = {"provider_id": "fixture", "model": "first"}
+    second_model = {"provider_id": "fixture", "model": "second"}
+    intent = {"goal": "解释网络通信过程", "web_search": False, "all_lessons": True, "model": first_model}
+    with TestClient(app) as client:
+        assert client.put(path, json=intent).status_code == 202
+        failed = wait_for_job(client, "failed")
+        assert failed["all_lessons"] and failed["completed_lessons"] == 1
+        slug = failed["course"]["target"]["slug"]
+        nodes = client.get(f"/api/courses/{slug}").json()["graph"]["nodes"]
+        assert [node["published"] for node in nodes] == [True, False]
+        assert client.post(path + "/retry", json={"model": second_model}).status_code == 202
+        ready = wait_for_job(client, "ready")
+        assert ready["completed_lessons"] == 2
+        assert ready["model"]["model"] == "second"
+        assert ready["course"]["target"]["slug"] == slug
+        assert client.put(path, json=intent).json()["id"] == ready["id"]
+        nodes = client.get(f"/api/courses/{slug}").json()["graph"]["nodes"]
+        assert [node["published"] for node in nodes] == [True, True]
+        assert outline_models == ["first"]
+        assert lesson_models == [(nodes[0]["id"], "first"), (nodes[1]["id"], "first"), (nodes[1]["id"], "second")]
+
+
 def test_restart_resumes_running_job_and_finalizes_cancellation(monkeypatch, tmp_path):
     monkeypatch.setattr(course_jobs.config, "DATA_DIR", tmp_path)
     course_jobs.initialize()
@@ -343,13 +389,9 @@ def legacy_account_clients_handoff_lesson_and_practice(monkeypatch):
         assert browser.get(path + "/practice-state").json()["results"][choice["id"]] == submitted["result"]
         assert "practice" not in browser.get("/api/home/today").json()["recommendation"]
 
-        assert not desktop.get("/api/sample-progress").json()["complete"]
-        assert browser.put("/api/sample-progress").is_success
-        assert desktop.get("/api/sample-progress").json()["complete"]
         stranger = TestClient(app)
         register(stranger)
         assert stranger.get(path + "/practice-state").status_code == 404
-        assert not stranger.get("/api/sample-progress").json()["complete"]
 
 
 def test_recommendation_skips_completed_lessons_and_returns_to_earlier_gap(new_subject, cs):

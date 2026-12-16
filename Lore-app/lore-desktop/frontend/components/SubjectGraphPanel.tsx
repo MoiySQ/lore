@@ -29,6 +29,8 @@ const KIND_FILL: Record<GraphNode["kind"], string> = {
 };
 
 const EDGE_GRAY = "#9aa5a1";
+// 所有状态和类型均为固定亮底，标签在明暗主题中都需要深色。
+const LABEL_INK = "#0b0f19";
 
 function getBrandColor(): string {
   if (typeof document === "undefined") return "#2563eb";
@@ -51,7 +53,7 @@ function buildStyles(): cytoscape.StylesheetJson {
         padding: "10px",
         height: 30,
         "background-color": STATUS_FILL["未开始"],
-        color: "#ffffff",
+        color: LABEL_INK,
         label: "data(label)",
         "font-size": 11,
         "text-wrap": "wrap",
@@ -95,7 +97,8 @@ function buildStyles(): cytoscape.StylesheetJson {
   return styles;
 }
 
-const viewports = new Map<string, {zoom: number; pan: cytoscape.Position}>();
+type CanvasSize = {width: number; height: number};
+const viewports = new Map<string, CanvasSize & {zoom: number; pan: cytoscape.Position}>();
 
 export interface SubjectGraphPanelProps {
   slug: string;
@@ -150,12 +153,12 @@ function OutlineRows({
               style={{ background: STATUS_FILL[n.status] ?? "#9aa5a1" }}
               title={n.status}
             />
-            <span className={clsx("min-w-0 flex-1 truncate", active && "font-medium text-brand")}>
+            <span className={clsx("min-w-0 flex-1 truncate", active && "font-medium text-brand-dark dark:text-[var(--link)]")}>
               {n.index}. {n.title}
             </span>
             <span
-              className="shrink-0 rounded px-1 py-0.5 text-[10px] text-white"
-              style={{ background: KIND_FILL[n.kind] ?? "#6b7280" }}
+              className="shrink-0 rounded px-1.5 py-0.5 text-xs"
+              style={{ background: KIND_FILL[n.kind] ?? STATUS_FILL["未开始"], color: LABEL_INK }}
             >
               {n.kind}
             </span>
@@ -253,6 +256,7 @@ export function SubjectGraphPanel({
 
   const topology = useRef("");
   const resizeGraph = useRef<() => void>(() => {});
+  const manualViewport = useRef(false);
   useEffect(() => {
     if (!graphContainer) return;
     const cy = cytoscape({
@@ -264,20 +268,39 @@ export function SubjectGraphPanel({
     cy.on("tap", "node", event => onSelectRef.current?.(event.target.id()));
     cy.on("tap", event => { if (event.target === cy) onClearRef.current?.(); });
     let frame = 0;
-    let fitted = false;
+    let size: CanvasSize | undefined;
+    let fittedTopology = "";
     const viewportKey = JSON.stringify([workspace ?? null, slug]);
+    const saved = viewports.get(viewportKey);
+    manualViewport.current = !!saved;
+    // fit 和动画也会触发 pan/zoom，只有手势才应退出自动适配。
+    cy.on("dragpan scrollzoom pinchzoom", () => {
+      cy.stop(true);
+      manualViewport.current = true;
+    });
     const resize = () => {
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        if (!graphContainer.clientWidth || !graphContainer.clientHeight) return;
+        const {clientWidth: width, clientHeight: height} = graphContainer;
+        if (!width || !height) return;
         cy.resize();
-        if (!fitted && cy.elements().length) {
-          const saved = viewports.get(viewportKey);
-          if (saved) cy.viewport(saved);
-          else cy.fit(undefined, 24);
-          fitted = true;
+        if (!cy.elements().length) return;
+        if (size?.width === width && size.height === height && fittedTopology === topology.current) return;
+        cy.stop(true);
+        const previous = size ?? saved;
+        if (manualViewport.current && previous) {
+          // 保持原中心点对应的课程位置，即使在不同大小的面板中重新打开。
+          const {zoom, pan} = !size && saved ? saved : {zoom: cy.zoom(), pan: cy.pan()};
+          cy.viewport({zoom, pan: {
+            x: pan.x + (width - previous.width) / 2,
+            y: pan.y + (height - previous.height) / 2,
+          }});
+        } else {
+          cy.fit(undefined, 24);
         }
+        size = {width, height};
+        fittedTopology = topology.current;
       });
     };
     resizeGraph.current = resize;
@@ -287,9 +310,9 @@ export function SubjectGraphPanel({
       observer.disconnect();
       cancelAnimationFrame(frame);
       resizeGraph.current = () => {};
-      if (fitted) {
+      if (size) {
         viewports.delete(viewportKey);
-        viewports.set(viewportKey, {zoom: cy.zoom(), pan: cy.pan()});
+        if (manualViewport.current) viewports.set(viewportKey, {...size, zoom: cy.zoom(), pan: cy.pan()});
         const oldest = viewports.keys().next().value;
         if (viewports.size > 40 && oldest) viewports.delete(oldest);
       }
@@ -326,6 +349,8 @@ export function SubjectGraphPanel({
   const resetViewport = useCallback(() => {
     const cy = cyRef.current;
     if (!cy) return;
+    manualViewport.current = false;
+    cy.stop(true);
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       cy.fit(undefined, 24);
       return;
@@ -352,7 +377,7 @@ export function SubjectGraphPanel({
             className={clsx(
               "rounded-md px-3 py-1 text-xs transition-colors",
               railView === "graph"
-                ? "bg-brand/10 font-medium text-brand"
+                ? "bg-brand/10 font-medium text-brand-dark dark:text-[var(--link)]"
                 : "opacity-70 hover:bg-[var(--muted)] hover:opacity-100",
             )}
           >
@@ -365,7 +390,7 @@ export function SubjectGraphPanel({
             className={clsx(
               "rounded-md px-3 py-1 text-xs transition-colors",
               railView === "outline"
-                ? "bg-brand/10 font-medium text-brand"
+                ? "bg-brand/10 font-medium text-brand-dark dark:text-[var(--link)]"
                 : "opacity-70 hover:bg-[var(--muted)] hover:opacity-100",
             )}
           >
@@ -402,7 +427,7 @@ export function SubjectGraphPanel({
               <div ref={setGraphContainer} data-testid="course-graph-canvas" className="h-full w-full" />
               <button
                 onClick={resetViewport}
-                className="absolute bottom-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg border bg-[var(--background)]/80 opacity-70 transition-opacity hover:bg-[var(--muted)] hover:opacity-100"
+                className="absolute bottom-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg border bg-surface-card text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                 style={{ borderColor: "var(--border)" }}
                 title="重置视口"
               >
@@ -438,7 +463,7 @@ export function SubjectGraphPanel({
               />
               <button
                 onClick={resetViewport}
-                className="absolute bottom-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg border bg-[var(--background)]/80 opacity-70 transition-opacity hover:bg-[var(--muted)] hover:opacity-100"
+                className="absolute bottom-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg border bg-surface-card text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                 style={{ borderColor: "var(--border)" }}
                 title="重置视口"
               >
@@ -470,14 +495,15 @@ export function SubjectGraphPanel({
 
         {/* 加载 / 错误浮层：保持画布与大纲常驻挂载 */}
         {loading && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[var(--surface-canvas)]/60">
-            <Loader2 className="h-5 w-5 animate-spin opacity-50" />
+          <div role="status" className="absolute inset-0 flex items-center justify-center bg-surface-canvas text-muted">
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+            <span className="sr-only">正在加载课程路线…</span>
           </div>
         )}
         {!loading && error && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center">
-            <AlertCircle className="h-5 w-5 text-red-500" />
-            <p className="text-xs text-red-500">{error}</p>
+            <AlertCircle className="h-5 w-5 text-danger" aria-hidden="true" />
+            <p role="alert" className="max-w-full break-words text-xs text-danger">{error}</p>
           </div>
         )}
       </div>

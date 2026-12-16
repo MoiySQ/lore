@@ -59,7 +59,7 @@ export function ModelCatalog({connection, existing, onImport}: {
       {loading ? <Loader2 size={15} className="animate-spin"/> : <Download size={15}/>}
       {loading ? "正在拉取模型…" : catalog ? "刷新上游模型" : "拉取上游模型"}
     </button>
-    {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     {catalog && <div className="space-y-3 rounded-xl border border-[var(--border)] p-3">
       <p className="text-xs opacity-70">{catalog.models.length ? `上游返回 ${catalog.models.length} 个模型。添加后可测试所选接口是否支持。` : "上游没有返回可选模型。"}
         {catalog.truncated && " 列表可能还有更多模型，可手动添加。"}</p>

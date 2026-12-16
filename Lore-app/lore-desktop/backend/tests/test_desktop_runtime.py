@@ -13,8 +13,7 @@ def test_local_runtime_opens_without_accounts_and_keeps_learning_data():
         response = first.post("/api/sessions", json={"title": "本机学习记录"})
         assert response.is_success, response.text
         session = response.json()
-        first.put("/api/sample-progress").raise_for_status()
+        assert first.put("/api/sample-progress").status_code == 404
     with TestClient(app) as reopened:
         assert reopened.get("/api/sessions/" + session["id"]).json()["title"] == "本机学习记录"
-        assert reopened.get("/api/sample-progress").json()["complete"] is True
         assert reopened.get("/api/desktop-sync/settings").is_success

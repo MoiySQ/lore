@@ -110,7 +110,7 @@ function ReasoningVariantSelector({
 
       {error && (
         <span
-          className="max-w-[12rem] shrink truncate text-[11px] text-red-500"
+          className="max-w-[12rem] shrink truncate text-[11px] text-danger"
           title={error}
         >
           {error}
@@ -434,7 +434,7 @@ export function Composer({
                   </span>
                   {p.status === "uploading" && <Loader2 className="h-3 w-3 shrink-0 animate-spin opacity-60" />}
                   {p.status === "done" && <Check className="h-3 w-3 shrink-0 text-brand" />}
-                  {p.status === "error" && <span className="shrink-0 text-red-500">失败</span>}
+                  {p.status === "error" && <span className="shrink-0 text-danger">失败</span>}
                   <button
                     onClick={() => removePending(p.key)}
                     className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md opacity-50 transition-opacity hover:bg-[var(--muted)] hover:opacity-100"
@@ -463,14 +463,14 @@ export function Composer({
               }
               disabled={disabled}
               className={clsx(
-                "min-h-[38px] w-full resize-none bg-transparent py-1.5 text-sm text-[var(--foreground)] outline-none placeholder:text-[var(--foreground)]/40 disabled:cursor-not-allowed",
+                "min-h-[38px] w-full resize-none bg-transparent py-1.5 text-sm text-[var(--foreground)] outline-none placeholder:text-muted disabled:cursor-not-allowed",
                 elevated && "text-[15px]",
               )}
             />
           </div>
 
           {/* 底部工具条：左侧附件，右侧「模型 + 思考档位 + 发送」（2026-10-04 拍板：下拉靠右） */}
-          <div className="mt-2 flex items-center justify-between border-t border-[var(--border)]/40 pt-2">
+          <div className="mt-2 flex items-center justify-between border-t border-[var(--border)] pt-2">
             <div className="flex items-center gap-1.5">
               <input
                 ref={fileInputRef}
@@ -486,7 +486,7 @@ export function Composer({
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={disabled}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--foreground)]/65 transition-all hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-30"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-all hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-30"
                 title="添加附件（图片或文档）"
               >
                 <Paperclip className="h-4 w-4" />
@@ -535,7 +535,7 @@ export function Composer({
         </div>
 
         {hint && (
-          <div className="mt-1.5 flex items-center gap-2 px-2 text-[11px] text-red-500">
+          <div className="mt-1.5 flex items-center gap-2 px-2 text-[11px] text-danger">
             <span className="min-w-0 flex-1">{hint}</span>
             <button onClick={() => setHint(null)} className="shrink-0 opacity-50 hover:opacity-100">
               <X className="h-3 w-3" />
