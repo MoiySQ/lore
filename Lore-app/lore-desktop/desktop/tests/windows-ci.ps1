@@ -24,25 +24,24 @@ function Test-IsAdministrator {
 
 if ($SettingsFile) {
     $settings = Get-Content -LiteralPath $SettingsFile -Raw | ConvertFrom-Json
-    $exitCode = 1
     try {
         & {
             if (Test-IsAdministrator) {
                 throw 'The WebView2 checks require a standard Windows process token.'
             }
-            foreach ($entry in $settings.Environment.PSObject.Properties) {
-                [Environment]::SetEnvironmentVariable($entry.Name, $entry.Value)
-            }
+            $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+            $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+            $env:TMP = $env:TEMP
+            New-Item -ItemType Directory -Force -Path $env:TEMP | Out-Null
             $env:LORE_RELEASE_DIR = $settings.ReleaseDirectory
+            $env:LORE_TEST_SOURCE_EXE = $settings.SourceExecutable
             Invoke-DesktopChecks $settings.Node
         } *> $settings.Log
-        $exitCode = 0
+        exit 0
     } catch {
         Add-Content -LiteralPath $settings.Log -Value $_.ToString()
-    } finally {
-        Set-Content -LiteralPath $settings.Result -Value $exitCode
+        exit 1
     }
-    exit $exitCode
 }
 
 $node = (Get-Command node.exe).Source
@@ -50,48 +49,57 @@ if (!(Test-IsAdministrator)) {
     Invoke-DesktopChecks $node
     return
 }
+if ($env:GITHUB_ACTIONS -ne 'true') {
+    throw 'Run the desktop checks as a standard Windows user.'
+}
 
-# Hosted Windows jobs can start elevated. WebView2's DevTools listener may be
-# unavailable at that integrity level even though the application is running.
-# Run only the UI smoke tests with the interactive user's standard token.
+# Hosted images can keep an administrator token even for a limited scheduled
+# task. Build as the runner, then run smoke checks as a fresh standard user.
+$project = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$sourceExecutable = & $node -e 'console.log(require("./desktop/build.cjs").prepareSource())' |
+    Select-Object -Last 1
+if ($LASTEXITCODE -ne 0 -or !$sourceExecutable -or !(Test-Path -LiteralPath $sourceExecutable -PathType Leaf)) {
+    throw 'Source runtime build failed.'
+}
+$release = $env:LORE_RELEASE_DIR
+if (!$release) { $release = Join-Path $project 'desktop/release' }
 $scratch = [IO.Directory]::CreateTempSubdirectory('lore-ci-').FullName
-$taskName = 'Lore desktop smoke ' + [Guid]::NewGuid().ToString('N')
 $settings = @{
     Node = $node
-    Environment = @{}
-    ReleaseDirectory = $env:LORE_RELEASE_DIR
+    ReleaseDirectory = $release
+    SourceExecutable = $sourceExecutable
     Log = Join-Path $scratch 'checks.log'
-    Result = Join-Path $scratch 'result.txt'
-}
-foreach ($name in 'PATH', 'CARGO_HOME', 'RUSTUP_HOME', 'RUSTUP_TOOLCHAIN', 'CARGO_TARGET_DIR', 'LORE_CARGO', 'STUDYMATE_CARGO') {
-    $value = [Environment]::GetEnvironmentVariable($name)
-    if ($value) { $settings.Environment[$name] = $value }
 }
 $settingsFile = Join-Path $scratch 'settings.json'
 $settings | ConvertTo-Json | Set-Content -LiteralPath $settingsFile -Encoding utf8
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
-$arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -File "{0}" -SettingsFile "{1}"' -f $PSCommandPath, $settingsFile
-$action = New-ScheduledTaskAction -Execute (Get-Process -Id $PID).Path -Argument $arguments -WorkingDirectory (Get-Location).Path
-$limits = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 8)
-Register-ScheduledTask -TaskName $taskName -Principal $principal -Action $action -Settings $limits | Out-Null
+$name = 'LoreCI_' + [Guid]::NewGuid().ToString('N').Substring(0, 10)
+$password = ConvertTo-SecureString ('aZ9!' + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+$user = New-LocalUser -Name $name -Password $password -Description 'Temporary Lore CI smoke-test account'
 try {
-    Start-ScheduledTask -TaskName $taskName
-    $deadline = (Get-Date).AddMinutes(8)
-    while (!(Test-Path -LiteralPath $settings.Result) -and (Get-Date) -lt $deadline) {
-        Start-Sleep -Seconds 2
+    $users = Get-LocalGroup -SID 'S-1-5-32-545'
+    if (!(Get-LocalGroupMember -Group $users | Where-Object SID -eq $user.SID)) {
+        Add-LocalGroupMember -Group $users -Member $user
     }
+    $acl = @(
+        @{ Path = $project; Access = '(OI)(CI)RX' },
+        @{ Path = $release; Access = '(OI)(CI)RX' },
+        @{ Path = $sourceExecutable; Access = 'RX' },
+        @{ Path = (Join-Path $project 'frontend/.next-desktop'); Access = '(OI)(CI)M' },
+        @{ Path = $scratch; Access = '(OI)(CI)M' }
+    )
+    foreach ($entry in $acl) {
+        & icacls.exe $entry.Path /grant ('*{0}:{1}' -f $user.SID.Value, $entry.Access) | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Unable to grant smoke test access to $($entry.Path)." }
+    }
+    $credential = [PSCredential]::new("$env:COMPUTERNAME\$name", $password)
+    $arguments = '-NoProfile -NonInteractive -File "{0}" -SettingsFile "{1}"' -f $PSCommandPath, $settingsFile
+    $child = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList $arguments -Credential $credential -LoadUserProfile -WorkingDirectory $project -WindowStyle Hidden -PassThru -Wait
     if (Test-Path -LiteralPath $settings.Log) {
         Get-Content -LiteralPath $settings.Log
     }
-    if (!(Test-Path -LiteralPath $settings.Result)) {
-        $taskResult = (Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult
-        throw "The standard-user desktop checks timed out. Task result: $taskResult."
-    }
-    if ([int](Get-Content -LiteralPath $settings.Result -Raw) -ne 0) {
-        throw 'The standard-user desktop checks failed.'
+    if ($child.ExitCode -ne 0) {
+        throw "Standard-user desktop checks exited with code $($child.ExitCode)."
     }
 } finally {
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+    Remove-LocalUser -SID $user.SID
 }

@@ -8,7 +8,7 @@ async function smoke() {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "lore-shell-"));
   const packaged = process.argv.includes("--release");
   const release = process.env.LORE_RELEASE_DIR || process.env.STUDYMATE_RELEASE_DIR || path.resolve(__dirname, "../release");
-  const executable = packaged ? path.join(release, "Lore", "Lore.exe") : undefined;
+  const executable = packaged ? path.join(release, "Lore", "Lore.exe") : process.env.LORE_TEST_SOURCE_EXE;
   const app = await launchDesktop({executable, data, source: !packaged});
   let passed = false;
   try {
