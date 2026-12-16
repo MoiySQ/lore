@@ -19,7 +19,7 @@ from . import roles
 from .common import require_provider
 from .device_context import system_information, teaching_context
 from .learning_contract import PRACTICE_FORMAT, checkpoint_for
-from .llm import LLMDeadlineExceeded, ProviderError
+from .llm import EmptyModelResponse, LLMDeadlineExceeded, ProviderError, ProviderTransientError
 from .models import GenerateCourseRequest
 
 OUTLINE_RULES = "\n".join([
@@ -126,6 +126,7 @@ def _entry_problems(nodes: list[dict], needs_install: bool, diagnostic: bool) ->
 async def plan_learning_course(
     intent: LearningIntent, *, slug: str, check_cancel: Callable[[], None] | None = None,
     update_stage: Callable[[str], None] | None = None,
+    observe: Callable[..., None] | None = None,
 ):
     if not intent.goal.strip():
         raise HTTPException(422, "请选择一个方向或说说想学什么")
@@ -146,9 +147,19 @@ async def plan_learning_course(
         update_stage("规划课程路线")
     prompt = "\n".join([
         "【本课任务】根据学习资料一次交回课程简介和短课大纲。data 只含 nodes/edges，简介放在 report.brief。",
+        "本轮 files 留空，report 仅写 brief。大纲只写打通目标所需的内容；没有指定课时数时，短课通常安排 4–8 节。"
+        "资源和概念等可选字段按需给出，详解、长代码与题目留到产课阶段。",
         'report.brief = {"name": "20字以内的自然课程名", "purpose": "可观察的实践任务及验收标准", '
         '"environment": {"tool": "贯穿全课的具体工具及其用途", "compatibility": "适用平台、版本或标准及依据", '
         '"verification": "学习者检查环境可用的方法"}}。',
+        '输出结构示例（字段值按本课替换） {"files":[],"data":{"nodes":[{"id":"intro","title":"读取样本",'
+        '"objective":"读出状态行","kind":"概念","status":"未开始","prerequisites":[],"problem":"给定一份样本文本",'
+        '"practice":"随堂自测：指出状态行"},{"id":"final","title":"生成样本摘要","objective":"生成两行摘要","kind":"实操",'
+        '"status":"未开始","prerequisites":["intro"],"problem":"给定一份未见过的样本",'
+        '"practice":"独立任务：输出两行摘要；达标证据：状态与原样本一致"}],'
+        '"edges":[{"from":"intro","to":"final","reason":"用状态行生成摘要"}]},'
+        '"report":{"brief":{"name":"离线样本分析","purpose":"生成可复核的摘要","environment":{"tool":"本地文本编辑器",'
+        '"compatibility":"支持 UTF-8","verification":"打开样本查看首行"}}}}。',
         "保留明确给出的起点、场景和时间约束。若学习方向含糊，选一个日常任务。",
         "【规划必须遵守的起点】" + starting_point,
         ("首课 problem 必须包含「起点自测」，简述一个检查学员是否具备目标技能的小任务、通过条件，以及答不出来时"
@@ -161,8 +172,11 @@ async def plan_learning_course(
         "如 Windows C++ 竞赛涉及 Dev-C++，分别说明 IDE 和实际 GCC/编译选项；比赛要求以赛事公布的环境为准。"
         "缺乏依据时选一套易安装、易验证的默认环境并写明假设。无需软件的课程用真实材料和实践场景。",
         "最后一个节点须为实操，标题说明挑战内容，prerequisites 覆盖完成挑战所需的前置课；所有教学课都必须直接或间接为它服务。",
+        "结课任务用到的新库、命令和验证方法要在前置课中出现。学习者指定了测试或验收行为时，把它写进可核对的结课证据。",
         "结课挑战给新的输入、场景或限制。学习者要独立产出结果并说明一个关键选择；题面不得复用讲解的输入或解法过程。",
-        f"每个节点 practice 严格写成「{PRACTICE_FORMAT}」，并在 problem 写清场景和已知条件。status 一律为未开始。",
+        f"仅阶段验收和最后一个节点的 practice 写成「{PRACTICE_FORMAT}」。阶段验收仅安排在掌握多项前置技能后的实操节点。"
+        "普通课时的 practice 写成「随堂自测：<可独立完成的短变式>」。每节课的 problem 写清场景和已知条件，status 一律为未开始。",
+        "课型和 practice 字段以本次约定为准。",
         "【学习资料】" + intent.model_dump_json(exclude={"web_search"}),
         research.prompt_text(),
         OUTLINE_RULES,
@@ -171,8 +185,10 @@ async def plan_learning_course(
     for attempt in range(2):
         if check_cancel:
             check_cancel()
+        if observe:
+            observe("outline_model_start", attempt=attempt + 1)
         try:
-            envelope = await roles.dispatch_role(provider, "generate", prompt + feedback, fixture_kind=fixture)
+            envelope = await roles.dispatch_role(provider, "generate", prompt + feedback, fixture_kind=fixture, course_budget=True)
         except HTTPException:
             raise
         except ValueError:
@@ -187,9 +203,26 @@ async def plan_learning_course(
             raise HTTPException(502, messages.get(exc.status, "模型接口暂时未能完成请求，请重试。")) from None
         except LLMDeadlineExceeded:
             raise HTTPException(504, "等待课程规划回复超时，请重试。") from None
+        except EmptyModelResponse:
+            if attempt == 0:
+                if update_stage:
+                    update_stage("模型未交付正文，改用简化规划")
+                prompt = "\n".join((
+                    "输出 JSON 对象。files 为空数组，data 包含 nodes 和 edges，report.brief 包含 name、purpose、environment（tool、compatibility、verification）。",
+                    "每个节点只写 id、title、objective、kind、status、prerequisites、problem、practice。"
+                    "按依赖顺序安排短课，第一课无前置。每条 edge 包含 from、to、reason。",
+                    f"普通课时 practice 写「随堂自测：<短变式>」，最后一节实操写「{PRACTICE_FORMAT}」。初始 status 为未开始。",
+                    starting_point, intent.model_dump_json(exclude={"web_search"}), research.prompt_text(),
+                ))
+                continue
+            raise HTTPException(502, "模型两次结束时均未交付可用课程正文。可在模型设置中选择其他模型后重试。") from None
+        except ProviderTransientError:
+            raise HTTPException(502, "模型没有返回可用的课程规划。可重试，或在模型设置中切换模型。") from None
         except Exception:
             raise HTTPException(502, "暂时未收到模型回复，请重试。") from None
 
+        if observe:
+            observe("outline_model_end", attempt=attempt + 1)
         report = envelope.get("report")
         try:
             brief = CourseBrief.model_validate(report.get("brief") if isinstance(report, dict) else None)
@@ -210,6 +243,9 @@ async def plan_learning_course(
             problems = _guided_outline_problems(data["nodes"])
             if not problems:
                 problems = _entry_problems(data["nodes"], needs_install, diagnostic)
+        if observe:
+            observe("outline_validation", attempt=attempt + 1, problem_count=len(problems),
+                    node_count=len(data["nodes"]) if isinstance(data, dict) and isinstance(data.get("nodes"), list) else 0)
         if not problems:
             if check_cancel:
                 check_cancel()
@@ -223,7 +259,7 @@ async def plan_learning_course(
                 raise HTTPException(502, "AI 没有返回完整的课程计划，请重试")
             return _gate_failure(problems)
         feedback = "\n【首轮检查发现的问题】请保留原学习目标，逐项修正并交回完整课程简介和大纲。\n" + "\n".join(
-            line[:400] for line in problems[:20]
+            line[:300] for line in problems[:8]
         )
 
 
@@ -234,7 +270,8 @@ async def _outline_problems(data: Any, *, check_first: bool = False) -> list[str
         return ["AI 返回了空大纲，请重试"]
     problems = await build_svc.run_curriculum_gate(data)
     if problems:
-        return [str(p.get("message") or p) for p in problems[:20]]
+        return [f"{p['path']}：{p.get('message', '')}" if p.get("path") else str(p.get("message") or p)
+                for p in problems[:8]]
     if check_first:
         first = data["nodes"][0]
         if first.get("prerequisites") or first.get("kind") not in ("概念", "实操"):
@@ -254,8 +291,10 @@ def _guided_outline_problems(nodes: list[dict]) -> list[str]:
         title = node["title"].strip()
         objective = node["objective"].strip()
         plan = checkpoint_for(node)
-        if not title or not objective or not str(node.get("problem") or "").strip() or not plan:
-            problems.append(f"{node['id']} 须有标题、场景、目标以及按指定格式填写的独立任务和达标证据。")
+        practice = str(node.get("practice") or "")
+        self_check = re.fullmatch(r"随堂自测[：:]\s*\S[\s\S]*", practice.strip())
+        if not title or not objective or not str(node.get("problem") or "").strip() or not (plan or self_check):
+            problems.append(f"{node['id']} 须有标题、场景、目标，以及指定格式的随堂自测或独立任务。")
         if title in names or objective in objectives or (plan and plan.task in tasks):
             problems.append(f"{node['id']} 的标题、目标或独立任务与前课重复，请写出本课独有的学习成果。")
         names.add(title)
@@ -267,7 +306,7 @@ def _guided_outline_problems(nodes: list[dict]) -> list[str]:
         dependencies[node["id"]] = node["prerequisites"]
 
     final = nodes[-1]
-    if final["kind"] != "实操":
+    if final["kind"] != "实操" or not checkpoint_for(final):
         problems.append("最后一课须为结课实操，使用新情境验证课程总目标。")
     upstream = set()
     pending = list(final["prerequisites"])

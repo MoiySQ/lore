@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import sqlite3
 import time
 from threading import Lock
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field
 from . import concurrency, config, curriculum_store as cs, produce, workspace_ctx
 from .common import require_provider
 from .course_planning import LearningIntent, plan_learning_course
+from .llm import request_observer
 from .scope import account_id, account_workspace
 
 router = APIRouter(prefix="/api/course-jobs", tags=["course jobs"])
@@ -343,6 +345,25 @@ async def run(row: sqlite3.Row) -> None:
     slug = target_slug(row)
     token = account_id.set(uid)
     course_saved = False
+    started = time.monotonic()
+    tracing = os.getenv("LORE_COURSE_TRACE") == "1"
+    trace_dir = config.DATA_DIR / "course-traces"
+    roles_started = {}
+
+    def trace(event: str, **fields: Any) -> None:
+        if not tracing:
+            return
+        packet = {"event": event, "elapsed_ms": round((time.monotonic() - started) * 1000), **fields}
+        try:
+            trace_dir.mkdir(exist_ok=True)
+            with (trace_dir / f"{key}.jsonl").open("a", encoding="utf-8") as output:
+                output.write(json.dumps(packet, ensure_ascii=False) + "\n")
+        except OSError:
+            logger.debug("Could not write course trace", exc_info=True)
+
+    trace("started", kind="lesson" if row["node_id"] else "course",
+          since_created_ms=max(0, round((time.time() - row["created"]) * 1000)))
+    trace_token = request_observer.set(trace) if tracing else None
 
     def check_cancel() -> None:
         with database() as db:
@@ -356,6 +377,7 @@ async def run(row: sqlite3.Row) -> None:
                    AND (status != 'cancelling' OR ? = 'cancelled')""",
                 (stage, status, error, milestone, uid, key, status),
             )
+        trace("job_status", stage=stage, status=status)
 
     try:
         with workspace_ctx.bind(account_workspace()):
@@ -370,7 +392,10 @@ async def run(row: sqlite3.Row) -> None:
                 if row["node_id"]:
                     raise HTTPException(404, "课程已删除。")
                 intent = LearningIntent(goal=row["goal"], level=row["level"], web_search=bool(row["web_search"]))
-                plan = await plan_learning_course(intent, slug=slug, check_cancel=check_cancel, update_stage=update)
+                plan = await plan_learning_course(
+                    intent, slug=slug, check_cancel=check_cancel, update_stage=update,
+                    observe=trace if tracing else None,
+                )
                 if not isinstance(plan, dict):
                     details = json.loads(plan.body).get("problems", [])
                     message = "课程路线未通过检查。"
@@ -401,8 +426,27 @@ async def run(row: sqlite3.Row) -> None:
 
             async def emit(event: dict[str, Any]) -> None:
                 nonlocal finished, failure, last_stream_check
-                if event["event"] == "role_event" and event.get("type") in ("text", "reasoning"):
+                name = event["event"]
+                role_id = event.get("role_id")
+                if tracing and name == "role_start":
+                    roles_started[role_id] = (time.monotonic(), None, event.get("route"))
+                    trace(name, role_id=role_id, route=event.get("route"))
+                elif tracing and name == "role_end" and role_id in roles_started:
+                    begin, first, route = roles_started.pop(role_id)
+                    trace(name, role_id=role_id, route=route, status=event.get("status"),
+                          duration_ms=round((time.monotonic() - begin) * 1000),
+                          first_output_ms=round((first - begin) * 1000) if first is not None else None)
+                elif tracing and name in {"stage", "retry", "error"}:
+                    trace(name, stage=event.get("stage"), status=event.get("status"),
+                          problem_count=len(event.get("problems") or []), code=event.get("code"))
+                elif tracing and name == "quality_review":
+                    trace(name, codes=[finding["code"] for finding in event["findings"]])
+                if name == "role_event" and event.get("type") in ("text", "reasoning"):
                     now = time.monotonic()
+                    if tracing and role_id in roles_started and roles_started[role_id][1] is None:
+                        begin, _, route = roles_started[role_id]
+                        roles_started[role_id] = (begin, now, route)
+                        trace("role_first_output", role_id=role_id, route=route)
                     if now - last_stream_check >= 0.25:
                         check_cancel()
                         last_stream_check = now
@@ -426,10 +470,14 @@ async def run(row: sqlite3.Row) -> None:
                         material_steps = {"出题": 1, "检查": 2, "总控复检": 2}
                         update(labels[event["stage"]], milestone=outline_step + material_steps.get(event["stage"], 0))
                 elif event["event"] == "retry":
-                    update("根据检查结果修改课件")
+                    update("模型未交付正文，改用简化请求" if event.get("code") == "compact_delivery" else "根据检查结果修改课件")
                 elif event["event"] == "error":
                     message = event.get("message", "")
-                    if event.get("code") == "incomplete_role_delivery":
+                    if event.get("code") == "role_empty":
+                        failure = "模型两次未交付可用正文。已完成的材料已保留，可以切换模型后继续。"
+                    elif event.get("code") == "role_timeout":
+                        failure = "等待模型生成本课材料超时。已完成的材料已保留，可以继续准备。"
+                    elif event.get("code") == "incomplete_role_delivery":
                         failure = "本节课的材料还未准备齐全。已完成的部分会保留。"
                     elif message.startswith(("节点不存在", "按大纲顺序产课", "请先")):
                         failure = message
@@ -447,6 +495,13 @@ async def run(row: sqlite3.Row) -> None:
                     check_cancel()
                     raise HTTPException(502, failure or "本节课未能完成检查。可以重新准备课件。")
                 check_cancel()
+                if tracing:
+                    try:
+                        artifact_summary = produce.describe_lesson_artifacts(base, index, node_id)
+                    except (OSError, ValueError):
+                        trace("artifact_summary_unavailable")
+                    else:
+                        trace("artifact_summary", **artifact_summary)
                 update("课件已准备好" if row["node_id"] else "第一课已准备好", "ready")
             finally:
                 lease.release()
@@ -460,6 +515,9 @@ async def run(row: sqlite3.Row) -> None:
         update("课件尚未完成" if course_saved else "暂时无法开课",
                "failed", "准备课程时发生错误，请稍后重试。")
     finally:
+        trace("finished")
+        if trace_token is not None:
+            request_observer.reset(trace_token)
         account_id.reset(token)
         with database() as db:
             db.execute("""UPDATE course_jobs SET status='cancelled', stage='已停止生成'

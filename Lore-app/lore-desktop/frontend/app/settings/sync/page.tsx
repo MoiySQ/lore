@@ -108,9 +108,9 @@ export default function SyncSettingsPage() {
   const dirty = url !== saved?.url || username !== saved?.username || !!password;
   const ready = !!saved?.url && !dirty && (!saved.username || saved.password_set);
   const field = "mt-1 w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2";
-  return <main className="mx-auto max-w-xl space-y-5 p-6 sm:p-9">
+  return <section className="settings-content max-w-2xl space-y-5" aria-labelledby="sync-title">
     <header>
-      <h1 className="text-2xl font-semibold">云同步</h1>
+      <h1 id="sync-title" className="settings-title">云同步</h1>
       <p className="mt-2 text-sm leading-6 opacity-75">使用自己的 WebDAV 目录在设备间同步课程、对话、附件和作答。每台设备连接同一个同步目录。</p>
     </header>
     {!saved && (loadError
@@ -172,5 +172,5 @@ export default function SyncSettingsPage() {
     {message && <p role="status" className="text-sm">{message}</p>}
     {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     <p className="text-sm opacity-65">模型密钥和 WebDAV 凭据保存在本机。首次同步前请确认目录属于你。</p>
-  </main>;
+  </section>;
 }

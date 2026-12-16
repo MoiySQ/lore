@@ -46,11 +46,12 @@ export function PracticeReviews() {
     }
   }
 
-  return <details className="shrink-0 border-b px-4 py-3" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="concept-reviews rounded-xl border bg-[var(--surface-card)] px-4 py-2.5"
+    onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-semibold">错题复习</summary>
     <div className="mt-3 max-h-72 space-y-3 overflow-y-auto" aria-label="错题复习">
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      {!items.length && !error && <p className="text-sm opacity-70">从随堂练习加入错题后，可以在这里复习。</p>}
+      {!items.length && !error && <p className="text-sm opacity-70">答题卡中加入概念本的题目会出现在这里。</p>}
       {items.map(review => <article key={review.id} className="rounded-xl border border-[var(--border)] p-3 text-sm">
         <h3 className="font-medium">{review.prompt}</h3>
         <p className="mt-1 break-words">上次作答　{review.mistake}</p>

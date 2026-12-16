@@ -1,40 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import clsx from "clsx";
-import { Check, ListChecks, Loader2 } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { connectDesktopReader, focusExportedLesson, lessonURL, openCourseSource, practiceURL } from "@/lib/learning";
+import { lessonURL, practiceURL } from "@/lib/learning";
 import { useWorkspace } from "@/lib/workspace";
 import { useReadingBookmark } from "@/lib/useReadingBookmark";
-import { useRuntime } from "./Runtime";
 import { LessonNavigation } from "./CourseNavigation";
 import { courseURL, type LessonTarget } from "@/lib/courseRoutes";
 import { Action, ActionLink, LearningError } from "./LearningUI";
 import { useStudio } from "./CourseStudio";
-import { GradingPanel } from "./GradingPanel";
-import type { GraphNode, LessonInfo, LessonMaterials, LessonRecommendation } from "@/lib/types";
-
-const readerColors = {
-  "--dsw-alias-bg-base": "--surface-card",
-  "--dsw-alias-bg-layer-1": "--surface-card",
-  "--dsw-alias-bg-layer-2": "--surface-subtle",
-  "--dsw-alias-border-l1": "--border",
-  "--dsw-alias-border-l2": "--border",
-  "--dsw-alias-interactive-bg-hover": "--muted",
-  "--dsw-alias-label-primary": "--foreground",
-  "--dsw-alias-label-secondary": "--foreground",
-  "--dsw-alias-link": "--link",
-  "--dsw-alias-brand-primary": "--link",
-} as const;
+import { LessonReader } from "./LessonReader";
+import type { GraphNode, LessonMaterials, LessonReading, LessonRecommendation } from "@/lib/types";
 
 export function LessonView({embedded = false, completed = false, openAnchor, onProgress}: {
   embedded?: boolean; completed?: boolean; openAnchor?: string | null; onProgress?: (node: GraphNode) => void;
 } = {}) {
-  const { shared, capabilities } = useRuntime();
-  const practiceEnabled = capabilities?.practice ?? shared;
   const searchParams = useSearchParams();
   const router = useRouter();
   const { activeWorkspace, refreshSubjects } = useWorkspace();
@@ -50,142 +33,64 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
   const studio = useStudio();
   const job = studio?.job;
   const generated = job?.ready && job.course?.target.slug === subject && job.course?.target.id === nodeId;
-  const [materials, setMaterials] = useState<LessonMaterials>();
-  const [lessons, setLessons] = useState<LessonInfo[] | null>(null);
+  const [snapshot, setSnapshot] = useState<{key: string; lesson: LessonMaterials; reading?: LessonReading}>();
   const [error, setError] = useState<string | null>(null);
-  const [panel, setPanel] = useState<{key: string; open: boolean}>();
-  // 阅读入口 = 导出应用（上游 sm-export 产物，含判分；后端按需导出 + 缓存命中）。
-  const [readingSrc, setReadingSrc] = useState<string | null>(null);
-  const [readerVersion, setReaderVersion] = useState<string | null>(null);
   const [recommendation, setRecommendation] = useState<LessonRecommendation>();
-  const [readingConfirmed, setReadingConfirmed] = useState("");
-  const [readerError, setReaderError] = useState(false);
   const [readerAttempt, setReaderAttempt] = useState(0);
-  const frame = useRef<HTMLIFrameElement>(null);
-  const [loadedFrame, setLoadedFrame] = useState<HTMLIFrameElement | null>(null);
+  const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const [completedNode, setCompletedNode] = useState("");
   const lessonKey = `${workspace ?? ""}:${subject}:${nodeId}`;
   const lessonCompleted = completed || completedNode === lessonKey;
   const [readingPositionError, setReadingPositionError] = useState("");
   const [restoreError, setRestoreError] = useState("");
   const [startedNode, setStartedNode] = useState("");
+  const match = snapshot?.key === lessonKey ? snapshot : undefined;
+  const lesson = match?.lesson;
+  const reading = match?.reading;
+  const missingLab = lesson?.availability.missing.some(path => path.startsWith("lab/")) ?? false;
+  const checkpoint = lesson?.checkpoint_anchor;
+  useReadingBookmark(reading ? scroll : null, subject, nodeId, reading?.version ?? null, openAnchor ?? null, setRestoreError);
+
+  useEffect(() => {
+    if (!subject || !nodeId) return;
+    const controller = new AbortController();
+    setError(null);
+    setRestoreError("");
+    setSnapshot(undefined);
+    async function load(slug: string, id: string) {
+      try {
+        const lesson = await api.getLessonMaterials(slug, id, workspace);
+        if (controller.signal.aborted) return;
+        const reading = lesson.readable && lesson.availability.state === "ready"
+          ? await api.readLesson(slug, id, workspace, controller.signal) : undefined;
+        if (!controller.signal.aborted) setSnapshot({key: lessonKey, lesson, reading});
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err));
+      }
+    }
+    void load(subject, nodeId);
+    return () => controller.abort();
+  }, [subject, nodeId, workspace, lessonKey, readerAttempt, generated]);
+
   useEffect(() => {
     setRecommendation(undefined);
-    if (!shared || !subject || !nodeId || materials?.node_id !== nodeId || !materials.readable) return;
+    if (!subject || !nodeId || !reading) return;
     let active = true;
     api.getLessonRecommendation(subject, nodeId, workspace).then(result => {
       if (active) setRecommendation(result);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [shared, subject, nodeId, workspace, lessonCompleted, materials]);
+  }, [subject, nodeId, workspace, lessonCompleted, reading]);
 
   useEffect(() => {
-    if (!subject || !nodeId) return;
-    let active = true;
-    setError(null);
-    setReadingSrc(null);
-    setReaderVersion(null);
-    setMaterials(undefined);
-    setLessons(null);
-    async function load(slug: string, id: string) {
-      try {
-        if (shared) {
-          const snapshot = await api.getLessonMaterials(slug, id, workspace);
-          if (!active) return;
-          setMaterials(snapshot);
-          if (!snapshot.readable || snapshot.availability.state !== "ready") return;
-        } else {
-          const list = await api.listLessons(slug, workspace);
-          if (!active) return;
-          setLessons(list.lessons);
-          if (!list.lessons.some(item => item.node_id === id)) return;
-        }
-        const info = await api.getReading(slug, workspace);
-        if (active) {setReadingSrc(info.url); setReaderVersion(info.version ?? null);}
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : String(err));
-      }
-    }
-    void load(subject, nodeId);
-    return () => {active = false;};
-  }, [shared, subject, nodeId, workspace, readerAttempt, generated]);
-
-  const lesson = useMemo(
-    () => materials?.node_id === nodeId ? materials : lessons?.find(item => item.node_id === nodeId),
-    [materials, lessons, nodeId],
-  );
-  const missingLab = lesson?.availability?.missing?.some(path => path.startsWith("lab/")) ?? false;
-  const checkpoint = lesson?.checkpoint_anchor;
-  const panelKey = JSON.stringify([lessonKey, shared, question, practiceVersion]);
-  const panelOpen = panel?.key === panelKey && panel.open;
-  const showPanel = !shared && panelOpen;
-  useReadingBookmark(shared && readingConfirmed === lessonKey ? loadedFrame : null,
-    subject, nodeId, readerVersion, openAnchor ?? null, setRestoreError);
-
-  useEffect(() => {
-    if (!embedded && practiceEnabled && subject && nodeId && question && practiceVersion) {
+    if (!embedded && subject && nodeId && question && practiceVersion) {
       router.replace(practiceURL({slug: subject, id: nodeId, title: "", workspace, courseView}, {question, version: practiceVersion}));
     }
-  }, [embedded, practiceEnabled, subject, nodeId, workspace, question, practiceVersion, router, courseView]);
+  }, [embedded, subject, nodeId, workspace, question, practiceVersion, router, courseView]);
 
   const nextLesson = recommendation?.target;
   useEffect(() => {
-    const document = loadedFrame?.contentDocument;
-    if (!document) return;
-    function openSource(event: MouseEvent) {
-      const anchor = (event.target as Element | null)?.closest?.<HTMLAnchorElement>(".lesson-resources a[href]");
-      if (!anchor) return;
-      const url = new URL(anchor.href);
-      if (!["https:", "http:"].includes(url.protocol) || url.origin === window.location.origin) return;
-      event.preventDefault();
-      event.stopPropagation();
-      openCourseSource(url);
-    }
-    document.addEventListener("click", openSource, true);
-    const host = window.document.documentElement;
-    function applyColors() {
-      const styles = window.getComputedStyle(host);
-      for (const [readerColor, hostColor] of Object.entries(readerColors)) {
-        document!.body.style.setProperty(readerColor, styles.getPropertyValue(hostColor));
-      }
-      const dark = host.dataset.theme === "dark";
-      document!.body.toggleAttribute("data-ds-dark-theme", dark);
-      document!.documentElement.style.colorScheme = dark ? "dark" : "light";
-    }
-    const observer = new MutationObserver(applyColors);
-    if (shared && document.body) {
-      applyColors();
-      observer.observe(host, {attributes: true, attributeFilter: ["data-theme", "data-palette"]});
-    }
-    return () => {
-      observer.disconnect();
-      document.removeEventListener("click", openSource, true);
-    };
-  }, [loadedFrame, readingSrc, shared]);
-
-  useEffect(() => {
-    setReaderError(false);
-    setReadingConfirmed("");
-    if (!shared || !subject || !lesson || !loadedFrame || loadedFrame !== frame.current) return;
-    const onPosition = (visible: string | null) => {
-      if (visible === nodeId) setReadingConfirmed(lessonKey);
-      else {
-        setReadingConfirmed("");
-        if (visible) {
-          setPanel(undefined);
-          router.replace(lessonURL({slug: subject, id: visible, title: "", workspace, courseView}));
-        }
-      }
-    };
-    const onTimeout = () => setReaderError(true);
-    return readerVersion && nodeId
-      ? connectDesktopReader(loadedFrame, subject, readerVersion, nodeId, onPosition, onTimeout,
-        lesson.has_quiz ? anchor => router.push(practiceURL({slug: subject, id: nodeId, title: lesson.title, workspace, courseView}, undefined, anchor)) : undefined, missingLab)
-      : focusExportedLesson(loadedFrame, lesson, lessons ?? [lesson], onPosition, onTimeout);
-  }, [shared, subject, workspace, lessons, lesson, loadedFrame, nodeId, lessonKey, readerVersion, router, missingLab, courseView]);
-
-  useEffect(() => {
-    if (!subject || !nodeId || !lesson || (shared && readingConfirmed !== lessonKey)) return;
+    if (!subject || !nodeId || !reading) return;
     let active = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     setReadingPositionError("");
@@ -196,10 +101,10 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
         if (!active) return;
         onProgress?.(node);
         if (node.status === "已学完") setCompletedNode(lessonKey);
-        else if (shared) await api.updateReadingPosition(slug, nodeId);
+        else await api.updateReadingPosition(slug, nodeId);
         if (active) setStartedNode(lessonKey);
       } catch {
-        if (!active || !shared) return;
+        if (!active) return;
         if (retryOnce) retry = setTimeout(() => void savePosition(slug, nodeId, false), 800);
         else setReadingPositionError("阅读进度暂未保存，重新打开本课时会再同步。");
       }
@@ -207,29 +112,25 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
 
     void savePosition(subject, nodeId);
     return () => {active = false; clearTimeout(retry);};
-  }, [lesson, lessonKey, subject, nodeId, workspace, shared, readingConfirmed, onProgress]);
+  }, [reading, lessonKey, subject, nodeId, workspace, onProgress]);
 
   useEffect(() => {
-    if (!shared || !subject || !nodeId || checkpoint || missingLab || lesson?.availability?.state !== "ready" ||
-        readingConfirmed !== lessonKey || startedNode !== lessonKey || lessonCompleted) return;
-    const document = loadedFrame?.contentDocument;
-    const scroll = document?.querySelector<HTMLElement>(".smb-center__body");
-    if (!scroll || !document) return;
+    if (!subject || !nodeId || checkpoint || missingLab || !reading || !scroll ||
+        startedNode !== lessonKey || lessonCompleted) return;
 
     let active = true;
     let saving = false;
     let interacted = false;
     const pointer = () => {interacted = true;};
     async function recordEnd(event: Event) {
-      if (saving || !scroll || document?.hidden) return;
+      if (saving || !scroll || document.hidden) return;
       // A short page can already fit the reader. Require a deliberate navigation
       // gesture there, just as a long page requires scrolling to its end.
       if (event.type === "wheel" && (event as WheelEvent).deltaY <= 0) return;
       if (event.type === "keydown" && !["End", "PageDown", "ArrowDown", " "].includes((event as KeyboardEvent).key)) return;
       if (event.type !== "scroll") interacted = true;
       if (!interacted) return;
-      if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 24 ||
-          !scroll.querySelector(".smb-doc")) return;
+      if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 24) return;
       saving = true;
       try {
         const {node} = await api.updateNodeProgress(subject!, nodeId!, {status: "已学完"}, workspace);
@@ -248,58 +149,39 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
     scroll.addEventListener("scroll", recordEnd, {passive: true});
     scroll.addEventListener("wheel", recordEnd, {passive: true});
     scroll.addEventListener("pointerdown", pointer);
-    document.addEventListener("keydown", recordEnd);
+    scroll.addEventListener("keydown", recordEnd);
     return () => {
       active = false;
       scroll.removeEventListener("scroll", recordEnd);
       scroll.removeEventListener("wheel", recordEnd);
       scroll.removeEventListener("pointerdown", pointer);
-      document.removeEventListener("keydown", recordEnd);
+      scroll.removeEventListener("keydown", recordEnd);
     };
-  }, [shared, subject, nodeId, checkpoint, missingLab, lesson, readingConfirmed, lessonKey, startedNode,
-    lessonCompleted, loadedFrame, workspace, onProgress, refreshSubjects]);
+  }, [subject, nodeId, checkpoint, missingLab, reading, scroll, lessonKey, startedNode,
+    lessonCompleted, workspace, onProgress, refreshSubjects]);
 
   if (!subject || !nodeId) return <div className="p-6"><ActionLink href="/courses">从课程大纲选择课时</ActionLink></div>;
   const target: LessonTarget = {slug: subject, id: nodeId, title: lesson?.title || "", workspace, courseView};
-  const waitingForMaterials = materials?.node_id === nodeId && materials.availability.state !== "ready";
+  const checkpointHref = practiceURL(target, undefined, checkpoint ?? undefined);
 
   return <div className="flex h-full min-w-0 flex-col overflow-hidden">
-      {!embedded && <LessonNavigation target={target} view="reading" courseTitle={materials?.course_title}>
-        {!practiceEnabled && <Action tone="subtle" onClick={() => setPanel({key: panelKey, open: !panelOpen})}
-          aria-expanded={showPanel}><ListChecks size={16}/>判分面板</Action>}
-      </LessonNavigation>}
-      {embedded && !practiceEnabled && <div className="flex justify-end border-b px-4 py-1"><Action tone="subtle" onClick={() => setPanel({key: panelKey, open: !panelOpen})}
-        aria-expanded={showPanel}><ListChecks size={16}/>判分面板</Action></div>}
-      {/* 主体：iframe 与判分面板都限制在本行内，不把壳层撑宽 */}
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        {readingSrc ? (
-          <iframe ref={frame} key={`${workspace ?? ""}:${subject}:${readerAttempt}`} src={readingSrc} title={lesson?.title ?? "课件"}
-            className={clsx("h-full min-w-0 flex-1 border-0", showPanel && "hidden xl:block")}
-            onLoad={event => setLoadedFrame(event.currentTarget)} />
-        ) : (
-          <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
-            {error ? <><LearningError text={error}/><Action tone="subtle" onClick={() => setReaderAttempt(value => value + 1)}>重新加载课件</Action></>
-              : waitingForMaterials ? <ActionLink href={courseURL(subject, workspace, nodeId, courseView)}>返回课程大纲</ActionLink>
-              : !shared && lessons && !lesson ? <ActionLink href={courseURL(subject, workspace, nodeId, courseView)}>返回课程大纲</ActionLink>
-              : <p role="status" className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin"/>正在打开课件…</p>}
-
-          </div>
-        )}
-
-        {showPanel && subject && nodeId && <GradingPanel
-          key={`${subject}:${nodeId}:${workspace ?? ""}`}
-          slug={subject}
-          nodeId={nodeId}
-          workspace={workspace}
-          onClose={() => setPanel({key: panelKey, open: false})}
-        />}
-      </div>
-      {readerError && <div role="status" className="flex items-center gap-3 border-t border-[var(--border)] px-4 py-2 text-sm">
-        还没定位到目标课时。可从课件目录打开本课。
-        <button className="underline" onClick={() => {setReaderError(false); setLoadedFrame(null); setReaderAttempt(n => n + 1);}}>重新定位</button>
-      </div>}
+      {!embedded && <LessonNavigation target={target} view="reading" courseTitle={lesson?.course_title}
+        showPractice={!!checkpoint}/>}
+      {reading && lesson ? (
+        <div key={lessonKey} ref={setScroll} tabIndex={0} aria-label="课件阅读区"
+          className="min-h-0 min-w-0 flex-1 overflow-auto">
+          <LessonReader key={reading.version} reading={reading} fileUrl={api.courseFileUrl(subject, lesson.file, workspace)}
+            checkpoint={checkpoint} checkpointHref={checkpointHref}/>
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
+          {error ? <><LearningError text={error}/><Action tone="subtle" onClick={() => setReaderAttempt(value => value + 1)}>重新加载课件</Action></>
+            : lesson ? <ActionLink href={courseURL(subject, workspace, nodeId, courseView)}>返回课程大纲</ActionLink>
+            : <p role="status" className="flex items-center gap-2 text-sm"><Loader2 size={16} className="animate-spin"/>正在打开课件…</p>}
+        </div>
+      )}
       {restoreError && <p role="status" className="border-t px-4 py-2 text-sm">{restoreError}</p>}
-      {shared && subject && lesson && readingConfirmed === lessonKey && (
+      {lesson && reading && (
         <footer className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border)] px-4 py-2">
           {readingPositionError && <span role="status" className="text-sm opacity-75">{readingPositionError}</span>}
           {lessonCompleted
@@ -307,7 +189,7 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
             : checkpoint ? <>
                 <span className="mr-auto text-sm opacity-75">完成独立验收后解锁后续课时</span>
                 {lesson.has_quiz && !missingLab && <Link className="rounded-xl bg-brand px-4 py-2 text-sm text-white"
-                  href={practiceURL({slug: subject, id: lesson.node_id, title: lesson.title, workspace, courseView}, undefined, checkpoint)}>
+                  href={checkpointHref}>
                   开始独立验收
                 </Link>}
               </> : null}

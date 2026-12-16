@@ -52,21 +52,15 @@ def export_course(slug: str, workspace: str | None = None) -> dict:
 
 @router.get("/courses/{slug}/reading")
 def get_reading(slug: str, workspace: str | None = None) -> dict:
-    """阅读端入口：按需导出（源没变复用缓存）并返回 iframe 用 URL。
-
-    node 模式产物是上游 `sm-export` 的自包含阅读端 SPA（含判分）；
-    python 模式产物是 gen_home 主页。前端只认这里返回的 url。
-    """
+    """返回科目的静态导出预览。桌面课件使用课时 Markdown 接口。"""
     with _scope(workspace):
         require_subject(slug)
         try:
             result = exporter.export_subject(slug, force=False)
         except exporter.ExportError as exc:
             raise HTTPException(502, str(exc)) from None
-    version = exporter.reader_version(slug)
     return {
-        "url": f"/api/exports/{slug}/index.html" + (f"?reader={version}" if version else ""),
-        "version": version,
+        "url": f"/api/exports/{slug}/index.html",
         "entry": result["entry"],
         "fresh": result["fresh"],
         "engine": result["engine"],

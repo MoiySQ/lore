@@ -53,18 +53,10 @@ impl Layout {
             let local = env::var_os("LOCALAPPDATA")
                 .ok_or_else(|| io::Error::other("Windows 本地应用目录不可用。"))?;
             let node = resources.join("node/node.exe");
-            let local = PathBuf::from(local);
-            let renamed_data = local.join("Lore");
-            let legacy_data = local.join("StudyMate");
-            let installed_data = if !renamed_data.exists() && legacy_data.is_dir() {
-                legacy_data
-            } else {
-                renamed_data
-            };
             (
                 resources.join("lore"),
                 Some(resources),
-                installed_data,
+                PathBuf::from(local).join("Lore"),
                 node,
             )
         } else {

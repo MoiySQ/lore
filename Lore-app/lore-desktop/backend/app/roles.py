@@ -110,6 +110,8 @@ async def dispatch_role(
     route: str,
     values: str,
     fixture_kind: str | None = None,
+    *,
+    course_budget: bool = False,
 ) -> dict[str, Any]:
     """派一次角色：注入全文 + 值，单次调用，返回解析后的 envelope。
 
@@ -127,12 +129,16 @@ async def dispatch_role(
     # 不用 llm 的默认 300s（llm owner 支持 max_seconds，到点抛 LLMDeadlineExceeded 不重试）。
     from .agent import ORCH_MAX_SECONDS
 
+    limits = {"max_seconds": ORCH_MAX_SECONDS}
+    if course_budget:
+        limits = {"max_seconds": min(ORCH_MAX_SECONDS, 150) if ORCH_MAX_SECONDS > 0 else 150,
+                  "max_attempts": 1}
     raw = await chat_once(
         provider,
         messages,
         json_mode=True,
         fixture_kind=fixture_kind,
-        max_seconds=ORCH_MAX_SECONDS,
+        **limits,
     )
     audit.record("dispatch_reply", route=route, raw=raw)
     try:

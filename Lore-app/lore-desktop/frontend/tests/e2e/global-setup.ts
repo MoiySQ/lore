@@ -70,26 +70,6 @@ function normalizeLineEndings(root: string): void {
   walk(root);
 }
 
-// examples 课件每个题组至多 1 道选择题，quiz.js 的组计分行（choiceCount > 1 才出现）
-// 在真实产物上触发不了；往 e2e 副本注入一个双选择题题组，§3.3 的计分断言才有落点。
-const EXTRA_QUIZ_BLOCK =
-  `<div class="quiz" data-quiz='[` +
-  `{"q":"E2E 追问题一：端到端的可靠传输由哪一层负责？",` +
-  `"opts":["传输层","链路层","网络层","应用层"],"ans":0,"why":"可靠传输由传输层的 TCP 负责。"},` +
-  `{"q":"E2E 追问题二：IP 地址工作在哪一层？",` +
-  `"opts":["网络层","应用层","链路层","传输层"],"ans":0,"why":"IP 地址是网络层地址。"}` +
-  `]'></div>`;
-
-function injectScoredQuizGroup(subjectDir: string): void {
-  const lessonPath = path.join(subjectDir, "lessons", "0001-net.layers.html");
-  const html = fs.readFileSync(lessonPath, "utf-8");
-  const marker = '<nav class="lesson-nav"';
-  if (!html.includes(marker) || html.includes("E2E 追问题一")) {
-    throw new Error(`E2E 计分题组注入点缺失：${lessonPath}`);
-  }
-  fs.writeFileSync(lessonPath, html.replace(marker, `${EXTRA_QUIZ_BLOCK}\n  ${marker}`));
-}
-
 function prepareWorkspace(repoRoot: string): void {
   const studyMateWebDir = path.join(repoRoot, "lore-desktop");
   const backendDir = path.join(studyMateWebDir, "backend");
@@ -128,7 +108,6 @@ function prepareWorkspace(repoRoot: string): void {
     }
     fs.cpSync(source, path.join(subjectDir, name), { recursive: true });
   }
-  injectScoredQuizGroup(subjectDir);
   normalizeLineEndings(subjectsDir);
 
   // 工作区发现走配置文件（STUDYMATE_CONFIG 指到 e2e-data）：PUT /api/workspace 的可观测切换

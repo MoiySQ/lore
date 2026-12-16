@@ -32,7 +32,6 @@ import type {
   NodeStatus,
   ProductionTask,
   QuizItem,
-  ReadingInfo,
   Session,
   SessionActive,
   SessionMeta,
@@ -513,15 +512,16 @@ export const api = {
     jsonFetch<import("./types").LessonRecommendation>(withWorkspace(
       "/api/courses/" + encodeURIComponent(slug) + "/recommendation?" + new URLSearchParams({current: node}), workspace,
     )),
+  readLesson: (slug: string, node: string, workspace: WorkspaceParam, signal?: AbortSignal) =>
+    jsonFetch<import("./types").LessonReading>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/nodes/${encodeURIComponent(node)}/reading`, workspace),
+      {signal},
+    ),
   getLessonMaterials: (slug: string, node: string, workspace: WorkspaceParam) =>
     jsonFetch<import("./types").LessonMaterials>(withWorkspace(
       "/api/courses/" + encodeURIComponent(slug) + "/nodes/" + encodeURIComponent(node) + "/materials", workspace,
     )),
-  getReading: (slug: string, workspace?: WorkspaceParam) =>
-    jsonFetch<ReadingInfo>(
-      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/reading`, workspace),
-      {cache: "no-store"},
-    ),
+
   getQuiz: (slug: string, nodeId: string, workspace?: WorkspaceParam) =>
     jsonFetch<{ items: QuizItem[] }>(
       withWorkspace(

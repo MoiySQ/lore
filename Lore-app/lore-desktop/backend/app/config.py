@@ -40,7 +40,7 @@ SESSIONS_DIR = DATA_DIR / "sessions"
 UPLOADS_DIR = DATA_DIR / "uploads"
 PENDING_UPLOADS_DIR = UPLOADS_DIR / "pending"
 # node 侧引擎消费层（见 engine-node/README.md）：校验 / 导出 / 工作区发现全部从上游
-# npm 包 @yunmiao/studymate 消费，规则零分叉；引擎主链只有 node 一条路
+# 校验与导出规则由锁定的 Node 引擎依赖提供
 # （STUDYMATE_ENGINE 与 python 渲染链已随 2026-10-10 批 5 退役）。
 # engine/ 只剩冻结的 check_pool.py（图片库对账，唯一调用方 image_scout）。
 ENGINE_DIR = WEB_ROOT / "engine"

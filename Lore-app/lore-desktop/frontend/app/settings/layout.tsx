@@ -21,14 +21,13 @@ export default function SettingsLayout({
   const pathname = usePathname();
   const {desktop, capabilities} = useRuntime();
   return (
-    <div className="flex h-full min-w-0">
+    <div className="settings-layout flex h-full min-w-0">
       <aside className="settings-rail shrink-0 overflow-y-auto border-r bg-[var(--surface-subtle)]">
         <div className="settings-rail-title mb-3 flex h-9 items-center gap-2 px-2 text-sm font-semibold">
           <Settings className="size-4 shrink-0 text-[var(--link)]" aria-hidden="true"/>
           <span>设置</span>
         </div>
         <nav aria-label="设置导航" className="grid gap-1">
-
           {navItems.filter(item => (capabilities?.sync ?? desktop) || item.href !== "/settings/sync").map((item) => {
             const active = pathname.startsWith(item.href);
             const Icon = item.icon;

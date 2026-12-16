@@ -114,7 +114,9 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
     return () => window.removeEventListener("keydown", back);
   }, [router, reading]);
 
-  const items = sheet?.items ?? [];
+  const allItems = sheet?.items ?? [];
+  const assessment = !!sheet?.checkpoint && anchor === "独立验收";
+  const items = assessment ? allItems.filter(item => item.checkpoint) : allItems;
   const requested = question && (!version || sheet?.version === version)
     ? items.find(item => item.id === question) : undefined;
   const selected = requested ?? items.find(item => item.anchor === anchor)

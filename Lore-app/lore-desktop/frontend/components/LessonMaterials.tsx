@@ -57,7 +57,8 @@ export function LessonAction({target, label, showLinks = true}: {
   const ready = materials?.availability.state === "ready";
   const controls = <div className="flex flex-wrap items-center gap-2">
     {showLinks && ready && materials?.readable && <ActionLink href={lessonURL(target)}>{label || "打开课件"}</ActionLink>}
-    {showLinks && ready && materials?.has_quiz && <ActionLink tone="subtle" href={practiceURL(target)}>做练习</ActionLink>}
+    {showLinks && ready && materials?.has_quiz && materials.checkpoint_anchor &&
+      <ActionLink tone="subtle" href={practiceURL(target, undefined, materials.checkpoint_anchor)}>节点验收</ActionLink>}
     {active && <ActionLink tone="subtle" href={COURSE_CREATE_URL}>查看生成进度</ActionLink>}
     {materials && !ready && !active && (jobStatus === "failed" || jobStatus === "cancelled"
       ? <ActionLink tone="subtle" href={COURSE_CREATE_URL}>查看准备任务</ActionLink>

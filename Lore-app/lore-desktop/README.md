@@ -26,7 +26,7 @@ npm.cmd run pack --prefix desktop
 双击 `desktop/release/Lore-Setup.exe` 启动安装向导。可选安装目录和桌面快捷方式，
 默认安装到当前用户的应用目录，并在开始菜单中创建 Lore 入口。学习数据存放在独立的 `%LOCALAPPDATA%/Lore/`，卸载后可继续用于重装。
 发布版自带界面、Python、Node 和课件引擎。安装程序在缺少 WebView2 时通过 Microsoft 引导程序联网安装；免安装版需要系统已有 WebView2。
-安装标识保持兼容。新安装使用 %LOCALAPPDATA%/Lore，已有 %LOCALAPPDATA%/StudyMate 数据的用户会继续从原位置读取。首次启动会尝试导入旧浏览器的本地存储。
+安装版使用 %LOCALAPPDATA%/Lore。可通过 LORE_DATA_DIR 显式指定自定义数据目录。
 安装包以单线程、8 MiB 字典压缩。
 可用 `LORE_ISCC` 指定 Inno Setup 编译器，用 `LORE_CARGO` 指定 cargo，用 `LORE_WEBVIEW2_BOOTSTRAPPER` 提供已下载的 Microsoft 引导程序。
 向导使用 Inno Setup 6.7.3 随附源码中的简体中文社区译本，译本原样保存在 `desktop/installer-languages/`。
@@ -61,12 +61,16 @@ npm.cmd run build --prefix frontend
 
 ## 答题卡
 
-从课件顶部的「做练习」或正文的练习锚点进入课时答题卡。题号栏区分已提交和草稿，
+课件正文使用 React Markdown 渲染，支持代码块、表格和公式。随堂自测直接显示在讲解对应位置，确认选项后即显示结果和解析。阶段验收和结课考核从课件工具栏或正文入口打开独立答题卡。题号栏区分已提交和草稿，
 作答过程沿用本机自动保存与版本冲突处理。单选题可以直接查看判分与解析，开放题在
 提交后可以看参考答案，也可以显式请求 AI 反馈。预测验证题先单独锁定预测，再填写
 实测结果和对照说明，最后按随题标准自评。
 
 ## AI 开课联网
+
+排查生成性能时，可在启动前设置 `LORE_COURSE_TRACE=1`。本地数据目录的 `course-traces/`
+会为每项任务保存 JSONL，记录阶段耗时、模型请求轮次、模型响应状态、检查问题数和产物统计。
+日志只记录诊断字段，课件原文、学习目标和凭据不写入该日志。
 
 「AI 开课」默认开启「联网查资料」，可以按课程关闭。应用把从学习目标提取的搜索词发给
 搜索服务，默认使用 Bing RSS。开课最多并行发起两次搜索，最多保留六条标题、链接和短摘要。

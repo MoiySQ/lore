@@ -95,7 +95,7 @@ export function CourseLibrary({courses}: {courses: SubjectSummary[]}) {
           </div>
           </>}
         </dialog>
-        <ul className="grid gap-4 lg:grid-cols-2">
+        <ul className="course-library-grid grid gap-4">
           {courses.map(course => (
             <li key={course.slug} className="flex min-w-0 flex-col">
               <Link href={courseURL(course.slug)}

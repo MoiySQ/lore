@@ -713,11 +713,11 @@ export function ProvidersView() {
   const isActive = (id: string) => settings.active.provider_id === id;
 
   return (
-    <div className="px-4 py-7 sm:px-6 sm:py-9">
-      <div className="providers-shell mx-auto max-w-6xl">
+    <div className="settings-content max-w-6xl">
+      <div className="providers-shell">
         <header className="mb-5 flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="text-3xl font-semibold tracking-tight">模型提供商</h1>
+            <h1 className="settings-title">模型提供商</h1>
             <p className="mt-1 break-words text-sm opacity-75">
               {activeProvider ? `默认模型 · ${activeProvider.name} / ${settings.active.model}` : "AI 尚未启用"}
             </p>

@@ -6,7 +6,6 @@ mod webview;
 use std::{
     env, fs,
     io::Write,
-    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -54,34 +53,6 @@ fn log_error(layout: &Layout, error: &str) {
     {
         let _ = writeln!(log, "[Lore] {error}");
     }
-}
-
-fn migrate_web_storage(data: &Path) -> std::io::Result<PathBuf> {
-    let profile = data.join("webview2-profile");
-    let source = data.join("desktop-profile/Local Storage/leveldb");
-    if profile.exists() || !source.join("CURRENT").is_file() {
-        return Ok(profile);
-    }
-    let staging = data.join(format!("webview2-migration-{}", std::process::id()));
-    let target = staging.join("EBWebView/Default/Local Storage/leveldb");
-    fs::create_dir(&staging)?;
-    let copy = (|| {
-        fs::create_dir_all(&target)?;
-        for entry in fs::read_dir(&source)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if entry.file_type()?.is_file() && name != "LOCK" && name != "LOG" && name != "LOG.old"
-            {
-                fs::copy(entry.path(), target.join(entry.file_name()))?;
-            }
-        }
-        fs::rename(&staging, &profile)
-    })();
-    if copy.is_err() {
-        let _ = fs::remove_dir_all(&staging);
-    }
-    copy.map(|()| profile)
 }
 
 fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
@@ -211,10 +182,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }))
         .setup(move |app| {
-            let profile = migrate_web_storage(&setup.layout.data).unwrap_or_else(|error| {
-                log_error(&setup.layout, &format!("无法导入旧浏览器偏好：{error}"));
-                setup.layout.data.join("webview2-profile")
-            });
             let window = WebviewWindowBuilder::new(
                 app,
                 "main",
@@ -225,7 +192,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .min_inner_size(880.0, 600.0)
             .visible(false)
             .zoom_hotkeys_enabled(true)
-            .data_directory(profile)
+            .data_directory(setup.layout.data.join("webview2-profile"))
             .menu(menu(app.handle())?)
             .on_navigation(|url| url.as_str() == "about:blank" || webview::is_local(url))
             .on_page_load(|window, event| {

@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from .config import DATA_DIR, SCRIPTS_DIR
+from .config import DATA_DIR
 from .yaml_out import dump_yaml
 from .curriculum_store import generate_slug, is_valid_slug
 
@@ -23,7 +23,6 @@ DRAFTS_DIR = DATA_DIR / "drafts"
 
 # record-keeping「新建」：预建目录与共享组件
 _PREBUILT_DIRS = ("lessons", "reference", "assets", "learning-records", "sessions", "assessments")
-_SHARED_ASSETS = ("style.css", "quiz.js", "lesson-toc.js")
 
 
 def draft_dir(slug: str) -> Path:

@@ -249,11 +249,14 @@ export function MisconceptionsView() {
   const nodeName = (id: string) => nodes.find((n) => n.id === id)?.title ?? id;
 
   return (
-    <div className="flex h-full flex-col">
-      {desktop && <PracticeReviews/>}
+    <div className="flex h-full min-w-0 flex-col">
+      <header className="concept-header">
+        <h1 className="text-2xl font-semibold tracking-tight">概念本</h1>
+        {desktop && <PracticeReviews/>}
+      </header>
       {/* 顶部筛选 */}
       <div
-        className="flex flex-wrap items-center gap-2 border-b px-5 py-3"
+        className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-6"
         style={{ borderColor: "var(--border)" }}
       >
         <select
@@ -275,7 +278,7 @@ export function MisconceptionsView() {
           ))}
         </select>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {(["", "high", "medium", "low"] as const).map((opt) => (
             <button
               key={opt || "all"}

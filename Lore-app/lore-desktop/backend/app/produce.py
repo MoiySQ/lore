@@ -40,6 +40,7 @@ from .lesson_paths import (
     lab_entry_link as lab_entry_link,
 )
 from .lesson_delivery import _delivered_digest, _missing_delivery_files, _write_and_promote
+from .lesson_quality import review_lesson
 from .quiz_bank import read_quiz_file
 
 PRACTICE_GUIDANCE = (
@@ -449,11 +450,17 @@ def content_values(base: Path, slug: str, node: dict[str, Any], index: int) -> s
     return "\n".join(
         [
             "【本课任务】把下面的节点讲成一节课，产出「课件内容文件」。",
-            "用一句话写清本课成果。紧接一个完整可复现的例子，再解释决定结果的关键步骤和一处易错边界。",
+            "Markdown 首部必须使用 YAML front matter，至少包含 title 与 goal。title 使用节点标题，goal 使用节点 objective。",
+            "开场只用一小段交代本课成果，最多两句。开场不另设介绍小节，代码、输出、流程图和排错放在对应正文小节。"
+            "正文给出可复现的例子，并说明决定结果的关键步骤和易错边界。",
             ("【Python 安装首课】按打开终端检查、选择下载渠道、完成安装、验证版本、保存并运行第一个脚本的顺序写。"
              "每步给操作位置、命令适用环境和预期现象。含安装后的版本命令、完整的 print 示例及预期输出。"
              "遇到找不到命令时，给出可执行的排查步骤。"
              if research and research.python_setup else ""),
+            ("【Windows 安装核对】根据选用的 Python 版本区分安装管理器和传统安装向导，分别写验证方法。"
+             "安装选项和路径随发行方式变化。where.exe 默认只搜索当前目录与 PATH。"
+             "官方依据：https://docs.python.org/3/using/windows.html"
+             if research and research.python_setup and research.device and research.device.system == "Windows" else ""),
             ("【有基础首课】先写一个名为「起点自测」的二级小节。用一项短任务检查本课所需基础，给出可核对的通过标准；"
              "通过就进入应用案例，卡住时提供针对该缺口的简短回顾。"
              if research and research.entry_diagnostic else ""),
@@ -505,12 +512,11 @@ def quiz_values(base: Path, slug: str, node: dict[str, Any], index: int, content
     return "\n".join(
         [
             "【本课任务】为下面这节课出题（时机一 · 出题）。",
-            "按课件锚点检验 objective。每个锚点先出一道有代表性的题；增加题目必须对应不同的技能或不同的失败模式。",
-            "每道题独立可作答。默认保留最少的题干与解析，解析直接指出证据或关键一步。交付前用相同前提逐项核对题干、答案、解析、样例与 criteria。尤其检查被称为可行的每种解法是否都满足全部前提。",
-            "结课迁移题改变应用条件或要求做出新判断。只换数字或对象名称的同操作题仅作巩固练习。",
-            "需要解释因果或诊断时使用开放题，把 criteria 写成逐条可核对的要点，每条一行。选择题的干扰项对应常见误区。",
-            "需要先猜测再验证时使用 kind=预测验证。q 给材料、要执行的步骤与观测对象，保留关键结果供学生预测；"
-            "预测字段写提交后用于回顾的预期及假设，比对字段写实测对照标准和常见差异。把没有执行过的结果写成待验证的预期。",
+            '题库文件 content 是一个 JSON 对象的文本，例如 {"课件中的锚点": [{"q": "题干", "opts": ["选项A", "选项B", "选项C"], "ans": 1, "why": "判断依据"}]}。'
+            "键逐字使用课件锚点，普通锚点默认各一道题，并让正确选项分布在不同位置。",
+            "题目只使用本课或前置课教过的概念，改变示例的输入或条件。单选题答案从 0 开始，干扰项对应具体误解，解析解释证据。",
+            "开放题的 criteria 每行写一条可观察的证据。预测验证题给出观测材料和步骤，预测和比对字段只写预期及检查方法。",
+            "一次交齐所列文件，题干、解析和实操说明写到能独立作答及核对即可。",
             *_node_block(node),
             _checkpoint_values(node, writing_quiz=True),
             f"【实验载体】{_carrier(base)}",
@@ -524,6 +530,34 @@ def quiz_values(base: Path, slug: str, node: dict[str, Any], index: int, content
             content,
         ]
     )
+
+
+def _compact_delivery(route: str, values: str) -> str:
+    """Reduce the secondary request while retaining artifact paths and quiz context."""
+    if route == "produce_content":
+        instructions, _, references = values.partition("\n【reference/ 落盘原文")
+        reference_excerpt = references.partition("\n【图片库索引】")[0].partition("】\n")[2].strip()
+        if reference_excerpt:
+            instructions += "\n【参考资料摘录】\n" + reference_excerpt[:1800]
+        return instructions + "\n【简化交付】交齐必需文件。开场两句，正文保留一个可复现例子与必要排错步骤。"
+    if route != "produce_quiz":
+        return values + "\n【简化交付】只返必需文件、必要示例和说明；report 保持简短。"
+    header, marker, lesson = values.partition("【课件内容文件全文")
+    if not marker:
+        return values + "\n【简化交付】每个锚点一道题，只交必需文件。"
+    lesson = lesson.partition("】\n")[2]
+    lesson, delivery_marker, delivery = lesson.partition("\n【交付前自检】")
+    lesson = re.sub(r"^::: svg\b[^\n]*\n[\s\S]*?^:::[ \t]*$", "", lesson, flags=re.M)
+    spans = re.split(r"(?=^##\s)", lesson, flags=re.M)
+    excerpts = []
+    for span in spans:
+        anchors = list(re.finditer(r"^::: quiz\b[^\n]*", span, re.M))
+        if not anchors:
+            excerpts.append(span[:240])
+            continue
+        excerpts.extend(span[max(0, anchor.start() - 460):anchor.end()] for anchor in anchors)
+    return (header.rstrip() + "\n【精简课文】各锚点一题，其余交付要求不变。只用以下已教过的要点出题。\n"
+            + "\n\n".join(excerpts) + delivery_marker + delivery)
 
 
 def experiment_values(base: Path, slug: str, node: dict[str, Any], index: int) -> str:
@@ -872,7 +906,7 @@ async def dispatch(
     use_role_tools: bool = True,
 ) -> dict[str, Any] | None:
     """返回 envelope；失败已 emit error 并返回 None。"""
-    from .llm import LLMDeadlineExceeded, is_fixture_mode, supports_tools
+    from .llm import EmptyModelResponse, LLMDeadlineExceeded, is_fixture_mode, supports_tools
 
     owner = DISPATCH_OWNERS.get(route, "总控")
     if is_fixture_mode():
@@ -916,7 +950,8 @@ async def dispatch(
     last_error: Exception | None = None
     correction = ""
     missing_delivery: list[str] = []
-    for attempt in range(MAX_RETRIES + 1):
+    attempts = MAX_RETRIES + 1 if use_role_tools else 2
+    for attempt in range(attempts):
         missing_delivery = []
         role_id = f"{route}:{uuid.uuid4().hex[:8]}"
         start_event: dict[str, Any] = {
@@ -935,7 +970,8 @@ async def dispatch(
         if loop_fallback:
             await emit({"event": "stage", "stage": "备用派工", "status": "start"})
         try:
-            envelope = await roles.dispatch_role(provider, route, values + correction, fixture_kind=route)
+            limits = {"course_budget": True} if not use_role_tools else {}
+            envelope = await roles.dispatch_role(provider, route, values + correction, fixture_kind=route, **limits)
             if required:
                 missing_delivery = _missing_delivery_files(roles.envelope_files(envelope), required)
                 if missing_delivery:
@@ -969,6 +1005,14 @@ async def dispatch(
                 }
             )
             return None
+        except EmptyModelResponse as exc:
+            last_error = exc
+            await emit({"event": "role_end", "role_id": role_id, "role": owner, "status": "empty"})
+            if attempt + 1 == attempts:
+                await emit({"event": "error", "code": "role_empty", "message": f"{owner}未收到可用正文。"})
+                return None
+            values = _compact_delivery(route, values)
+            await emit({"event": "retry", "code": "compact_delivery", "round": attempt + 1, "owners": [owner]})
         except ValueError as exc:
             # 契约失败（模型偶发畸形 JSON）同样按"规格是权威"原值重派：
             # 偶发畸形重滚一次多半就好（实测复派即合规），耗尽再转人工。
@@ -983,7 +1027,7 @@ async def dispatch(
                     "message": str(exc),
                 }
             )
-            if attempt >= MAX_RETRIES:
+            if attempt + 1 == attempts:
                 break
             await emit(
                 {
@@ -1013,7 +1057,7 @@ async def dispatch(
     await emit(
         {
             "event": "error",
-            "message": f"{owner}连续 {MAX_RETRIES + 1} 次交付不合规，已停止：{last_error}",
+            "message": f"{owner}连续 {attempts} 次交付不合规，已停止：{last_error}",
             **({"code": "incomplete_role_delivery", "missing": missing_delivery} if missing_delivery else {}),
         }
     )
@@ -1045,6 +1089,23 @@ def checkpoint_problems(base: Path, index: int, node_id: str) -> list[dict[str, 
     if not isinstance(questions, list) or len(questions) != 1 or not valid_question(questions[0]):
         return [{"path": quiz, "line": "", "message": "「独立验收」须有一道开放题、参考答案及至少两条逐行填写的达标证据。", "owner": "出题"}]
     return []
+
+
+def describe_lesson_artifacts(base: Path, index: int, node_id: str) -> dict[str, int]:
+    source = existing_lesson_page(base, index, node_id)
+    text = source.read_text(encoding="utf-8")
+    quiz = source.with_suffix(".quiz.json")
+    bank = read_quiz_file(quiz) if quiz.is_file() else {}
+    questions = [item for group in bank.values() if isinstance(group, list)
+                 for item in group if isinstance(item, dict)]
+    return {
+        "markdown_bytes": source.stat().st_size,
+        "headings": len(re.findall(r"^##\s+", text, re.M)),
+        "quiz_anchors": len(bank),
+        "questions": len(questions),
+        "choice_questions": sum(bool(item.get("opts")) for item in questions),
+        "checkpoint_questions": len(bank.get(CHECKPOINT_ANCHOR) or []),
+    }
 
 
 async def render_and_check(
@@ -1110,6 +1171,14 @@ async def render_and_check(
             problems.append(item)
         await emit({"event": "stage", "stage": "检查", "status": "fail", "problems": problems})
         return False, problems
+    quiz_path = page.with_suffix(".quiz.json")
+    try:
+        review = review_lesson(page.read_text(encoding="utf-8"),
+                               read_quiz_file(quiz_path) if quiz_path.is_file() else {})
+    except (OSError, ValueError):
+        review = [{"code": "review_unavailable"}]
+    if review:
+        await emit({"event": "quality_review", "findings": review})
     await emit({"event": "stage", "stage": "检查", "status": "done"})
     return True, []
 

@@ -15,6 +15,7 @@ import os
 import re
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -30,6 +31,7 @@ except ImportError:  # openai v3 自带 httpx2（同 API 的分叉）
     import httpx2 as httpx
 
 logger = logging.getLogger(__name__)
+request_observer: ContextVar[Callable[..., None] | None] = ContextVar("llm_request_observer", default=None)
 
 API_FORMATS = ("openai_chat", "openai_responses", "anthropic")
 ANTHROPIC_VERSION = "2023-06-01"
@@ -65,6 +67,10 @@ ANTHROPIC_THINKING_HEADROOM = 4096
 
 class ProviderTransientError(RuntimeError):
     """上游瞬时失败（鉴权抖动 / 读超时 / 空响应）：值得整体重试。"""
+
+
+class EmptyModelResponse(ProviderTransientError):
+    """The provider closed the request without returning usable text."""
 
 
 class LLMDeadlineExceeded(RuntimeError):
@@ -628,6 +634,10 @@ async def _chat_openai_chat(
     # 走流式再聚合：部分中转网关对长非流式请求有 ~120s 硬超时（HTTP 524），
     # 流式增量不受该窗口限制；语义等价（仍拿到完整文本），长产出（课件/题库）必需。
     chunks: list[str] = []
+    observe = request_observer.get()
+    received = 0
+    reasoning_chunks = 0
+    finish = None
     try:
         stream = await client.chat.completions.create(
             model=provider.get("model") or "",
@@ -637,13 +647,27 @@ async def _chat_openai_chat(
             **kwargs,
         )
         async for chunk in stream:
+            if observe:
+                received += 1
+                if received == 1:
+                    observe("model_first_chunk")
             for choice in chunk.choices or []:
                 delta = getattr(choice, "delta", None)
+                if observe:
+                    if getattr(delta, "reasoning_content", None):
+                        reasoning_chunks += 1
+                    reason = getattr(choice, "finish_reason", None)
+                    if reason in {"stop", "length", "content_filter", "tool_calls", "function_call"}:
+                        finish = reason
                 text = _delta_text(getattr(delta, "content", None)) if delta is not None else ""
                 if text:
+                    if observe and not chunks:
+                        observe("model_first_text")
                     chunks.append(text)
     finally:
         await _close_quietly(client)
+    if observe:
+        observe("model_stream_summary", chunks=received, reasoning_chunks=reasoning_chunks, finish_reason=finish)
     return "".join(chunks)
 
 
@@ -1491,6 +1515,7 @@ async def chat_once(
     json_mode: bool = False,
     fixture_kind: str | None = None,
     max_seconds: float | None = None,
+    max_attempts: int | None = None,
 ) -> str:
     """非流式调用，temperature 0.2；json_mode 按协议启用结构化输出。
 
@@ -1516,23 +1541,38 @@ async def chat_once(
     deadline = time.monotonic() + limit if limit > 0 else None
     call = dispatched[api_format]
     last: Exception | None = None
-    for attempt in range(LLM_RETRIES):
+    observe = request_observer.get()
+    attempts = LLM_RETRIES if max_attempts is None else min(LLM_RETRIES, max_attempts)
+    for attempt in range(attempts):
+        began = time.monotonic()
+        if observe:
+            observe("model_request", attempt=attempt + 1, protocol=api_format)
         try:
             text = await _await_within_deadline(
                 lambda: call(provider, messages, json_mode), deadline, limit
             )
         except LLMDeadlineExceeded:
+            if observe:
+                observe("model_response", attempt=attempt + 1, status="deadline",
+                        duration_ms=round((time.monotonic() - began) * 1000))
             # 总时限用尽：绝不再进重试——否则每次重试再给一整个时限，等于无限延长
             raise
         except Exception as exc:  # noqa: BLE001 - 只对瞬时失败重试，其余抛出
-            if not _is_transient(exc) or attempt == LLM_RETRIES - 1:
+            if observe:
+                status_code = exc.status_code if isinstance(exc, APIStatusError) else exc.status if isinstance(exc, ProviderError) else None
+                observe("model_response", attempt=attempt + 1, status=type(exc).__name__,
+                        http_status=status_code, duration_ms=round((time.monotonic() - began) * 1000))
+            if not _is_transient(exc) or attempt == attempts - 1:
                 raise
             last = exc
             await _sleep_within_deadline(retry_delay(exc, 1.5 * (attempt + 1)), deadline, limit)
             continue
+        if observe:
+            observe("model_response", attempt=attempt + 1, status="ok" if text.strip() else "empty",
+                    output_chars=len(text), duration_ms=round((time.monotonic() - began) * 1000))
         if not text.strip():
-            if attempt == LLM_RETRIES - 1:
-                raise ProviderTransientError("上游返回空响应")
+            if attempt == attempts - 1:
+                raise EmptyModelResponse("上游返回空响应")
             await _sleep_within_deadline(1.5 * (attempt + 1), deadline, limit)
             continue
         return text

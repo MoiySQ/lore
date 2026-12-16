@@ -8,7 +8,7 @@ const studyLinks = [
   {href: "/courses", label: "我的课程", icon: GraduationCap},
   {href: "/chat", label: "对话", icon: MessagesSquare},
   {href: "/misconceptions", label: "概念本", icon: RotateCcw},
-  {href: "/settings", label: "设置", icon: Settings},
+  {href: "/settings/providers", label: "设置", icon: Settings},
 ];
 
 export function AppShell({children}: {children: ReactNode}) {

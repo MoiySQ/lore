@@ -233,7 +233,7 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   await expect(outline).toBeHidden();
   await page.getByRole("button", {name: "展开课时目录"}).click();
   await expect(outline).toBeVisible();
-  await expect(page.frameLocator('iframe[title]').getByRole("img", {name: /一次浏览器请求的流程/})).toBeVisible();
+  await expect(page.getByRole("article", {name: "课件正文"}).getByRole("img", {name: /一次浏览器请求的流程/})).toBeVisible();
   await expect(page.getByRole("button", {name: "标记本课学完"})).toHaveCount(0);
   await page.getByRole("link", {name: "开始独立验收", exact: true}).click();
   const answer = page.getByRole("region", {name: "作答区"});
@@ -280,20 +280,20 @@ test("practice draft, wrong-answer review and course archive survive navigation"
   const {slug, id: node} = job.course.target;
   await request.post("/api/settings/onboarding");
   await page.goto(`/lesson?subject=${slug}&node=${node}`);
-  const reader = page.frameLocator("iframe");
-  await expect(reader.locator("html")).toHaveAttribute("data-desktop-reader", "reading");
-  await expect(reader.locator(".smb-topbar")).toBeHidden();
-  await expect(reader.locator(".smb-railbar").first()).toBeHidden();
-  await expect(reader.locator(".smb-secs")).toBeVisible();
-  await expect(reader.locator(".smb-doc")).toHaveCSS("font-size", "16px");
-  await reader.locator('[data-proto="quiz-marker"][data-state="resolved"]').first().click();
-  await expect(page).toHaveURL(/[?&]section=practice(?:&|$)/);
+  const reader = page.getByRole("article", {name: "课件正文"});
+  const selfCheck = reader.getByRole("group", {name: "随堂自测"}).first();
+  await expect(selfCheck).toBeVisible();
+  await selfCheck.getByRole("radio").first().check();
+  await selfCheck.getByRole("button", {name: "确认选项"}).click();
+  await expect(selfCheck.getByRole("status")).toContainText("回答正确");
+  await page.goto("/practice?subject=" + slug + "&node=" + node);
   const practice = page.getByRole("region", {name: "作答区"});
   const answer = practice.getByRole("radio").first();
   await answer.check();
   await answer.press("Escape");
   await expect(page).toHaveURL(/[?&]section=reading(?:&|$)/);
-  await page.getByRole("link", {name: "做练习"}).click();
+  await page.goBack();
+  await page.goto("/practice?subject=" + slug + "&node=" + node);
   await expect(practice.getByRole("radio").first()).toBeChecked();
   const statePath = `/api/courses/${slug}/nodes/${node}/practice-state`;
   await expect.poll(async () => {
@@ -387,7 +387,7 @@ test("answer sheet keeps question types, locks predictions and reveals feedback 
   await answer.fill("因为两个运算数和运算结果是整数。");
   await page.getByRole("link", {name: /查看原文 ·/}).click();
   await expect(page).toHaveURL(/[?&]section=reading(?:&|$)/);
-  await page.getByRole("link", {name: "做练习"}).click();
+  await page.goBack();
   await expect(nav.getByRole("button", {name: /第 3 题/})).toHaveAttribute("aria-current", "step");
   await expect(answer).toHaveValue("因为两个运算数和运算结果是整数。");
   await page.route("**/practice-submission", async route => {
@@ -456,7 +456,7 @@ test("reading progress starts on open and completes at the end of a lesson witho
   await positionSaved;
   const selected = page.getByTestId("course-outline").locator('[aria-current="step"]');
   await expect(selected).toContainText("学习中");
-  const scroller = page.frameLocator("iframe").locator(".smb-center__body");
+  const scroller = page.getByLabel("课件阅读区");
   await scroller.hover();
   await page.mouse.wheel(0, 10000);
   await expect(selected).toContainText("已学完");

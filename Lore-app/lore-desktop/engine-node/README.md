@@ -1,8 +1,7 @@
-# engine-node —— 上游引擎包的消费层
+# 知序学习引擎适配层
 
-桌面运行时的渲染 / 校验 / 工作区发现**不再用冻结 Python 副本**，改从上游发布物
-`@yunmiao/studymate` 消费：规则零分叉，同步通道 = npm 版本 + 我们的契约测试。
-整形步骤在下文说明，由 setup.mjs 在安装后执行并自检。
+桌面运行时通过三个 Node.js CLI 完成静态导出、校验与工作区发现。引擎依赖通过 npm
+锁文件固定，由 setup.mjs 在安装后准备运行文件并自检。
 
 ## 结构
 
@@ -34,5 +33,5 @@ node setup.mjs              # 装依赖 + 整形 + 自检（CI / 启动器各跑
 npm test                    # 契约测试 18 例
 ```
 
-升上游版本：改 `package.json` 的 `@yunmiao/studymate` → `node setup.mjs` → `npm test`
+升级引擎依赖：同时更新包清单和锁文件，再运行 `node setup.mjs` 与 `npm test`
 → 全量后端 pytest → E2E 冒烟；任何一步红 = 不上（金样测试见后端 `tests/test_engine_golden.py`）。

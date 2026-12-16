@@ -95,17 +95,16 @@ async function smoke() {
     assert.match(stream.text, /固定测试回复的第一段/);
     assert.match(stream.text, /第四段：本次回复到此结束/);
     assert.ok(stream.span >= 400, "The fixture stream was buffered instead of delivered incrementally.");
-    const {slug} = job.course.target;
+    const {slug, id: node} = job.course.target;
     const course = await (await request(`/api/courses/${slug}`)).json();
     assert.ok(course.graph.nodes.length);
-    const reading = await (await request(`/api/courses/${slug}/reading`)).json();
-    assert.ok(reading.version);
-    assert.match(await (await request(reading.url)).text(), /studymate-client\.js/);
-    const readerAsset = new URL("studymate-client.js", new URL(reading.url, app.page.url())).pathname;
-    const bridge = await (await request(readerAsset)).text();
-    assert.match(bridge, /studymate:reader-position/);
-    assert.match(bridge, /studymate:reader-practice/);
-    const practice = await (await request(`/api/courses/${slug}/nodes/${job.course.target.id}/practice-state`)).json();
+    const reading = await (await request(`/api/courses/${slug}/nodes/${node}/reading`)).json();
+    assert.match(reading.version, /^[a-f0-9]{64}$/);
+    assert.match(reading.markdown, /^---/);
+    assert.ok(reading.exercises.length);
+    const exported = await (await request(`/api/courses/${slug}/reading`)).json();
+    assert.match(await (await request(exported.url)).text(), /studymate-client\.js/);
+    const practice = await (await request(`/api/courses/${slug}/nodes/${node}/practice-state`)).json();
     assert.equal(practice.items[0].kind, "客观题");
     assert.equal("ans" in practice.items[0], false);
 
@@ -120,22 +119,6 @@ async function smoke() {
     await app.page.evaluate(() => localStorage.setItem("studymate-theme", "dark"));
     await app.close();
     app = undefined;
-    const originalProfile = path.join(data, "webview2-profile");
-    const archivedProfile = path.join(data, "profile-before-upgrade");
-    assert.equal(path.dirname(fs.realpathSync(originalProfile)), fs.realpathSync(data));
-    assert.equal(path.dirname(archivedProfile), data);
-    for (let attempt = 0; ; attempt++) {
-      try {
-        fs.renameSync(originalProfile, archivedProfile);
-        break;
-      } catch (error) {
-        if (!["EPERM", "EBUSY"].includes(error.code) || attempt === 30) throw error;
-        await delay(250);
-      }
-    }
-    const legacyStorage = path.join(data, "desktop-profile", "Local Storage", "leveldb");
-    fs.mkdirSync(path.dirname(legacyStorage), {recursive: true});
-    fs.cpSync(path.join(archivedProfile, "EBWebView", "Default", "Local Storage", "leveldb"), legacyStorage, {recursive: true});
     const restart = performance.now();
     await start();
     const restartMs = performance.now() - restart;
@@ -143,7 +126,7 @@ async function smoke() {
     assert.equal((await (await request("/api/sample-progress")).json()).complete, true);
     assert.equal((await (await request(jobPath)).json()).status, "ready");
     console.log(JSON.stringify({startupMs: Math.round(startupMs), restartMs: Math.round(restartMs), courseApiP95Ms: Math.round(samples[28]),
-      samples: samples.length, checks: "sample, course generation, reader export, attachments, SSE, browser storage migration, restart, crash cleanup"}));
+      samples: samples.length, checks: "sample, course generation, Markdown reader, static export, attachments, SSE, preference persistence, restart, crash cleanup"}));
     succeeded = true;
   } finally {
     await app?.close({crash: succeeded});

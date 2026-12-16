@@ -10,11 +10,8 @@ python = 冻结 `gen_home.py` 的主页 + `.learning/subjects/…`），消费�
 """
 from __future__ import annotations
 
-from .scope import account_id, scoped
+from .scope import scoped
 
-import hashlib
-import json
-import re
 import shutil
 import threading
 import time
@@ -116,8 +113,7 @@ def export_subject(slug: str, *, force: bool = False) -> dict[str, Any]:
     if not subject_dir.is_dir():
         raise ExportError(f"科目不存在：{slug}")
     export_root = export_root_for(slug)
-    bridge_is_current = account_id.get() != "local" or _current_reader_bridge(export_root)
-    if not force and bridge_is_current and is_fresh(subject_dir, export_root):
+    if not force and not (export_root / ".reader-bridge").exists() and is_fresh(subject_dir, export_root):
         return {
             "export_dir": str(export_root.resolve()),
             "entry": str((export_root / "index.html").resolve()),
@@ -126,7 +122,7 @@ def export_subject(slug: str, *, force: bool = False) -> dict[str, Any]:
         }
 
     # 锁在 _export_node 内部拿（与 _staging 同层）——这里再包一层会同线程重入死锁
-    return _export_node(slug, subject_dir, export_root)
+    return _export_node(slug, export_root)
 
 
 def export_workspace_home(slug: str = "_home") -> dict[str, Any]:
@@ -203,57 +199,7 @@ def _workspace_mtime(workspace: Path) -> float:
     return latest
 
 
-def _reader_bridge_source() -> str:
-    return Path(__file__).with_name("reader_bridge.js").read_text(encoding="utf-8")
-
-
-def _reader_styles() -> str:
-    return Path(__file__).with_name("reader_desktop.css").read_text(encoding="utf-8")
-
-
-def _reader_bridge_hash() -> str:
-    payload = _reader_bridge_source() + "\0" + _reader_styles()
-    return hashlib.sha256(payload.encode()).hexdigest()
-
-
-def _current_reader_bridge(directory: Path) -> bool:
-    try:
-        return (directory / ".reader-bridge").read_text(encoding="utf-8") == _reader_bridge_hash()
-    except OSError:
-        return False
-
-
-def _install_desktop_reader(staging: Path, slug: str) -> None:
-    (staging / ".reader-bridge").write_text(_reader_bridge_hash(), encoding="utf-8")
-    client = staging / "studymate-client.js"
-    if not client.is_file():
-        return
-    anchor = "const goLesson = (nextSubject, id) => { setSlug(nextSubject.slug); setNodeId(id); setView('lesson'); };"
-    script = client.read_text(encoding="utf-8")
-    if script.count(anchor) != 1:
-        return
-    version = uuid.uuid4().hex
-    marker = "'data-proto': 'quiz-marker', 'data-state': state, 'data-group': group,"
-    script = script.replace(marker, marker + "\n        'data-practice-anchor': anchor.keys?.[0] || anchor.text,", 1)
-    bridge = _reader_bridge_source()
-    bridge = bridge.replace("__STUDYMATE_READER__", json.dumps({"course": slug, "version": version}))
-    client.write_text(script.replace(anchor, anchor + "\n" + bridge, 1), encoding="utf-8")
-    entry = staging / "index.html"
-    html = entry.read_text(encoding="utf-8")
-    (staging / "studymate-desktop.css").write_text(_reader_styles(), encoding="utf-8")
-    entry.write_text(html.replace("</head>", '<link rel="stylesheet" href="./studymate-desktop.css">\n</head>', 1), encoding="utf-8")
-    (staging / ".reader-version").write_text(version, encoding="utf-8")
-
-
-def reader_version(slug: str) -> str | None:
-    try:
-        version = (export_root_for(slug) / ".reader-version").read_text(encoding="utf-8")
-    except OSError:
-        return None
-    return version if re.fullmatch(r"[0-9a-f]{32}", version) else None
-
-
-def _export_node(slug: str, subject_dir: Path, export_root: Path) -> dict[str, Any]:
+def _export_node(slug: str, export_root: Path) -> dict[str, Any]:
     if not engine_node.available():
         raise ExportError("node 引擎未就绪（先在 engine-node 里跑 `node setup.mjs`）")
     with _staging(slug) as staging, _swap_lock(slug):
@@ -261,8 +207,6 @@ def _export_node(slug: str, subject_dir: Path, export_root: Path) -> dict[str, A
             engine_node.export_workspace(
                 cs.workspace_dir(), staging, subjects=[slug]
             )
-            if account_id.get() == "local":
-                _install_desktop_reader(staging, slug)
         except engine_node.EngineNodeError as exc:
             raise ExportError(str(exc)) from exc
         _swap_in(staging, export_root)

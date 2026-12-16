@@ -2,28 +2,22 @@
 
 import { useTheme } from "@/lib/theme";
 import clsx from "clsx";
-import { Check, Laptop, Moon, Palette, Sparkles, Sun } from "lucide-react";
+import { Check, Laptop, Moon, Sparkles, Sun } from "lucide-react";
 
 export function ThemeView() {
   const {palette, mode, applyPalette, applyMode} = useTheme();
 
   return (
-    <div className="mx-auto max-w-4xl px-8 py-8" data-testid="settings-theme-view">
-      <div className="mb-8">
-        <h1 className="flex items-center gap-2.5 font-serif text-2xl font-semibold tracking-tight text-[var(--foreground)]">
-          <Palette className="h-6 w-6 text-brand" />
-          外观与主题
-        </h1>
-        <p className="mt-1.5 text-sm text-[var(--foreground)]/60">
-          自定义 Lore 的色彩基调与显示模式，定制舒适专注的沉浸学习氛围。
-        </p>
+    <div className="settings-content max-w-4xl" data-testid="settings-theme-view">
+      <div className="mb-6">
+        <h1 className="settings-title">外观与主题</h1>
       </div>
 
       {/* 调色方案 */}
       <section className="mb-10">
         <div className="mb-4">
           <h2 className="text-sm font-semibold tracking-wide text-[var(--foreground)]">
-            调色方案（Color Palette）
+            调色方案
           </h2>
           <p className="mt-0.5 text-xs text-[var(--foreground)]/50">
             决定全局核心品牌色、高亮强调色与界面底色微调。默认推荐现代科技蓝。

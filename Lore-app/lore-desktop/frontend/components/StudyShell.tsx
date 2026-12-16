@@ -47,6 +47,9 @@ export function StudyShell({target, nodes, total, section, anchor, resume, onPro
   const focus = focusRequested && !practice;
   const readingHref = readingURL(target, resume);
   const completed = nodes.filter(node => node.status === "已学完").length;
+  const current = nodes.find(node => node.id === target.id);
+  const assessment = current?.checkpoint_required;
+  const final = assessment && current.index === total;
   return <section className="study-shell" data-focus={focus} data-tool={practice ? "practice" : undefined}
     data-outline-collapsed={outlineCollapsed}
     aria-label={target.title} data-testid="course-node-detail">
@@ -67,8 +70,9 @@ export function StudyShell({target, nodes, total, section, anchor, resume, onPro
         <Link className="study-command" href={readingHref} scroll={false} aria-current={practice ? undefined : "page"} title={practice ? "返回原文" : "课件"}>
           <BookOpen size={17} aria-hidden="true"/><span>{practice ? "返回原文" : "课件"}</span>
         </Link>
-        {!focus && <Link className="study-command" href={practiceURL(target, resume)} scroll={false} aria-current={practice ? "page" : undefined}>
-          <ClipboardList size={17} aria-hidden="true"/><span>做练习</span>
+        {!focus && (assessment || practice) && <Link className="study-command"
+          href={practiceURL(target, resume, assessment ? "独立验收" : undefined)} scroll={false} aria-current={practice ? "page" : undefined}>
+          <ClipboardList size={17} aria-hidden="true"/><span>{final ? "结课考核" : assessment ? "节点验收" : "答题卡"}</span>
         </Link>}
       </nav>
       {!practice && <button className="study-command" type="button" aria-pressed={focus} onClick={() => setFocus(value => !value)}

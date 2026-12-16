@@ -167,7 +167,7 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
           <header className="shrink-0 border-b bg-[var(--surface-card)] px-4 py-2 sm:px-6">
             <h2 className="mb-1 break-words text-base font-semibold">{selected.title}</h2>
             <LessonTabs target={{slug, id: selected.id, title: selected.title, workspace, courseView: learningView}}
-              view="overview" published={selected.published !== false}/>
+              view="overview" published={selected.published !== false} showPractice={!!selected.checkpoint_required}/>
           </header>
           <div className="min-h-0 flex-1 overflow-hidden">
             <NodeDetail key={selected.id} slug={slug} workspace={workspace} node={selected}

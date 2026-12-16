@@ -17,8 +17,8 @@ import { associateWorkspace } from "./helpers";
  * 落到 A，下面的「A 不变 / B 变」断言就会失败，这条用例才真正守得住修复。
  *
  * 旅程：UI 关联会话工作区 B → 侧栏进入课程详情（应为 B 的标识）→ 保存节点进度 →
- * 断言 B 的 progress.yaml 变化、A 的逐字节不变（磁盘 + 后端 API 双证）→ 打开课件 iframe →
- * 断言 iframe 走导出应用入口（/api/exports），多层嵌套资源（课件源文件 + ../assets 资源）返回 200
+ * 断言 B 的 progress.yaml 变化、A 的逐字节不变（磁盘 + 后端 API 双证）→ 打开 Markdown 课件 →
+ * 课件源文件及科目资源返回 200
  * 且内容来自 B（B 专属标记）。
  *
  * 数据唯一化 + 自带前后清理：B 每次先删后建；用例末尾删除 B；不新建会话、不改 fixture 配置，
@@ -52,7 +52,7 @@ function makeWorkspaceB(): void {
 
   // B 专属资源标记：证明嵌套资源内容确实来自 B，而不是默认工作区
   fs.appendFileSync(
-    path.join(dst, "assets", "style.css"),
+    path.join(dst, "assets", "scope-probe.txt"),
     `\n/* ${B_ASSET_MARKER} */\n`,
     "utf-8",
   );
@@ -63,7 +63,7 @@ function workspaceToken(workspace: string): string {
   return Buffer.from(workspace, "utf8").toString("base64url");
 }
 
-test("session-bound workspace isolates course reads/writes and iframe nested assets", async ({
+test("session-bound workspace isolates course reads/writes and nested lesson assets", async ({
   page,
   request,
 }) => {
@@ -162,16 +162,14 @@ test("session-bound workspace isolates course reads/writes and iframe nested ass
     expect(bApi.graph.nodes.find((n) => n.id === NODE_ID)?.notes).toContain(uniqueNote);
     expect(aApi.graph.nodes.find((n) => n.id === NODE_ID)?.notes ?? "").not.toContain(uniqueNote);
 
-    // 课件 iframe：页面 URL 带 workspace=B（绑定跟随）；iframe 走导出应用入口
+    // 课件 URL 保留当前工作区绑定
     await page.getByRole("button", { name: "打开课件" }).click();
     await expect(page).toHaveURL(new RegExp(`/lesson\\?.*workspace=`));
     await expect
       .poll(() => (new URL(page.url()).searchParams.get("workspace") ?? "").toLowerCase())
       .toBe(WORKSPACE_B.toLowerCase());
 
-    const iframeSrc = await page.locator("iframe").getAttribute("src");
-    expect(iframeSrc, "课件 iframe 应走导出应用入口").toContain("/api/exports/");
-
+    await expect(page.getByRole("article", {name: "课件正文"})).toContainText("四层各管一段");
 
     // 多层嵌套资源：课件页 + `../assets` 科目资源都要 200，且科目资源内容来自 B（专属标记）
     const token = workspaceToken(WORKSPACE_B);
@@ -180,16 +178,15 @@ test("session-bound workspace isolates course reads/writes and iframe nested ass
     expect(lessonRes.ok()).toBe(true);
     expect(await lessonRes.text()).toContain("分层模型与封装");
 
-    const assetRes = await request.get(`${wsBase}/courses/${SLUG}/files/assets/style.css`);
+    const assetRes = await request.get(`${wsBase}/courses/${SLUG}/files/assets/scope-probe.txt`);
     expect(assetRes.ok()).toBe(true);
     expect(await assetRes.text()).toContain(B_ASSET_MARKER);
 
     // 同一共享/科目资源在默认工作区（A）里不含 B 标记 → 内容确实来自 B
     const defaultAsset = await request.get(
-      `${BACKEND_URL}/api/courses/${SLUG}/files/assets/style.css`,
+      `${BACKEND_URL}/api/courses/${SLUG}/files/assets/scope-probe.txt`,
     );
-    expect(defaultAsset.ok()).toBe(true);
-    expect(await defaultAsset.text()).not.toContain(B_ASSET_MARKER);
+    expect(defaultAsset.status()).toBe(404);
   } finally {
     fs.rmSync(WORKSPACE_B, { recursive: true, force: true });
   }

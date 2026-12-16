@@ -574,7 +574,7 @@ export function Sidebar() {
       >
         <div className={clsx("flex items-center gap-1.5", collapsed && "flex-col gap-2")}>
           <Link
-            href="/settings"
+            href="/settings/providers"
             title={collapsed ? "设置" : undefined}
             className={clsx(
               "flex items-center gap-2.5 rounded-xl py-2 text-sm font-medium transition-colors",

@@ -2,7 +2,7 @@
   "name": "lore-engine-node",
   "private": true,
   "version": "0.1.0",
-  "description": "Web 运行时的 node 侧引擎消费层：三个 CLI（export/validate/workspace）+ setup，规则全部来自上游 @yunmiao/studymate",
+  "description": "知序桌面版的课程校验、静态导出与工作区发现 CLI",
   "type": "module",
   "engines": {
     "node": "^22.19.0 || >=24.0.0"

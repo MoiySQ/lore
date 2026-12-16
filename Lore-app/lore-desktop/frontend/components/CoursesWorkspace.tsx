@@ -18,7 +18,7 @@ export function CoursesWorkspace({initialSection}: {initialSection?: LessonSecti
 
   if (subject) return <CourseGraphView subject={subject} initialSection={initialSection} key={JSON.stringify([params.get("workspace") ?? activeWorkspace, subject])}/>;
 
-  return <LearningPage>
+  return <LearningPage className={creating ? "flex min-h-full w-full max-w-none flex-col" : undefined}>
     <header className="mb-6">
       <h1 className="text-3xl font-semibold tracking-tight">我的课程</h1>
       <nav aria-label="课程区" className="mt-4 flex w-fit max-w-full gap-1 rounded-xl border bg-[var(--surface-subtle)] p-1">

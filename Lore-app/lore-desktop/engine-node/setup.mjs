@@ -74,12 +74,12 @@ if (!installComplete) {
 } else {
   log('node_modules 已就绪，跳过安装（重装请删 node_modules）');
 }
-if (!fs.existsSync(PKG_IN_NM)) fatal(`安装后仍没有 node_modules/@yunmiao/studymate`);
+if (!fs.existsSync(PKG_IN_NM)) fatal("安装后仍缺少学习引擎依赖");
 
 // 二、坑①：把包拷出 node_modules（vendor 里 node 才肯 strip 类型）
 copyTree(PKG_IN_NM, VENDOR);
 const version = JSON.parse(fs.readFileSync(path.join(VENDOR, 'package.json'), 'utf8')).version;
-log(`已拷出 vendor/studymate（@yunmiao/studymate@${version}）`);
+log(`学习引擎依赖已就绪（${version}）`);
 
 // 三、坑②：React 三件套落进 vendor 自己的 node_modules，scheduler 补到 react-dom 嵌套下
 //（`lib/export/react.ts` 解析 scheduler 的路径写死 `react-dom/node_modules/scheduler`）

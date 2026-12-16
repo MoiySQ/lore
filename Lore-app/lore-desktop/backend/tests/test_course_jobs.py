@@ -75,6 +75,29 @@ def test_failed_plan_preserves_upstream_reason_without_exposing_response(monkeyp
         assert wait_for_job(client, "failed")["error"] == "模型接口暂时限流。请稍后重试。"
 
 
+def test_empty_outline_retries_once_with_compact_prompt(monkeypatch):
+    from app import course_planning
+    from app.llm import EmptyModelResponse
+
+    actual_dispatch = course_planning.roles.dispatch_role
+    attempts = []
+
+    async def dispatch(provider, route, values, **kwargs):
+        attempts.append((values, kwargs["course_budget"]))
+        if len(attempts) == 1:
+            raise EmptyModelResponse("No text")
+        return await actual_dispatch(provider, route, values, **kwargs)
+
+    monkeypatch.setattr(course_planning.roles, "dispatch_role", dispatch)
+    with TestClient(app) as client:
+        url = "/api/course-jobs/" + str(uuid4())
+        assert client.put(url, json={"goal": "理解整数除法", "web_search": False}).is_success
+        wait_for_job(client, "ready")
+    assert len(attempts) == 2 and all(use_budget for _, use_budget in attempts)
+    assert len(attempts[1][0]) < len(attempts[0][0])
+    assert "理解整数除法" in attempts[1][0]
+
+
 def test_python_beginner_course_publishes_installation_as_first_lesson():
     from app.course_planning import LearningIntent, learner_entry
 
@@ -93,6 +116,11 @@ def test_python_beginner_course_publishes_installation_as_first_lesson():
         assert any(course["slug"] == slug for course in client.get("/api/courses").json())
         lesson = client.get(f"/api/courses/{slug}/lessons").json()["lessons"][0]
         assert "python --version" in client.get(f"/api/courses/{slug}/files/{lesson['file']}").text
+        reading = client.get(f"/api/courses/{slug}/nodes/{lesson['node_id']}/reading")
+        assert reading.is_success
+        assert "python --version" in reading.json()["markdown"]
+        assert reading.json()["exercises"]
+        assert all(item["anchor"] != lesson["checkpoint_anchor"] for item in reading.json()["exercises"])
 
 
 def test_system_info_is_available_to_chat_and_saved_for_lesson_generation(monkeypatch, tmp_path):

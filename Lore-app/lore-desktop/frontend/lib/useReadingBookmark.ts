@@ -3,7 +3,7 @@ import {api} from "./api";
 import type {ReadingBookmark} from "./types";
 
 function sections(scroll: HTMLElement) {
-  return Array.from(scroll.querySelectorAll<HTMLElement>(".smb-sec-block[data-section]"));
+  return Array.from(scroll.querySelectorAll<HTMLElement>("[data-section]"));
 }
 
 function heading(section: HTMLElement) {
@@ -14,13 +14,9 @@ function top(scroll: HTMLElement, element: HTMLElement) {
   return scroll.scrollTop + element.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
 }
 
-// The iframe stays mounted when the tools change, so the browser keeps its live
-// scroll position. A bookmark restores that position after leaving or reloading.
-export function useReadingBookmark(frame: HTMLIFrameElement | null, slug: string | null,
+export function useReadingBookmark(scroll: HTMLElement | null, slug: string | null,
   node: string | null, version: string | null, anchor: string | null, onRestoreError: (message: string) => void) {
-  const document = frame?.contentDocument;
   const initialAnchor = useRef(anchor);
-  const scroll = document?.querySelector<HTMLElement>(".smb-center__body");
   useEffect(() => {
     if (!scroll || !slug || !node || !version) return;
     const controller = new AbortController();

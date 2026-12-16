@@ -464,6 +464,12 @@ export interface LessonInfo {
   availability?: LessonAvailability;
 }
 
+export type LessonReading = {
+  markdown: string;
+  version: string;
+  exercises: {id: string; anchor: string; q: string; opts?: string[]; ans?: number; why?: string; answer?: string; criteria?: string}[];
+};
+
 export type LessonMaterials = LessonInfo & {
   course_title: string;
   readable: boolean;

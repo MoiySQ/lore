@@ -1,6 +1,7 @@
 """M2 课件展示：只读服务科目目录里已有的课件产物。"""
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -15,7 +16,7 @@ from .courses import bound_workspace
 
 router = APIRouter(prefix="/api", tags=["lessons"])
 
-LESSON_RE = re.compile(r"^(\d+)-(.+)\.(html|md)$")
+LESSON_RE = re.compile(r"^(\d+)-(.+)\.md$")
 CONTENT_TYPES = {
     ".html": "text/html",
     ".css": "text/css",
@@ -28,6 +29,30 @@ CONTENT_TYPES = {
     ".gif": "image/gif",
     ".woff2": "font/woff2",
 }
+
+
+@router.get("/courses/{slug}/nodes/{node_id}/reading")
+def read_lesson(slug: str, node_id: str, workspace: str | None = None) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        node, index = require_node(slug, node_id)
+        if slug in course_jobs.unpublished_slugs() or node_id in course_jobs.unpublished_nodes(slug):
+            raise HTTPException(404, "课件尚未发布")
+        base = cs.subject_dir(slug).resolve()
+        page = produce.existing_lesson_page(base, index, node_id).resolve()
+        if not page.is_relative_to(base) or not page.is_file():
+            raise HTTPException(404, "课件不存在")
+        content = page.read_bytes()
+        checkpoint = checkpoint_for(node)
+        fields = ("id", "anchor", "q", "opts", "ans", "why", "answer", "criteria")
+        exercises = [{key: item[key] for key in fields if key in item}
+                     for item in quiz_items(slug, node_id, index)
+                     if not checkpoint or item["anchor"] != CHECKPOINT_ANCHOR]
+        return {
+            "markdown": content.decode("utf-8-sig"),
+            "version": hashlib.sha256(content).hexdigest(),
+            "exercises": exercises,
+        }
 
 
 def _node_map(slug: str) -> dict[str, dict[str, Any]]:
