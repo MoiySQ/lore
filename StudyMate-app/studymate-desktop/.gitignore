@@ -1,0 +1,17 @@
+# Local runtime data and dependencies
+data/
+backend/data/
+backend/.venv/
+__pycache__/
+frontend/.next*/
+frontend/node_modules/
+desktop/node_modules/
+desktop/release/
+frontend/test-results/
+frontend/playwright-report/
+frontend/e2e-run*.log
+.playwright-cli/
+frontend/tests/explorer/.env
+frontend/tests/explorer/runs/
+frontend/tests/explorer/env-dump.json
+frontend/tsconfig.tsbuildinfo

@@ -1,0 +1,61 @@
+const assert = require("node:assert/strict");
+const {spawnSync} = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {setTimeout: delay} = require("node:timers/promises");
+
+if (process.platform !== "win32") throw Error("The installer smoke test requires Windows.");
+
+const uninstallKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\StudyMate.Desktop_is1";
+const registry = spawnSync("reg.exe", ["query", uninstallKey, "/reg:64"], {windowsHide: true});
+if (registry.error) throw registry.error;
+assert.notEqual(registry.status, 0, "Run installer smoke under a Windows user without a registered StudyMate installation.");
+
+const release = process.env.STUDYMATE_RELEASE_DIR ?? path.resolve(__dirname, "../release");
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "studymate-installer-test-"));
+const installed = path.join(scratch, "StudyMate");
+const uninstall = path.join(installed, "unins000.exe");
+let succeeded = false;
+let uninstalling = false;
+
+function run(binary, args, options = {}) {
+  const result = spawnSync(binary, args, {stdio: "inherit", windowsHide: true, timeout: 180_000, ...options});
+  if (result.error) throw result.error;
+  assert.equal(result.status, 0, `${path.basename(binary)} did not complete successfully.`);
+}
+
+async function removeInstallation() {
+  uninstalling = true;
+  run(uninstall, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS"]);
+  const deadline = Date.now() + 30_000;
+  while (fs.existsSync(uninstall) && Date.now() < deadline) await delay(250);
+  assert.ok(!fs.existsSync(uninstall), "The uninstaller did not finish its cleanup.");
+}
+
+async function smoke() {
+  try {
+    run(path.join(release, "StudyMate-Setup.exe"), [
+      "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/NOICONS",
+      "/LANG=zhcn", `/DIR=${installed}`, `/LOG=${path.join(scratch, "setup.log")}`,
+    ]);
+    assert.ok(fs.existsSync(path.join(installed, "StudyMate.exe")));
+    assert.ok(fs.existsSync(uninstall));
+    run(process.execPath, [path.join(__dirname, "packaged-smoke.cjs")], {
+      env: {...process.env, STUDYMATE_RELEASE_DIR: scratch},
+    });
+    await removeInstallation();
+    assert.ok(!fs.existsSync(path.join(installed, "StudyMate.exe")));
+    succeeded = true;
+    console.log("Windows installer, installed runtime, and uninstaller passed.");
+  } catch (error) {
+    const log = path.join(scratch, "setup.log");
+    if (fs.existsSync(log)) console.error(`Installer log: ${log}`);
+    throw error;
+  } finally {
+    if (!uninstalling && fs.existsSync(uninstall)) await removeInstallation();
+    if (succeeded) fs.rmSync(scratch, {recursive: true, force: true, maxRetries: 3});
+  }
+}
+
+smoke().catch(error => {console.error(error); process.exitCode = 1;});

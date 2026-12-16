@@ -1,0 +1,11 @@
+# Keep local data, dependencies and generated files out of version control.
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
