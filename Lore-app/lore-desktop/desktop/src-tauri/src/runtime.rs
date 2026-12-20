@@ -60,17 +60,16 @@ impl Layout {
                 node,
             )
         } else {
-            let source = env::var_os("STUDYMATE_SOURCE_ROOT").ok_or_else(|| {
+            let source = env::var_os("LORE_SOURCE_ROOT").ok_or_else(|| {
                 io::Error::other("缺少应用资源。请检查 resources 目录，或使用项目启动脚本。")
             })?;
             let root = PathBuf::from(source);
-            let node = env::var_os("STUDYMATE_NODE_EXE")
+            let node = env::var_os("LORE_NODE_EXE")
                 .map(PathBuf::from)
                 .ok_or_else(|| io::Error::other("请使用项目启动脚本启动源码版本。"))?;
             (root.clone(), None, root.join("data"), node)
         };
         let data = env::var_os("LORE_DATA_DIR")
-            .or_else(|| env::var_os("STUDYMATE_DATA_DIR"))
             .map(PathBuf::from)
             .unwrap_or(default_data);
         fs::create_dir_all(&data)?;
@@ -92,11 +91,11 @@ impl Layout {
             .current_dir(cwd)
             .env("BACKEND_PORT", API_ADDR.port().to_string())
             .env("BACKEND_ORIGIN", format!("http://{API_ADDR}"))
-            .env("STUDYMATE_ORIGIN", ORIGIN)
-            .env("STUDYMATE_NEXT_DIST", ".next-desktop")
-            .env("STUDYMATE_DESKTOP_TOKEN", token)
-            .env("STUDYMATE_DATA_DIR", &self.data)
-            .env("STUDYMATE_NODE_EXE", &self.node)
+            .env("LORE_ORIGIN", ORIGIN)
+            .env("LORE_NEXT_DIST", ".next-desktop")
+            .env("LORE_DESKTOP_TOKEN", token)
+            .env("LORE_DATA_DIR", &self.data)
+            .env("LORE_NODE_EXE", &self.node)
             .env("NEXT_TELEMETRY_DISABLED", "1")
             .env("PYTHONUTF8", "1");
         if let Some(resources) = &self.resources {

@@ -255,14 +255,19 @@ export function MisconceptionsView() {
   const nodeName = (id: string) => nodes.find((n) => n.id === id)?.title ?? id;
 
   return (
-    <div className="flex h-full min-w-0 flex-col">
+    <div className="notebook">
+      <div className="notebook-workspace">
       <header className="concept-header">
-        <h1 className="text-2xl font-semibold tracking-tight">概念本</h1>
-        {desktop && <PracticeReviews/>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="desk-title">概念本</h1>
+          <button onClick={openCreate} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-medium text-white hover:brightness-95">
+            <Plus size={16} aria-hidden="true"/>记一条
+          </button>
+        </div>
       </header>
       {/* 顶部筛选 */}
       <div
-        className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-6"
+        className="concept-filters flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-6"
         style={{ borderColor: "var(--border)" }}
       >
         <select
@@ -284,7 +289,8 @@ export function MisconceptionsView() {
           ))}
         </select>
 
-        <div className="flex flex-wrap items-center gap-1">
+        <div role="group" aria-label="重要程度" className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-xs text-muted">重要程度</span>
           {(["", "high", "medium", "low"] as const).map((opt) => (
             <button
               key={opt || "all"}
@@ -320,27 +326,24 @@ export function MisconceptionsView() {
           ))}
         </select>
 
-        <div className="ml-auto">
-          <button
-            onClick={openCreate}
-            className="flex min-h-8 items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-xs text-white hover:brightness-95 active:brightness-90"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            记一条
-          </button>
-        </div>
       </div>
 
       {/* 列表 */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto flex max-w-3xl flex-col gap-3 px-5 py-5">
+      <div className="notebook-layout" data-reviews={desktop === true}>
+      <div className="notebook-list min-w-0">
+        <div className="flex min-w-0 flex-col gap-3">
           {!subjectSlug && (
-            <div className="flex flex-col items-center justify-center gap-1 py-24 text-center">
-              <NotebookPen className="mb-2 h-8 w-8 opacity-30" />
-              <p className="text-sm font-medium">先选择一门科目查看概念本。</p>
+            <div className="notebook-empty">
+              <NotebookPen size={32} aria-hidden="true"/>
+              <p className="font-semibold">{subjects.length ? "选择一门科目，回顾学习笔记" : "还没有可关联的课程"}</p>
               <p className="text-balance text-xs leading-5 opacity-75">
-                也可以在对话中点击「记入概念本」，保存问答。
+                {subjects.length ? "在对话中点击「记入概念本」，也能把问答保存在这里。" : "先创建课程，就能按课时记录问题和解法。"}
               </p>
+              {subjects.length ? <div className="notebook-subjects">
+                {subjects.slice(0, 6).map(subject => <button key={subject.slug} onClick={() => {
+                  setNodeId(""); setSubjectSlug(subject.slug);
+                }}>{subject.name}</button>)}
+              </div> : <Link className="mt-2 text-sm text-[var(--link)] hover:underline" href="/courses">打开课程库 →</Link>}
             </div>
           )}
 
@@ -363,9 +366,10 @@ export function MisconceptionsView() {
           )}
 
           {items.map((item) => (
-            <div
+            <article
+              aria-label={item.topic}
               key={item.id}
-              className="rounded-xl border bg-[var(--surface-card)] p-4"
+              className="notebook-entry rounded-xl border bg-[var(--surface-card)] p-4"
               style={{ borderColor: "var(--border)" }}
             >
               <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -414,11 +418,14 @@ export function MisconceptionsView() {
               <CardSection label="误解点">{item.misunderstanding}</CardSection>
               <CardSection label="答案要点">{item.answer_summary}</CardSection>
               {item.follow_up && <CardSection label="待跟进">{item.follow_up}</CardSection>}
-            </div>
+            </article>
           ))}
         </div>
       </div>
 
+        {desktop && <aside className="notebook-review-panel" aria-label="随堂复习"><PracticeReviews/></aside>}
+      </div>
+      </div>
       {/* 新建 / 编辑弹层 */}
       {formOpen && (
         <dialog

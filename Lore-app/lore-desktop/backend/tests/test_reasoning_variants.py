@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import llm
+from app import llm, model_calling
 
 
 def _provider(
@@ -135,3 +135,79 @@ def test_openai_turn_sends_default_effort_for_switch_on(monkeypatch):
 def test_openai_turn_omits_reasoning_when_switch_off(monkeypatch):
     captured = _capture_openai_turn(monkeypatch, _provider("disabled"))
     assert "extra_body" not in captured
+
+
+@pytest.mark.parametrize("route,expected", [
+    (role, {"thinking": {"type": "disabled"}})
+    for role in ("plan", "review", "contract", "project", "discipline", "teaching",
+                 "activities", "explain", "example", "roadmap", "stage_lessons")
+] + [("grade", None)])
+def test_course_flash_defaults_on_wire(monkeypatch, route, expected):
+    provider = {"model": "deepseek-v4.1-flash", "api_format": "openai_chat"}
+    captured = {}
+
+    async def create(**kwargs):
+        captured.update(kwargs)
+
+        async def stream():
+            yield SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(content="ok"), finish_reason="stop"
+                    )
+                ]
+            )
+
+        return stream()
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(llm, "build_client", lambda _: client)
+    selected = model_calling.prepare_provider(provider, route).provider
+    assert asyncio.run(llm._chat_openai_chat(selected, [{"role": "user", "content": "q"}], True)) == "ok"
+    assert captured.get("extra_body") == expected
+    assert "_course_effort" not in provider
+
+
+def test_course_review_has_a_bounded_output_budget():
+    provider = {"model": "deepseek-v4.1-flash", "api_format": "openai_chat"}
+    selected = model_calling.prepare_provider(provider, "review").provider
+    assert selected["max_output_tokens"] == 3600
+
+
+def test_qualified_deepseek_flash_uses_bounded_course_effort():
+    provider = {
+        "model": "deepseek-ai/DeepSeek-V4.1-Flash",
+        "api_format": "openai_chat",
+    }
+    selected = model_calling.prepare_provider(provider, "activities").provider
+    assert selected["_course_effort"] == "none"
+    selected = model_calling.prepare_provider({**provider, "max_output_tokens": 1800}, "review").provider
+    assert selected["max_output_tokens"] == 1800
+    selected = model_calling.prepare_provider({**provider, "max_output_tokens": 24000}, "review").provider
+    assert selected["max_output_tokens"] == 3600
+
+
+def test_custom_deepseek_relay_prefers_complete_structured_response():
+    selected = model_calling.prepare_provider(
+        {
+            "kind": "custom",
+            "model": "deepseek-v4.1-flash",
+            "base_url": "https://relay.example/v1",
+            "api_format": "openai_chat",
+        },
+        "plan",
+    ).provider
+    assert selected["_structured_streaming"] is False
+
+
+def test_course_flash_keeps_explicit_preferences_and_other_models():
+    for provider in [
+        {"model": "other-flash"},
+        {"model": "deepseek-flash", "api_format": "openai_responses"},
+        *[{**_provider(variant), "model": "deepseek-flash"} for variant in ("high", "off", "")],
+        {**_provider("", default="disabled"), "model": "deepseek-flash"},
+    ]:
+        for route in ("plan", "review", "contract", "project", "discipline", "teaching", "activities", "explain", "example"):
+            selected = model_calling.prepare_provider(provider, route).provider
+            assert "_course_effort" not in selected
+            assert provider.items() <= selected.items()

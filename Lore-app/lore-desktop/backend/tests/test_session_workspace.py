@@ -167,7 +167,7 @@ def test_workspace_view_with_path_param(client, tmp_path):
     assert set(body) == set(client.get("/api/workspace").json())
 
     # 无参行为完全不变：仍是全局发现工作区
-    assert client.get("/api/workspace").json()["path"] == str(Path(os.environ["STUDYMATE_WORKSPACE"]))
+    assert client.get("/api/workspace").json()["path"] == str(Path(os.environ["LORE_WORKSPACE"]))
 
 
 def test_workspace_query_invalid_path_422(client, tmp_path):

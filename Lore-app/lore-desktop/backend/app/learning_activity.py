@@ -91,16 +91,15 @@ def bank(slug, node_id, *, curriculum: dict | None = None):
     quiz = find_quiz_file(base, node_id, index)
     items = items_at(quiz) if quiz else []
     page = base / produce.lesson_rel(index, node_id, "md")
-    if quiz and not page.is_file():
-        page = quiz.with_suffix("").with_suffix(".md")
-        index = int(quiz.name.partition("-")[0])
+    if not quiz and page.is_file():
+        raise HTTPException(409, "题库缺失，请重新准备课件。")
     content = hashlib.sha256(json.dumps(items, ensure_ascii=False, sort_keys=True).encode())
     try:
         content.update(page.read_bytes())
     except FileNotFoundError:
         if items:
             raise HTTPException(409, "本课讲解尚未生成。") from None
-    if checkpoint_for(node) and node.get("kind") == "实操":
+    if checkpoint_for(node):
         try:
             content.update((base / produce.lab_rel(index)).read_bytes())
         except FileNotFoundError:
@@ -196,7 +195,7 @@ def practice_state(slug: str, node_id: str):
     checkpoint = checkpoint_for(node)
     progress = (cs.get_progress(slug).get("nodes") or {}).get(node_id) or {}
     lab_task = ""
-    if checkpoint and node.get("kind") == "实操":
+    if checkpoint:
         try:
             lab_task = (cs.subject_dir(slug) / produce.lab_rel(index)).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
@@ -238,17 +237,26 @@ def practice_state(slug: str, node_id: str):
             "items": [
                 {**_public_question(item), "checkpoint": True}
                 if checkpoint and item.get("anchor") == CHECKPOINT_ANCHOR else _public_question(item)
-                for item in items.values()
+                for item in sorted(items.values(), key=lambda item: item.get("anchor") == CHECKPOINT_ANCHOR)
             ]}
 
 
 def _question_kind(item: dict) -> str:
+    if (item.get("anchor") != CHECKPOINT_ANCHOR and item.get("opts")
+            and (item.get("tier") or item.get("kind") in ("单选题", "选择题"))):
+        return "客观题"
+    if (item.get("anchor") != CHECKPOINT_ANCHOR and not item.get("opts")
+            and isinstance(item.get("expected_output"), str) and item["expected_output"].strip()):
+        return "运行结果"
     return item.get("kind") or ("客观题" if item.get("opts") else "开放题")
 
 
 def _public_question(item: dict) -> dict:
     kind = _question_kind(item)
     fields = ("id", "anchor", "q", "opts") if kind == "客观题" else ("id", "anchor", "q")
+    fields += ("tier", "hint")
+    if kind == "运行结果" and isinstance(item.get("sample_code"), str):
+        fields += ("sample_code",)
     return {"kind": kind, **{key: item[key] for key in fields if key in item}}
 
 
@@ -311,6 +319,7 @@ class DraftInput(BaseModel):
 
 class SubmissionInput(DraftInput):
     operation: UUID
+    assisted: bool = False
 
 
 def question_for(slug, node, version, question):
@@ -342,25 +351,37 @@ def put_draft(slug: str, node_id: str, payload: DraftInput):
 
 @router.put("/courses/{slug}/nodes/{node_id}/practice-submission")
 def submit(slug: str, node_id: str, payload: SubmissionInput):
+    return _submit(slug, node_id, payload, inline=False)
+
+
+def _submit(slug: str, node_id: str, payload: SubmissionInput, *, inline: bool):
     operation = str(payload.operation)
     key = slug, node_id, payload.version, payload.question
-    answer = payload.value.strip()
-    if not answer:
+    if not payload.value.strip():
         raise HTTPException(422, "请先作答。")
+    item = question_for(slug, node_id, payload.version, payload.question)
+    kind = _question_kind(item)
+    if inline and (item["anchor"] == CHECKPOINT_ANCHOR or kind not in ("客观题", "运行结果")):
+        raise HTTPException(422, "此题请在答题卡中提交。")
+    answer = payload.value if kind == "运行结果" else payload.value.strip()
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         prior = db.execute("SELECT * FROM submissions WHERE operation=?", (operation,)).fetchone()
         if prior:
             if tuple(prior[field] for field in ("slug","node","content","question")) != key or json.loads(prior["answer"]) != answer:
                 raise HTTPException(409, "此提交编号已用于另一次作答。")
-            return {"conflict": False, "result": record(prior, question_for(slug, node_id, payload.version, payload.question)), "draft": saved(db, key)}
-        item = question_for(slug, node_id, payload.version, payload.question)
+            return {"conflict": False, "result": record(prior, item), "draft": saved(db, key)}
         current = saved(db, key)
-        if current["revision"] != payload.expected_revision:
+        if not inline and current["revision"] != payload.expected_revision:
             return {"conflict": True, "draft": current}
         feedback = None
-        kind = _question_kind(item)
-        if kind == "预测验证":
+        if kind == "运行结果":
+            from .course_templates import compare_result
+            expected = item["expected_output"]
+            feedback = {"correct": compare_result(answer, expected, item.get("answer_policy", "exact_result"),
+                                                    item.get("tolerance")), "expected_output": expected,
+                        "explanation": item.get("why")}
+        elif kind == "预测验证":
             feedback = _prediction_feedback(item, answer, current["value"])
         elif kind == "客观题":
             options = item.get("opts") or []
@@ -369,13 +390,52 @@ def submit(slug: str, node_id: str, payload: SubmissionInput):
             if type(item.get("ans")) is not int or not 0 <= item["ans"] < len(item["opts"]):
                 raise HTTPException(422, "题库的正确选项无效。")
             feedback = {"correct": int(answer) == item["ans"], "option": item["ans"], "explanation": item.get("why")}
+        if feedback and payload.assisted:
+            feedback["assisted"] = True
         db.execute("INSERT INTO submissions VALUES (?,?,?,?,?,?,?)",
                    (operation, *key, json.dumps(answer), json.dumps(feedback, ensure_ascii=False) if feedback else None))
         advance_review(db, key, feedback, operation)
-        cleared = {"revision": current["revision"] + 1, "value": ""}
-        db.execute("INSERT OR REPLACE INTO drafts VALUES (?,?,?,?,?,?)", (*key, cleared["revision"], ""))
+        cleared = current
+        if not inline:
+            cleared = {"revision": current["revision"] + 1, "value": ""}
+            db.execute("INSERT OR REPLACE INTO drafts VALUES (?,?,?,?,?,?)", (*key, cleared["revision"], ""))
     return {"conflict": False, "result": {"operation": operation, "answer": answer, "feedback": feedback,
                                          **_reference_material(item)}, "draft": cleared}
+
+
+def lesson_signal(slug: str, node_id: str, version: str, items: dict) -> dict:
+    """Only current-version, objectively checked exercises can guide the pace."""
+    attempts = {}
+    with database() as db:
+        for row in db.execute(
+            "SELECT question,feedback FROM submissions WHERE slug=? AND node=? AND content=? "
+            "AND feedback IS NOT NULL ORDER BY rowid", (slug, node_id, version)
+        ):
+            q = row["question"]
+            item = items.get(q)
+            if not item or item["anchor"] == CHECKPOINT_ANCHOR or _question_kind(item) not in ("客观题", "运行结果"):
+                continue
+            feedback = json.loads(row["feedback"])
+            correct = _known_result(feedback)
+            if correct is None:
+                continue
+            state = attempts.setdefault(q, {"first": correct and not feedback.get("assisted"), "tries": 0})
+            state["tries"] += 1
+            state["correct"] = correct
+    weak = [q for q, result in attempts.items() if not result["correct"]]
+    independent = sum(bool(result["first"]) for result in attempts.values())
+    mode = ("review" if weak else "challenge" if independent >= 2 else
+            "apply" if attempts else "start")
+    return {"mode": mode, "attempts": attempts, "weak": weak, "independent": independent}
+
+
+@router.put("/courses/{slug}/nodes/{node_id}/inline-submission")
+def submit_inline(slug: str, node_id: str, payload: SubmissionInput, workspace: str | None = None):
+    from .routers.courses import bound_workspace
+    with bound_workspace(workspace):
+        result = _submit(slug, node_id, payload, inline=True)
+        version, items = bank(slug, node_id)
+        return {"feedback": result["result"]["feedback"], "signal": lesson_signal(slug, node_id, version, items)}
 
 
 @router.post("/courses/{slug}/nodes/{node_id}/practice-feedback/{operation}")

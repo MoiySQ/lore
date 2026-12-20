@@ -5,10 +5,7 @@ import { STREAM_NEXT_STEP_ANCHOR, STREAM_VISIBLE_SEGMENTS } from "./constants";
 test("welcome starters start a streamed reply and the composer recovers", async ({ page }) => {
   await page.goto("/chat");
 
-  await expect(page.getByRole("heading")).toBeVisible();
-  await expect(
-    page.getByText("Lore 会陪你讲概念、做练习、跑项目"),
-  ).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   for (const chip of ["讲解一个概念", "出几道练习题", "按我的课程进度继续", "帮我制定学习计划"]) {
     await expect(page.getByRole("button", { name: chip })).toBeVisible();
   }
@@ -16,8 +13,8 @@ test("welcome starters start a streamed reply and the composer recovers", async 
   const topBarTitle = page.getByTestId("chat-title");
   await expect(topBarTitle).toHaveText("新的对话");
 
-  // 问候语由客户端 effect 写入，确认水合完成后再点击
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  // 等待兼容运行时就绪，确认水合完成后再点击
+  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveText(/\S+/);
 
   // 拍板③：开场选项只把文本填进输入框，不直接发起请求
   await page.getByRole("button", { name: "讲解一个概念" }).click();

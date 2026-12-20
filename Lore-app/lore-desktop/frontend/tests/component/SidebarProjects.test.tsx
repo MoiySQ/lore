@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Sidebar } from "@/components/Sidebar";
+import { Sidebar, SessionSidebarProvider } from "@/components/Sidebar";
 import type { SessionMeta, SubjectMeta } from "@/lib/types";
 
 // 「项目」分组：顶层「会话」只显示未绑定工作区的会话；绑定过的按规整路径分组，
@@ -75,7 +75,7 @@ describe("侧栏「项目」分组", () => {
         makeSession("p1", 2, "C:\\ws\\proj-x"),
       ],
     });
-    render(<Sidebar />);
+    render(<SessionSidebarProvider><Sidebar /></SessionSidebarProvider>);
 
     // 顶层只渲染未绑定会话，且不在任何项目组里
     expect(screen.getByText("会话1")).toBeInTheDocument();
@@ -95,7 +95,7 @@ describe("侧栏「项目」分组", () => {
         makeSession("b", 2, "D:\\ws\\b\\proj-x"),
       ],
     });
-    render(<Sidebar />);
+    render(<SessionSidebarProvider><Sidebar /></SessionSidebarProvider>);
 
     const groups = screen.getAllByTestId("project-group");
     expect(groups).toHaveLength(2);
@@ -115,7 +115,7 @@ describe("侧栏「项目」分组", () => {
         makeSession("b", 2, "c:/ws/proj"),
       ],
     });
-    render(<Sidebar />);
+    render(<SessionSidebarProvider><Sidebar /></SessionSidebarProvider>);
 
     const groups = screen.getAllByTestId("project-group");
     expect(groups).toHaveLength(1);
@@ -139,7 +139,7 @@ describe("侧栏「项目」分组", () => {
       setActiveNodeId,
       refreshSessions,
     });
-    render(<Sidebar />);
+    render(<SessionSidebarProvider><Sidebar /></SessionSidebarProvider>);
 
     await userEvent.click(screen.getByTestId("project-delete"));
 
@@ -155,7 +155,7 @@ describe("侧栏「项目」分组", () => {
   it("project-delete：取消时不调删除接口", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     setWorkspace({ sessions: [makeSession("p1", 1, "C:\\ws\\proj-x")] });
-    render(<Sidebar />);
+    render(<SessionSidebarProvider><Sidebar /></SessionSidebarProvider>);
 
     await userEvent.click(screen.getByTestId("project-delete"));
     expect(bulkDeleteSessions).not.toHaveBeenCalled();
@@ -167,7 +167,7 @@ describe("侧栏「项目」分组", () => {
       sessions: [makeSession("p1", 1, "C:\\ws\\proj-x")],
       newSession,
     });
-    render(<Sidebar />);
+    render(<SessionSidebarProvider><Sidebar /></SessionSidebarProvider>);
 
     await userEvent.click(screen.getByTestId("project-new-session"));
     expect(newSession).toHaveBeenCalledWith("C:\\ws\\proj-x");

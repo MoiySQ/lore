@@ -59,11 +59,8 @@ interface WorkspaceValue {
   setActiveNodeId: (nodeId: string | null) => void;
   setActiveSubject: (slug: string | null, nodeId?: string | null) => void;
 
-  /** 正在产出回复 / 跑建课编排的会话 id（侧栏条目转圈指示用，2026-10-05 补充拍板）；null = 没有。
-   *  聊天流部分由 chatRuns 注册表推导；建课编排由 ChatView 经 setBuildingSessionId 上报。 */
+  /** 正在产出回复的会话 id，null 表示没有活动任务。 */
   runningSessionId: string | null;
-  /** 建课编排开始/结束时由 ChatView 调用（编排会话在 onSession 拿到 id 时也调） */
-  setBuildingSessionId: (id: string | null) => void;
 
   loadedSession: LoadedSession | null;
   clearLoadedSession: () => void;
@@ -92,24 +89,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeSubjectSlug, setActiveSubjectSlug] = useState<string | null>(null);
   const [activeNodeId, setActiveNodeId] = useState<string | null>(null);
-  // 谁在跑（侧栏条目转圈）：聊天流从 chatRuns 注册表推导（streaming 即在跑，切走不清——
-  // 服务端还在产出，直到该轮结束）；建课编排由 ChatView 经 setBuildingSessionId 上报。
+  // 谁在跑（侧栏条目转圈）：聊天流从 chatRuns 注册表推导。
   const [runningSessionId, setRunningSessionId] = useState<string | null>(null);
-  const buildingSessionRef = useRef<string | null>(null);
   const chatStreamingRef = useRef<string | null>(null);
   const [loadedSession, setLoadedSession] = useState<LoadedSession | null>(null);
-
-  // 建课编排的会话 id 变化时重算（聊天流部分由下方订阅回调维护）
-  const setBuildingSessionId = useCallback((id: string | null) => {
-    buildingSessionRef.current = id;
-    setRunningSessionId(chatStreamingRef.current ?? id);
-  }, []);
 
   useEffect(
     () =>
       subscribeChatRuns(() => {
         chatStreamingRef.current = getStreamingChatRunSessionId();
-        setRunningSessionId(chatStreamingRef.current ?? buildingSessionRef.current);
+        setRunningSessionId(chatStreamingRef.current);
       }),
     [],
   );
@@ -275,7 +264,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         const learningChanged = latest.learning_revision !== learningRevision;
-        if (forced || learningChanged || latest.revision !== revision) window.dispatchEvent(new Event("studymate-sync"));
+        if (forced || learningChanged || latest.revision !== revision) window.dispatchEvent(new Event("lore-sync"));
         learningRevision = latest.learning_revision;
         if (!forced && latest.revision === revision) {
           if (learningChanged) void refreshSubjects();
@@ -288,7 +277,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (disposed || epoch !== sessionListEpoch.current) return;
         const current = list.find(s => s.id === snapshot);
         const live = getChatRun(snapshot);
-        if (snapshot && (buildingSessionRef.current || live?.streaming || live?.syncing || live?.syncError)) return;
+        if (snapshot && (live?.streaming || live?.syncing || live?.syncError)) return;
         setSessions(previous => JSON.stringify(previous) === JSON.stringify(list) ? previous : list);
         if (snapshot && snapshot === activeSessionIdRef.current && before) {
           if (!current) newSession();
@@ -310,7 +299,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       refreshPending = true;
       focus();
     };
-    window.addEventListener("studymate-sync-applied", applied);
+    window.addEventListener("lore-sync-applied", applied);
     void tick();
     const timer = window.setInterval(tick, 8000);
     window.addEventListener("focus", focus);
@@ -318,7 +307,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => {
       disposed = true;
       window.clearInterval(timer);
-      window.removeEventListener("studymate-sync-applied", applied);
+      window.removeEventListener("lore-sync-applied", applied);
       window.removeEventListener("focus", focus);
       document.removeEventListener("visibilitychange", focus);
     };
@@ -366,7 +355,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setActiveNodeId,
       setActiveSubject,
       runningSessionId,
-      setBuildingSessionId,
       loadedSession,
       clearLoadedSession,
       openSession,
@@ -392,7 +380,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       activeNodeId,
       setActiveSubject,
       runningSessionId,
-      setBuildingSessionId,
       loadedSession,
       clearLoadedSession,
       openSession,

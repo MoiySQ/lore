@@ -68,17 +68,9 @@ def is_known_vision_model(model: str) -> bool:
 
 
 def supports_vision(model: str, modalities: Any = None) -> bool:
-    """模型视觉能力：配置了 modalities 以其 image 为准，未配置查内置前缀表。
-
-    modalities 另兼容 "on"/"off" 字符串（chat.py 经 provider["vision"] 传入的
-    派生三态），旧 schema 的 "auto" 与缺省同等对待。
-    """
+    """模型视觉能力：配置了 modalities 以其 image 为准，未配置查内置前缀表。"""
     if isinstance(modalities, dict):
         return bool(modalities.get("image"))
-    if modalities == "on":
-        return True
-    if modalities == "off":
-        return False
     return is_known_vision_model(model)
 
 

@@ -1,5 +1,4 @@
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ChatView } from "@/components/ChatView";
 import type { SessionMeta, SubjectMeta } from "@/lib/types";
@@ -29,8 +28,6 @@ const { push, workspace, api } = vi.hoisted(() => ({
       refreshSessions: vi.fn(),
       refreshSubjects: vi.fn(),
       setMisconceptionDraft: vi.fn(),
-      // 建课编排开始/结束由 ChatView 上报（侧栏转圈推导用）
-      setBuildingSessionId: vi.fn(),
     },
   },
   api: {
@@ -39,13 +36,8 @@ const { push, workspace, api } = vi.hoisted(() => ({
     getWorkspace: vi.fn(),
     attachmentFileUrl: vi.fn(() => "#"),
     courseFileUrl: vi.fn(() => "#"),
-    draftFileUrl: vi.fn(() => "#"),
-    abandonTicket: vi.fn(),
     confirmMemory: vi.fn(),
     generateSessionSummary: vi.fn(),
-    getTicket: vi.fn(),
-    promoteDraft: vi.fn(),
-    quickEditTicketArtifact: vi.fn(),
     uploadAttachment: vi.fn(),
   },
 }));
@@ -55,14 +47,9 @@ vi.mock("@/lib/workspace", () => ({
   useWorkspace: () => workspace.current,
   useChatDraft: vi.fn(() => ({ value: "", setValue: vi.fn(), clearDraft: vi.fn() })),
 }));
-const { buildDraft } = vi.hoisted(() => ({ buildDraft: vi.fn() }));
-
 vi.mock("@/lib/api", () => ({
   api,
-  buildDraft,
   streamChat: vi.fn(),
-  recheckTicket: vi.fn(),
-  retryTicket: vi.fn(),
 }));
 
 function setWorkspace(over: Record<string, unknown>) {
@@ -103,55 +90,6 @@ const sessionMeta: SessionMeta = {
   usage: null,
   active: null,
 };
-
-const confirmSession: SessionMeta = {
-  ...sessionMeta,
-  id: "s-build",
-  title: "建课会话",
-  mode: "interview",
-};
-
-describe("ChatView 建课进度卡（长时间派工时「在干活」要看得见）", () => {
-  it("收到 progress 快照时显示「阶段 · 第 N 轮 · 已等待 Ns」", async () => {
-    setWorkspace({
-      activeSessionId: "s-build",
-      loadedSession: {
-        meta: confirmSession,
-        messages: [
-          { role: "user", content: "帮我选方向" },
-          {
-            role: "assistant",
-            content: "盘问完成，已为「X」建好草稿。",
-            kind: "build_confirm",
-            slug: "python",
-          },
-        ],
-      },
-    });
-    api.getSettings.mockResolvedValue(makeSettings([makeProvider()]));
-    // buildDraft 不发任何真事件，只回吐一份进度快照并挂着（模拟"还在跑"）
-    buildDraft.mockImplementation((_slug: string, handlers: Record<string, unknown>) => {
-      (handlers.onProgress as (p: unknown) => void)({
-        stage: "大纲",
-        round: 2,
-        elapsed_s: 137.4,
-        reasoning_chars: 12345,
-        tool_calls: 1,
-        last_tool: "list_workspace",
-      });
-      return new Promise(() => undefined);
-    });
-
-    render(<ChatView />);
-    await screen.findByTestId("build-confirm-card");
-    await userEvent.click(screen.getByTestId("build-confirm-button"));
-
-    const text = await screen.findByTestId("build-progress-text");
-    expect(text.textContent).toContain("大纲 · 第 2 轮 · 已等待 137s");
-    expect(text.textContent).toContain("已调用 1 次工具（最近 list_workspace）");
-    expect(text.textContent).toContain("已思考 12k 字");
-  });
-});
 
 describe("ChatView 新对话态关联行（E2E 状态分支层下沉）", () => {
   it("新对话态渲染「科目 + 工作区」关联行，科目下拉按 subjects 给选项", () => {

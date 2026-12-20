@@ -6,14 +6,14 @@ from pathlib import Path
 
 import yaml
 
-WORKSPACE = Path(os.environ["STUDYMATE_WORKSPACE"])
-CONFIG_PATH = Path(os.environ["STUDYMATE_CONFIG"])
+WORKSPACE = Path(os.environ["LORE_WORKSPACE"])
+CONFIG_PATH = Path(os.environ["LORE_CONFIG"])
 
 
 def test_env_overrides_discovery(client):
     body = client.get("/api/workspace").json()
     assert body["path"] == str(WORKSPACE)
-    assert body["source"] == "环境变量 STUDYMATE_WORKSPACE"
+    assert body["source"] == "环境变量 LORE_WORKSPACE"
 
 
 def test_candidates_include_current_and_default_deduped(client):
@@ -23,16 +23,16 @@ def test_candidates_include_current_and_default_deduped(client):
 
 
 def test_config_driven_discovery(client, monkeypatch):
-    """无 env 覆盖时按配置文件发现（复用上游 learn_workspace()）。"""
+    """无 env 覆盖时按 Lore 配置文件发现。"""
     from app import workspace
 
-    monkeypatch.delenv("STUDYMATE_WORKSPACE", raising=False)
+    monkeypatch.delenv("LORE_WORKSPACE", raising=False)
     workspace.reset_discovery()
     try:
         client.put("/api/workspace", json={"path": str(WORKSPACE)})
         body = client.get("/api/workspace").json()
         assert body["path"] == str(WORKSPACE)
-        assert "studymate-config.yaml" in body["source"]
+        assert "lore-config.yaml" in body["source"]
     finally:
         workspace.reset_discovery()
 
@@ -56,7 +56,7 @@ def test_put_quotes_yaml_sensitive_path(client):
 def test_put_rolls_back_when_target_uncreatable(client, monkeypatch):
     from app import workspace
 
-    monkeypatch.delenv("STUDYMATE_WORKSPACE", raising=False)
+    monkeypatch.delenv("LORE_WORKSPACE", raising=False)
     workspace.reset_discovery()
     try:
         client.put("/api/workspace", json={"path": str(WORKSPACE)})

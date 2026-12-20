@@ -2,7 +2,7 @@
 
 默认（无绑定）仍走 app/workspace.py 的全局发现；请求想指向某个具体工作区时，
 用 bind() 把路径挂进 ContextVar，curriculum_store.workspace_dir() 借此收口——
-下游（memory/records/tickets/misconceptions/routers）全部自动跟随，无需改动。
+下游的课程、记忆和学习记录模块都会自动跟随，无需改动。
 
 bind() 是可重入安全的 contextmanager：进入时 token 暂存旧绑定，退出时原样还原，
 所以嵌套绑定（外层请求绑定 > 内层局部查看）互不污染。
@@ -17,7 +17,7 @@ from pathlib import Path
 from . import workspace
 from .scope import check_workspace
 
-_var: ContextVar[Path | None] = ContextVar("studymate_workspace_ctx", default=None)
+_var: ContextVar[Path | None] = ContextVar("lore_workspace_ctx", default=None)
 
 
 def resolve() -> Path:

@@ -146,10 +146,10 @@ export function ModelSelector({
   };
 
   return (
-    <div className="relative shrink-0">
+    <div className="relative min-w-0">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="flex max-w-[14rem] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs hover:bg-[var(--muted)]"
+        className="flex max-w-[min(14rem,100%)] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs hover:bg-[var(--muted)]"
         style={{ borderColor: "var(--border)" }}
         title="切换当前使用的提供商 / 模型"
       >

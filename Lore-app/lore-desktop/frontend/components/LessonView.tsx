@@ -163,6 +163,18 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
   if (!subject || !nodeId) return <div className="p-6"><ActionLink href="/courses">从课程大纲选择课时</ActionLink></div>;
   const target: LessonTarget = {slug: subject, id: nodeId, title: lesson?.title || "", workspace, courseView};
   const checkpointHref = practiceURL(target, undefined, checkpoint ?? undefined);
+  async function markReadingComplete() {
+    if (lessonCompleted || checkpoint || missingLab) return;
+    try {
+      const {node} = await api.updateNodeProgress(subject!, nodeId!, {status: "已学完"}, workspace);
+      setReadingPositionError("");
+      setCompletedNode(lessonKey);
+      onProgress?.(node);
+      void refreshSubjects();
+    } catch {
+      setReadingPositionError("阅读进度暂未保存，请稍后重试。");
+    }
+  }
 
   return <div className="flex h-full min-w-0 flex-col overflow-hidden">
       {!embedded && <LessonNavigation target={target} view="reading" courseTitle={lesson?.course_title}
@@ -170,7 +182,8 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
       {reading && lesson ? (
         <div key={lessonKey} ref={setScroll} tabIndex={0} aria-label="课件阅读区"
           className="min-h-0 min-w-0 flex-1 overflow-auto">
-          <LessonReader key={reading.version} reading={reading} fileUrl={api.courseFileUrl(subject, lesson.file, workspace)}
+          <LessonReader key={reading.practice_version ?? reading.version} reading={reading} fileUrl={api.courseFileUrl(subject, lesson.file, workspace)}
+            target={{slug: subject, node: nodeId, workspace}}
             checkpoint={checkpoint} checkpointHref={checkpointHref}/>
         </div>
       ) : (
@@ -192,7 +205,10 @@ export function LessonView({embedded = false, completed = false, openAnchor, onP
                   href={checkpointHref}>
                   开始独立验收
                 </Link>}
-              </> : null}
+              </> : <button type="button" className="mr-auto rounded-xl bg-brand px-4 py-2 text-sm text-white"
+                onClick={() => void markReadingComplete()}>
+                标记本课已完成
+              </button>}
           {lessonCompleted && recommendation?.action === "blocked" && <span className="text-sm">{recommendation.reason}</span>}
           {checkpoint && lessonCompleted && recommendation?.action === "review" &&
             <Link href={courseURL(subject, workspace)} className="text-sm text-[var(--link)] underline">回顾课程成果</Link>}

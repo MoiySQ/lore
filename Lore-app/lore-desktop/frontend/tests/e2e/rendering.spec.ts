@@ -11,7 +11,7 @@ type Theme = "light" | "dark";
  * （两个项目都只 testMatch 本文件）；主 `e2e` 项目 testIgnore 本文件，所以全量 E2E
  * 不会被整套双倍跑。CI smoke 走显式文件列表（chat-basic / courses），不含本文件，仍 5 条。
  *
- * 主题经 app 自己的 localStorage（studymate-theme，layout.tsx 的 themeInit 读同一键）应用，
+ * 主题经 app 自己的 localStorage（lore-theme，layout.tsx 的 themeInit 读同一键）应用，
  * 不依赖 Playwright 的 colorScheme 伪造——断言的是 app 真实渲染出的 data-theme 与 CSS 变量。
  * 颜色期望一律取“CSS 实际声明值”（getComputedStyle 解析语义变量），不硬编码颜色字面量。
  */
@@ -25,8 +25,8 @@ function expectedTheme(testInfo: TestInfo): Theme {
 /** 首帧前写入主题，再导航；并断言 data-theme 真的切到了期望值。 */
 async function openWithTheme(page: Page, theme: Theme, path = "/chat"): Promise<void> {
   await page.addInitScript((value: string) => {
-    localStorage.setItem("studymate-theme", value);
-    localStorage.setItem("studymate-palette", "blue");
+    localStorage.setItem("lore-theme", value);
+    localStorage.setItem("lore-palette", "blue");
   }, theme);
   await page.goto(path);
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);

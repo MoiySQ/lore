@@ -11,12 +11,15 @@ from app.main import app
 
 
 def test_search_bounds_deduplicates_and_continues_on_failed_engine_request(monkeypatch):
-    monkeypatch.delenv("STUDYMATE_SEARXNG_SEARCH_URL", raising=False)
+    monkeypatch.delenv("LORE_SEARXNG_SEARCH_URL", raising=False)
     monkeypatch.setattr(course_research, "is_fixture_mode", lambda: False)
     requests = []
 
     def serve(request):
         requests.append(request)
+        if request.url.host == "docs.python.org":
+            return httpx.Response(200, text="<html><p>Python installation documentation.</p></html>",
+                                  headers={"content-type": "text/html"})
         if "official" not in request.url.params["q"]:
             return httpx.Response(503)
         return httpx.Response(200, text="""
@@ -24,6 +27,7 @@ def test_search_bounds_deduplicates_and_continues_on_failed_engine_request(monke
               <item><title>Python docs</title><link>https://docs.python.org/3/#install</link>
                 <description>Setup &lt;b&gt;steps&lt;/b&gt;</description></item>
               <item><title>Duplicate</title><link>https://docs.python.org/3/</link></item>
+              <item><title>Windows AI tools</title><link>https://example.org/ai</link></item>
               <item><title>Bad</title><link>javascript:alert(1)</link></item>
             </channel></rss>
         """)
@@ -33,14 +37,53 @@ def test_search_bounds_deduplicates_and_continues_on_failed_engine_request(monke
     assert asyncio.run(course_research.find("Python installation", enabled=False)).status == "disabled"
     assert requests == []
     result = asyncio.run(course_research.find("Python installation", enabled=True))
-    assert len(requests) == 2
+    assert len(requests) == 3
     assert result.status == "available"
     assert result.sources == [course_research.Source(
         title="Python docs", url="https://docs.python.org/3/", snippet="Setup steps",
     )]
+    assert result.evidence_chunks[0].text == "Python installation documentation."
+    assert result.evidence_chunks[0].content_hash
+
+
+def test_search_checks_topic_even_when_platform_matches():
+    goal = "我零基础，用 Windows 学 Python 做日志统计，导出 CSV"
+    source = course_research.Source(title="Windows CSV 工具", url="https://example.org/")
+    assert not course_research._relevant(goal, source)
+    assert course_research._relevant(goal, source.model_copy(update={"snippet": "在 Windows 上运行 Python3"}))
+    assert not course_research._relevant("我想学习线性代数", source)
+    assert course_research._relevant("我想学习线性代数", source.model_copy(update={"title": "线性代数教程"}))
+
+
+def test_windows_guide_and_empty_search_results(monkeypatch):
+    monkeypatch.delenv("LORE_SEARXNG_SEARCH_URL", raising=False)
+    monkeypatch.setattr(course_research, "is_fixture_mode", lambda: False)
+    async_client = httpx.AsyncClient
+    for status in (200, 503):
+        def serve(request):
+            if request.url.host == "docs.python.org":
+                return httpx.Response(status, text="<title>Windows &#8212; Python 文档</title>")
+            return httpx.Response(200, text="<rss><channel><item><title>无关内容</title>"
+                                           "<link>https://example.org/</link></item></channel></rss>")
+
+        client = async_client(transport=httpx.MockTransport(serve))
+        monkeypatch.setattr(course_research.httpx, "AsyncClient", lambda **_kwargs: client)
+        result = asyncio.run(course_research.find("Windows 上学 Python", enabled=True))
+        assert result.status == ("available" if status == 200 else "unavailable")
+        assert [s.title for s in result.sources] == (["Windows — Python 文档"] if status == 200 else [])
 
 
 def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeypatch):
+    from app import course_facts, course_fixtures
+
+    inputs = {}
+    original = course_fixtures.fixture
+
+    def record(role, data):
+        inputs[role] = data
+        return original(role, data)
+
+    monkeypatch.setattr(course_fixtures, "fixture", record)
     async def search(goal, *, enabled):
         assert goal == "理解网络"
         assert enabled
@@ -61,11 +104,11 @@ def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeyp
         course = client.get(f"/api/courses/{slug}", params=params).json()
         assert course["research"]["sources"] == [{"title": "网络原理文档", "url": "https://example.org/network"}]
     base = tmp_path / ".learning" / "subjects" / slug
-    node = result["curriculum"]["nodes"][0]
-    lesson = produce.content_values(base, slug, node, 1)
-    quiz = produce.quiz_values(base, slug, node, 1, "")
-    assert "浏览器开发者工具的网络面板" in lesson and "浏览器开发者工具的网络面板" in quiz
-    assert "https://example.org/network" in lesson and "演示如何记录请求" in lesson
+    facts = course_facts.load(base)
+    assert facts.scope(1)["environment"] == facts.contract.environment
+    for role in ("project", "discipline", "teaching"):
+        assert inputs[role]["research"]["sources"][0]["url"] == "https://example.org/network"
+        assert inputs[role]["research"]["sources"][0]["snippet"] == "演示如何记录请求"
     assert curriculum_store.validate_curriculum(result["curriculum"]) == []
 
 

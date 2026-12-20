@@ -7,7 +7,8 @@ from fastapi import HTTPException
 
 from .. import curriculum_store as cs, prompts
 from ..common import require_provider
-from ..llm import chat_once, extract_json
+from ..llm import extract_json
+from ..model_calling import generate_json
 from ..models import GradeRequest
 
 GRADE_SYSTEM_PROMPT = (
@@ -82,14 +83,14 @@ async def grade_attempt(payload: GradeRequest, *, strict: bool = False) -> dict:
     if payload.reference_answer and payload.reference_answer.strip():
         user_lines.append(f"【参考答案】（仅背景参考，判分只看判分要点）{payload.reference_answer.strip()}")
     try:
-        raw = await chat_once(
+        raw = await generate_json(
             provider,
             [
                 {"role": "system", "content": strict_prompt if strict else GRADE_SYSTEM_PROMPT},
                 *([{"role": "system", "content": skill_text}] if skill_text else []),
                 {"role": "user", "content": "\n".join(user_lines)},
             ],
-            json_mode=True,
+            role="grading",
             fixture_kind="grade_strict" if strict else "grade",
         )
     except Exception as exc:  # noqa: BLE001 - 上游错误统一转 502，不落盘

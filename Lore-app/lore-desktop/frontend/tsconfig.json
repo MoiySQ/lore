@@ -41,9 +41,7 @@
     ".next-desktop-e2e/types/**/*.ts",
     ".next-desktop-e2e/dev/types/**/*.ts",
     ".next-desktop-release/types/**/*.ts",
-    ".next-desktop-release/dev/types/**/*.ts",
-    ".next-refactor-build/types/**/*.ts",
-    ".next-refactor-build/dev/types/**/*.ts"
+    ".next-desktop-release/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

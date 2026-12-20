@@ -1,12 +1,11 @@
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 import type {Core} from "cytoscape";
 
-// Tauri's native menu occupies 20 logical pixels of the requested inner height.
 const desktopViewports = [
-  {width: 1280, height: 760},
-  {width: 1360, height: 800},
-  {width: 1440, height: 840},
-  {width: 1480, height: 880},
+  {width: 1920, height: 1080},
+  {width: 2240, height: 1400},
+  {width: 2560, height: 1440},
+  {width: 2880, height: 1620},
 ];
 
 async function mockCourseModel(page: Page, request: APIRequestContext) {
@@ -19,7 +18,7 @@ async function mockCourseModel(page: Page, request: APIRequestContext) {
 }
 
 for (const viewport of desktopViewports) {
-  test(`desktop ${viewport.width}×${viewport.height} keeps main actions visible and course tabs aligned`, async ({page, request}) => {
+  test(`desktop ${viewport.width}×${viewport.height} keeps main actions visible and navigation aligned`, async ({page, request}) => {
     await page.setViewportSize(viewport);
     await mockCourseModel(page, request);
     const courses = ["计算机网络基础", "数据分析入门", "旅行英语"].map((name, i) => ({
@@ -39,26 +38,47 @@ for (const viewport of desktopViewports) {
     await page.goto("/");
     await expect(page.getByRole("link", {name: "继续上次学习"})).toBeInViewport({ratio: 1});
     await fits(".today-shell");
+    await expect(page.locator(".today-shell svg")).toHaveCount(0);
     await page.getByRole("link", {name: "打开课程库"}).click();
     await expect(page.locator(".course-library-grid li")).toHaveCount(3);
     await fits(".course-library-grid");
-    const tabs = page.getByRole("navigation", {name: "课程区"});
-    const before = await tabs.boundingBox();
-    await tabs.getByRole("link", {name: "AI 开课"}).click();
+    const nav = page.getByRole("navigation", {name: "主导航"});
+    const create = nav.getByRole("link", {name: "AI 开课"});
+    await expect(nav.getByRole("link", {name: "我的课程"})).toHaveAttribute("aria-current", "page");
+    const before = await create.boundingBox();
+    await create.click();
     await expect(page.getByLabel("课程生成模型")).toBeEnabled();
-    expect(await tabs.boundingBox()).toEqual(before);
+    await expect(create).toHaveAttribute("aria-current", "page");
+    expect(await create.boundingBox()).toEqual(before);
     await page.getByRole("button", {name: "旅行英语"}).click();
-    await expect(page.getByRole("button", {name: "生成我的课程"})).toBeInViewport({ratio: 1});
+    await expect(page.getByRole("button", {name: "发送目标"})).toBeInViewport({ratio: 1});
     await expect(page.locator("#course-search-description")).toBeInViewport({ratio: 1});
-    await fits(".course-create-grid");
-    const goal = await page.locator(".course-goal-group").boundingBox();
-    const options = await page.locator(".course-create-options").boundingBox();
-    expect(goal?.height).toEqual(options?.height);
-    await page.locator("summary").filter({hasText: "高级设置"}).click();
-    await expect(page.getByRole("button", {name: "生成我的课程"})).toBeInViewport({ratio: 1});
+    await fits(".course-assistant");
+    const fields = page.locator(".course-fields select");
+    await expect(fields).toHaveCount(2);
+    await expect(page.getByLabel("课程深度")).toHaveCount(0);
+    await expect(page.getByText("需求摘要", {exact: true})).toHaveCount(0);
+    expect(await fields.evaluateAll(els => new Set(els.map(el => el.getBoundingClientRect().left)).size)).toBe(1);
+    const studio = page.getByRole("navigation", {name: "AI 开课导航"});
+    const task = studio.getByRole("link", {name: "开课任务"});
+    await task.click();
+    await expect(task).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", {name: "暂无开课任务"})).toBeVisible();
+    await expect(page.getByLabel("学习目标", {exact: true})).toHaveCount(0);
+    await page.getByRole("link", {name: "去设计课程"}).click();
+    await expect(studio.getByRole("link", {name: "课程设计助手"})).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("textbox", {name: "学习目标"})).toHaveValue("用英语独立完成问路、点餐和入住");
+    await expect(page.getByRole("button", {name: "发送目标"})).toBeInViewport({ratio: 1});
+    const studioNav = (await studio.boundingBox())!;
     await page.goto("/settings/providers");
     await expect(page.getByRole("button", {name: "添加提供商"})).toBeInViewport({ratio: 1});
     await fits(".provider-layout");
+    const settingsNav = (await page.getByRole("navigation", {name: "设置导航"}).boundingBox())!;
+    expect(settingsNav.x).toBeCloseTo(studioNav.x, 0);
+    expect(settingsNav.width).toBeCloseTo(studioNav.width, 0);
+    const providerColumns = await page.locator(".provider-layout").evaluate(el =>
+      getComputedStyle(el).gridTemplateColumns.split(" ").length);
+    expect(providerColumns).toBe(2);
     await expect(page.getByLabel("API 格式")).toBeInViewport({ratio: 1});
     await expect(page.getByRole("button", {name: "添加模型", exact: true})).toBeInViewport({ratio: 1});
     const names = page.locator(".provider-item .truncate");
@@ -90,7 +110,7 @@ test("a current lesson stays primary when setup is pending and progress needs a 
 
 test("compact navigation overlays the page and returns focus on Escape", async ({page}) => {
   await page.setViewportSize({width: 320, height: 600});
-  await page.goto("/");
+  await page.goto("/chat");
   const expand = page.getByRole("button", {name: "展开侧边栏"});
   const sidebar = page.locator(".app-sidebar");
   await expect(expand).toBeVisible();
@@ -102,9 +122,9 @@ test("compact navigation overlays the page and returns focus on Escape", async (
   await page.keyboard.press("Escape");
   await expect(expand).toBeFocused();
   await expand.click();
-  await sidebar.getByRole("link", {name: "我的课程"}).click();
+  await page.getByRole("navigation", {name: "主导航"}).getByRole("link", {name: "我的课程"}).click();
   await expect(page).toHaveURL(/\/courses$/);
-  await expect(expand).toBeVisible();
+  await expect(sidebar).toHaveCount(0);
 });
 
 test("a long archived name leaves both actions and the confirmation visible", async ({page}) => {
@@ -131,20 +151,23 @@ test("a long archived name leaves both actions and the confirmation visible", as
 test("the appearance preview fits its container and has no inert tab stops", async ({page}) => {
   await page.goto("/settings/theme");
   const preview = page.locator(".theme-preview-body");
+  const settings = page.getByRole("navigation", {name: "设置导航"});
   for (const width of [880, 360, 320]) {
     await page.setViewportSize({width, height: 600});
     await expect(preview).toBeVisible();
     await expect(preview.locator("button, a, [tabindex]")).toHaveCount(0);
     await expect.poll(() => preview.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(preview.locator(".theme-preview-nav")).toBeVisible({visible: width === 880});
-    await expect(page.getByRole("combobox", {name: "设置", exact: true})).toBeVisible({visible: width < 880});
+    await expect(settings.getByRole("link", {name: "模型提供商"})).toBeVisible();
+    await expect(settings.getByRole("link", {name: "关于"})).toBeVisible();
+    expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
-  const picker = page.getByRole("combobox", {name: "设置", exact: true});
-  await expect(picker).toHaveValue("/settings/theme");
-  await picker.selectOption({label: "关于"});
+  const appearance = settings.getByRole("link", {name: "外观与主题"});
+  await expect(appearance).toHaveAttribute("aria-current", "page");
+  await settings.getByRole("link", {name: "关于"}).click();
   await expect(page).toHaveURL(/\/settings\/about$/);
   await page.goBack();
-  await expect(picker).toHaveValue("/settings/theme");
+  await expect(appearance).toHaveAttribute("aria-current", "page");
   await page.setViewportSize(desktopViewports[3]);
   await expect(page.getByRole("navigation", {name: "设置导航"}).getByRole("link", {name: "外观与主题"}))
     .toHaveAttribute("aria-current", "page");
@@ -153,23 +176,26 @@ test("the appearance preview fits its container and has no inert tab stops", asy
 test("the smallest desktop window keeps the course action and search disclosure in view", async ({page, request}) => {
   await mockCourseModel(page, request);
   await page.setViewportSize({width: 880, height: 600});
-  await page.goto("/courses?view=create");
+  await page.goto("/generate");
   await expect(page.getByLabel("课程生成模型")).toBeEnabled();
-  const submit = page.getByRole("button", {name: "生成我的课程"});
+  const submit = page.getByRole("button", {name: "发送目标"});
   await expect(submit).toBeDisabled();
   await expect(submit).toBeInViewport({ratio: 1});
   await expect(page.locator("#course-search-description")).toBeInViewport({ratio: 1});
   await page.getByRole("button", {name: "旅行英语"}).click();
   await expect(submit).toBeEnabled();
   await page.getByLabel("生成范围").selectOption("all");
-  await expect(page.getByRole("button", {name: "生成全部课时"})).toBeInViewport({ratio: 1});
+  await expect(submit).toBeInViewport({ratio: 1});
   await page.setViewportSize({width: 320, height: 480});
-  const advanced = page.locator("summary").filter({hasText: "高级设置"});
-  await advanced.press("Enter");
-  await page.getByRole("radio", {name: "有基础", exact: true}).click();
-  await advanced.press("Enter");
-  await expect(advanced).toContainText("有基础");
-  expect(await page.locator("form.learning-card").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(page.getByLabel("课程深度")).toHaveCount(0);
+  await expect(page.getByLabel("生成范围")).toHaveValue("all");
+  for (const selector of [".course-assistant", ".course-fields", ".course-studio-nav"]) {
+    expect(await page.locator(selector).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await page.getByRole("link", {name: "开课任务"}).click();
+  await expect(page).toHaveURL(/\/generate\?view=task$/);
+  await page.reload();
+  await expect(page.getByRole("heading", {name: "暂无开课任务"})).toBeVisible();
 });
 
 test("course graph fits after resize and respects manual zoom until reset", async ({page}) => {
@@ -195,14 +221,14 @@ test("course graph fits after resize and respects manual zoom until reset", asyn
   });
   await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
   const original = await viewport();
-  for (const size of desktopViewports) {
+  for (const size of [{width: 1280, height: 760}, ...desktopViewports]) {
     await page.setViewportSize(size);
     await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
   }
   await page.setViewportSize(small);
   await expect.poll(async () => (await viewport()).zoom).toBeLessThan(original.zoom);
+  await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
   const compact = await viewport();
-  expect(compact.inset).toBeGreaterThan(20);
   await canvas.hover();
   await page.mouse.wheel(0, 120);
   await expect.poll(async () => (await viewport()).zoom).toBeLessThan(compact.zoom);
@@ -214,6 +240,37 @@ test("course graph fits after resize and respects manual zoom until reset", asyn
   await expect.poll(async () => (await viewport()).zoom).toBeCloseTo(original.zoom);
   await page.setViewportSize(small);
   await expect.poll(async () => (await viewport()).zoom).toBeCloseTo(compact.zoom);
+});
+
+test("course graph keeps long multilingual lesson labels inside their nodes", async ({page}) => {
+  const titles = [
+    "通过网络请求追踪和诊断跨域资源访问过程中发生的状态变化",
+    "UnderstandingAsynchronousRequestLifecycleAndErrorRecovery",
+    "检查 HTTP 响应并比较请求参数与状态码",
+  ];
+  const nodes = titles.map((title, index) =>
+    ({id: `lesson${index}`, index: index + 1, title, status: "未开始", kind: "概念"}));
+  const edges = nodes.slice(1).map((node, index) => ({from: nodes[index].id, to: node.id}));
+  await page.route("**/api/courses/long-label-demo*", route => route.fulfill({json: {
+    subject: {slug: "long-label-demo", name: "图谱长标签", status: "进行中"}, graph: {nodes, edges},
+  }}));
+  await page.setViewportSize({width: 880, height: 600});
+  await page.goto("/courses?subject=long-label-demo&view=graph");
+  const canvas = page.getByTestId("course-graph-canvas");
+  await expect(canvas.locator("canvas").first()).toBeVisible();
+  const boundsFit = () => canvas.evaluate(element => {
+    const cy = (element as HTMLElement & {_cyreg: {cy: Core}})._cyreg.cy;
+    return cy.nodes().length === 3 && cy.nodes().every(node => {
+      const body = node.boundingBox({includeLabels: false, includeOverlays: false});
+      const label = node.boundingBox({includeNodes: false, includeEdges: false, includeOverlays: false});
+      return body.w <= 150 && label.x1 >= body.x1 && label.x2 <= body.x2 &&
+        label.y1 >= body.y1 && label.y2 <= body.y2;
+    });
+  });
+  await expect.poll(boundsFit).toBe(true);
+  await page.getByRole("button", {name: "切换到暗夜模式"}).click();
+  await page.setViewportSize(desktopViewports[0]);
+  await expect.poll(boundsFit).toBe(true);
 });
 
 test("concept editor keeps actions in view and restores keyboard focus", async ({page}) => {

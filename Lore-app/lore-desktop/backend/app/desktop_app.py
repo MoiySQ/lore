@@ -17,7 +17,7 @@ from .router_registry import register_learning_routes
 from .routers import uploads
 from .scope import account_id, scoped
 
-DESKTOP_TOKEN = os.getenv("STUDYMATE_DESKTOP_TOKEN", "")
+DESKTOP_TOKEN = os.getenv("LORE_DESKTOP_TOKEN", "")
 
 
 def digest(value: str) -> str:
@@ -77,7 +77,7 @@ app.include_router(webdav_sync.router)
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "engine": "node", "shared": True, "desktop": True}
+    return {"status": "ok", "engine": "lore", "shared": True, "desktop": True}
 
 
 @app.get("/api/runtime")
@@ -99,7 +99,7 @@ def revision(request: Request):
     marks = []
     subjects = curriculum_store.subjects_dir()
     paths = list(sessions.glob("*.json"))
-    for name in ("subject.yaml", "curriculum.yaml", "progress.yaml"):
+    for name in ("subject.yaml", "course-facts.json", "progress.yaml"):
         paths.extend(subjects.glob(f"*/{name}"))
     for path in paths:
         if path.name.startswith(".") or path.is_symlink():

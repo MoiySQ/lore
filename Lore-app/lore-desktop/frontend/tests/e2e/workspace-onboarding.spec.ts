@@ -20,7 +20,7 @@ test("a workspace without subjects shows the no-subject hint on the welcome area
   request,
 }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   // 默认工作区（fixture，含科目）不显示提示
   await expect(page.getByTestId("no-subject-hint")).toHaveCount(0);

@@ -59,12 +59,11 @@ async function launchDesktop({executable, data, source = false}) {
   const debuggingPort = await freePort();
   const env = {
     ...process.env,
-    STUDYMATE_SOURCE_ROOT: source ? root : "",
-    STUDYMATE_NODE_EXE: process.execPath,
+    LORE_SOURCE_ROOT: source ? root : "",
+    LORE_NODE_EXE: process.execPath,
     LORE_DATA_DIR: data,
-    STUDYMATE_DATA_DIR: data,
-    STUDYMATE_CONFIG: path.join(data, "config.yaml"),
-    STUDYMATE_E2E_FIXTURE: "1",
+    LORE_CONFIG: path.join(data, "config.yaml"),
+    LORE_E2E_FIXTURE: "1",
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debuggingPort}`,
   };
   if (!source) env.PATH = path.join(process.env.SystemRoot, "System32");

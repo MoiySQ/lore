@@ -7,7 +7,6 @@ if (process.platform !== "win32") throw Error("请在 Windows 上构建发行版
 const project = path.dirname(root);
 const frontend = path.join(root, "frontend");
 const backend = path.join(root, "backend");
-const engine = path.join(root, "engine-node");
 const python = path.join(backend, ".venv", "Scripts", "python.exe");
 const dist = ".next-desktop-release";
 const release = path.resolve(setting("RELEASE_DIR") || path.join(__dirname, "release"));
@@ -36,9 +35,16 @@ function copy(source, destination, filter) {
   fs.cpSync(source, destination, {recursive: true, dereference: true, ...(filter ? {filter} : {})});
 }
 
+function runtimeSourceFilter(source) {
+  const name = path.basename(source);
+  return name !== "__pycache__" &&
+    name !== ".pytest_cache" &&
+    !name.endsWith(".pyc") &&
+    !name.endsWith(".pyo");
+}
+
 const required = [
   python, path.join(frontend, "node_modules", "next", "dist", "bin", "next"),
-  path.join(engine, "vendor", "studymate", "package.json"),
   path.join(project, "preset", "skills", "local-qa", "SKILL.md"),
   path.join(project, "preset", "skills", "learning-coach", "SKILL.md"),
   path.join(project, "templates", "MEMORY.md"),
@@ -106,13 +112,7 @@ function assemble(stage, shell, basePython) {
   copy(path.join(project, "LICENSE"), path.join(stage, "LICENSE-Lore.txt"));
   copy(path.join(project, "preset", "skills"), path.join(resources, "preset", "skills"));
   copy(path.join(project, "templates"), path.join(resources, "templates"));
-  copy(path.join(backend, "app"), path.join(runtime, "backend", "app"),
-    source => !["__pycache__", ".pytest_cache"].includes(path.basename(source)));
-  copy(path.join(root, "engine", "scripts"), path.join(runtime, "engine", "scripts"),
-    source => path.basename(source) !== "__pycache__");
-  for (const file of ["package.json", "sm-export.mjs", "sm-lib.mjs", "sm-validate.mjs", "sm-workspace.mjs", "vendor"]) {
-    copy(path.join(engine, file), path.join(runtime, "engine-node", file));
-  }
+  copy(path.join(backend, "app"), path.join(runtime, "backend", "app"), runtimeSourceFilter);
   copy(path.join(frontend, dist, "standalone"), packagedFrontend);
   copy(path.join(frontend, dist, "static"), path.join(packagedFrontend, dist, "static"));
   copy(path.join(frontend, "public"), path.join(packagedFrontend, "public"));

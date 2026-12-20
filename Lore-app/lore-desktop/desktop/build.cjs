@@ -9,7 +9,7 @@ const dist = ".next-desktop";
 const apiOrigin = "http://127.0.0.1:18411";
 
 function setting(name) {
-  return process.env[`LORE_${name}`] || process.env[`STUDYMATE_${name}`];
+  return process.env[`LORE_${name}`];
 }
 
 function run(binary, args, cwd, options = {}) {
@@ -58,14 +58,14 @@ function buildFrontend(output, release = false) {
   const next = path.join(frontend, "node_modules", "next", "dist", "bin", "next");
   if (!fs.existsSync(next)) throw Error("前端依赖未安装。请在 frontend 运行 npm ci。");
   run(process.execPath, [next, "build"], frontend, {
-    env: {...process.env, STUDYMATE_STANDALONE: release ? "1" : "0", STUDYMATE_NEXT_DIST: output,
+    env: {...process.env, LORE_STANDALONE: release ? "1" : "0", LORE_NEXT_DIST: output,
       BACKEND_PORT: "18411", BACKEND_ORIGIN: apiOrigin, NEXT_TELEMETRY_DISABLED: "1"},
   });
 }
 
 function prepareSource() {
   const executable = buildShell();
-  const marker = path.join(frontend, dist, "studymate-source.sha256");
+  const marker = path.join(frontend, dist, "lore-source.sha256");
   const fingerprint = frontendFingerprint();
   if (!fs.existsSync(path.join(frontend, dist, "BUILD_ID")) ||
     !fs.existsSync(marker) || fs.readFileSync(marker, "utf8") !== fingerprint) {

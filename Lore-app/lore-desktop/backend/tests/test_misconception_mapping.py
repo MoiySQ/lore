@@ -106,17 +106,12 @@ def test_assess_endpoint_ignores_fabricated_top_level_list(client, cs, new_subje
     from app import misconceptions as mc
     from app import storage
     from app.routers import records as records_router
+    from conftest import seed_course_facts
 
     slug, _ = new_subject
-    client.put(
-        f"/api/courses/{slug}/curriculum",
-        json={
-            "nodes": [
-                {"id": "n1", "title": "节点一", "kind": "概念", "objective": "x", "prerequisites": []}
-            ],
-            "edges": [],
-        },
-    )
+    seed_course_facts(cs, slug, [
+        {"id": "n1", "title": "节点一", "kind": "概念", "objective": "x"},
+    ])
     session_id = client.post("/api/sessions", json={"title": "评估会话"}).json()["id"]
     storage.update_session(session_id, subject_slug=slug, node_id="n1")
     storage.add_message(session_id, "user", "我的作答原文")
@@ -140,7 +135,7 @@ def test_assess_endpoint_ignores_fabricated_top_level_list(client, cs, new_subje
             "---\n"
         )
 
-    monkeypatch.setattr(records_router, "chat_once", fake_chat_once)
+    monkeypatch.setattr(records_router, "generate_text", fake_chat_once)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 200

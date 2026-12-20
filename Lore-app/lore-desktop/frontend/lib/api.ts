@@ -8,8 +8,6 @@ import type {
   MessageAttachment,
   CourseDetail,
   CourseRecords,
-  DraftDetail,
-  DraftInfo,
   ErrorInfo,
   HealthInfo,
   ErrorPhase,
@@ -20,7 +18,6 @@ import type {
   GradePayload,
   GradeResult,
   GraphNode,
-  InspectionTicket,
   LabStatus,
   LessonInfo,
   LessonLink,
@@ -40,8 +37,6 @@ import type {
   SummaryResponse,
   TestConnectionPayload,
   TestConnectionResponse,
-  TicketDetail,
-  TicketProblem,
   UploadedAttachment,
   Usage,
   WorkspaceInfo,
@@ -411,6 +406,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getCourse,
+  updateCourseContract: (slug: string, revision: string, contract: import("./learning").LearningContract, workspace?: WorkspaceParam) =>
+    jsonFetch<{revision: string; invalidated: string[]}>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/design/contract`, workspace),
+      {method: "PATCH", body: JSON.stringify({revision, contract})},
+    ),
   getEditDraft: (sessionId: string) => jsonFetch<{index: number; text: string; attachments: MessageAttachment[]} | null>(
     `/api/sessions/${encodeURIComponent(sessionId)}/edit-draft`,
   ),
@@ -422,14 +422,26 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
-  listCourseArchive: (signal?: AbortSignal) =>
-    jsonFetch<{items: {id: string; slug: string; name: string; archived_at: string}[]}>("/api/course-archive", {signal}),
-  restoreCourse: (id: string) =>
-    jsonFetch<{ok: boolean; slug: string}>(`/api/course-archive/${id}/restore`, {method: "POST"}),
-  archiveCourse: (slug: string) =>
-    jsonFetch<{ok: boolean}>(`/api/courses/${encodeURIComponent(slug)}/archive`, {method: "POST"}),
-  deleteArchivedCourse: (id: string) =>
-    jsonFetch<{ok: boolean}>(`/api/course-archive/${id}`, {method: "DELETE"}),
+  listCourseArchive: (signal?: AbortSignal, workspace?: WorkspaceParam) =>
+    jsonFetch<{items: {id: string; slug: string; name: string; archived_at: string}[]}>(
+      withWorkspace("/api/course-archive", workspace),
+      {signal},
+    ),
+  restoreCourse: (id: string, workspace?: WorkspaceParam) =>
+    jsonFetch<{ok: boolean; slug: string}>(
+      withWorkspace(`/api/course-archive/${id}/restore`, workspace),
+      {method: "POST"},
+    ),
+  archiveCourse: (slug: string, workspace?: WorkspaceParam) =>
+    jsonFetch<{ok: boolean}>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/archive`, workspace),
+      {method: "POST"},
+    ),
+  deleteArchivedCourse: (id: string, workspace?: WorkspaceParam) =>
+    jsonFetch<{ok: boolean}>(
+      withWorkspace(`/api/course-archive/${id}`, workspace),
+      {method: "DELETE"},
+    ),
   deleteCourse: (slug: string, workspace?: WorkspaceParam) =>
     jsonFetch<{ ok: boolean }>(
       withWorkspace(`/api/courses/${encodeURIComponent(slug)}`, workspace),
@@ -505,9 +517,9 @@ export const api = {
       withWorkspace(`/api/courses/${encodeURIComponent(slug)}/lessons`, workspace),
       {cache: "no-store"},
     ),
-  // 引擎模式（node=阅读入口走导出应用；python=冻结渲染产物）与基础健康信号
+  // Lore runtime 健康信号
   health: () => jsonFetch<HealthInfo>("/api/health"),
-  // 阅读端入口（按需导出 + 缓存命中信息）；node 模式产物是上游导出的阅读端 SPA
+  // 阅读端入口（按需导出 + 缓存命中信息）
   getLessonRecommendation: (slug: string, node: string, workspace: WorkspaceParam) =>
     jsonFetch<import("./types").LessonRecommendation>(withWorkspace(
       "/api/courses/" + encodeURIComponent(slug) + "/recommendation?" + new URLSearchParams({current: node}), workspace,
@@ -576,9 +588,10 @@ export const api = {
       },
     ),
 
-  learn: (goal: string, level: string, workspace?: WorkspaceParam, webSearch = true) =>
+  learn: (goal: string, level: string, workspace?: WorkspaceParam, webSearch = true, depth = "自动",
+    contract?: import("./learning").LearningContract | null) =>
     jsonFetch<GenerateCourseResponse>(withWorkspace("/api/courses/learn", workspace), {
-      method: "POST", body: JSON.stringify({goal, level, web_search: webSearch}),
+      method: "POST", body: JSON.stringify({goal, level, web_search: webSearch, depth, contract}),
     }),
 
   generateCourse: (payload: GenerateCoursePayload, workspace?: WorkspaceParam) =>
@@ -589,10 +602,18 @@ export const api = {
 
   getCourseJob: (signal: AbortSignal) =>
     jsonFetch<import("./learning").CourseJob | null>("/api/course-jobs", {cache: "no-store", signal}),
-  createCourseJob: (id: string, goal: string, level: string, webSearch: boolean,
-    allLessons = false, model: import("./types").ActiveProvider | null = null) =>
+  getCourseJobById: (id: string, signal?: AbortSignal) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}`, {
-      method: "PUT", body: JSON.stringify({goal, level, web_search: webSearch, all_lessons: allLessons, model}),
+      cache: "no-store", signal,
+    }),
+  interviewCourse: (goal: string, level: string, turns: import("./learning").CourseTurn[], model: import("./types").ActiveProvider) =>
+    jsonFetch<import("./learning").CourseBrief>("/api/course-jobs/interview", {
+      method: "POST", body: JSON.stringify({goal, level, turns, model}),
+    }),
+  createCourseJob: (id: string, goal: string, level: string, webSearch: boolean,
+    allLessons = false, model: import("./types").ActiveProvider | null = null, depth = "自动", contract?: import("./learning").LearningContract | null) =>
+    jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}`, {
+      method: "PUT", body: JSON.stringify({goal, level, web_search: webSearch, all_lessons: allLessons, model, depth, contract}),
     }),
   createLessonJob: (id: string, slug: string, nodeId: string) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${id}`, {
@@ -611,7 +632,10 @@ export const api = {
   savePracticeDraft: (slug: string, node: string, payload: import("./learning").PracticeWrite) =>
     jsonFetch<import("./learning").PracticeDraft & {conflict: boolean}>(`${practicePath(slug, node)}/practice-draft`,
       {method: "PUT", body: JSON.stringify(payload)}),
-  submitPractice: (slug: string, node: string, payload: import("./learning").PracticeWrite & {operation: string}) =>
+  submitInline: (slug: string, node: string, payload: import("./learning").PracticeWrite & {operation: string; assisted: boolean}, workspace: WorkspaceParam) =>
+    jsonFetch<{signal: import("./types").LessonSignal; feedback: {correct: boolean}}>(
+      withWorkspace(`${practicePath(slug, node)}/inline-submission`, workspace), {method: "PUT", body: JSON.stringify(payload)}),
+  submitPractice: (slug: string, node: string, payload: import("./learning").PracticeWrite & {operation: string; assisted?: boolean}) =>
     jsonFetch<{draft: import("./learning").PracticeDraft; conflict: boolean; result?: import("./learning").PracticeResult}>(
       `${practicePath(slug, node)}/practice-submission`, {method: "PUT", body: JSON.stringify(payload)}),
   getPracticeFeedback: (slug: string, node: string, operation: string) =>
@@ -645,7 +669,7 @@ export const api = {
       lesson: {id: string; title: string; status: string} | null;
     }>(withWorkspace("/api/home/today", workspace), {cache: "no-store", signal}),
   discoverModels: (payload: Omit<TestConnectionPayload, "model">, signal: AbortSignal) =>
-    jsonFetch<{models: {id: string; display_name: string}[]; truncated: boolean}>("/api/settings/models", {
+    jsonFetch<{models: {id: string; display_name: string; family?: string; preset?: TestConnectionResponse["profile"]}[]; truncated: boolean}>("/api/settings/models", {
       method: "POST",
       body: JSON.stringify(payload),
       signal,
@@ -724,94 +748,6 @@ export const api = {
       body: JSON.stringify(sessionId ? { entries, session_id: sessionId } : { entries }),
     }),
 
-  // ---------- 生产链（§5.1 C/D/工单） ----------
-
-  // 质检工单（工单可能属于某个工作区；旧 ticket 无 workspace 时回落默认）
-  // includeUnscoped：额外列出归属未知（ambiguous）的单（后端保证不含 owned-other），
-  //   免得它们在列表里静默消失；绝不能为看见未知单把 workspace 猜成某个工作区去认领。
-  listTickets: (
-    slug?: string,
-    openOnly = false,
-    workspace?: WorkspaceParam,
-    includeUnscoped = false,
-  ) => {
-    const params = new URLSearchParams();
-    if (slug) params.set("slug", slug);
-    if (openOnly) params.set("open_only", "true");
-    if (includeUnscoped) params.set("include_unscoped", "true");
-    const qs = params.toString();
-    return jsonFetch<InspectionTicket[]>(
-      withWorkspace(`/api/tickets${qs ? `?${qs}` : ""}`, workspace),
-    );
-  },
-  getTicket: (id: string, workspace?: WorkspaceParam) =>
-    jsonFetch<TicketDetail>(
-      withWorkspace(`/api/tickets/${encodeURIComponent(id)}`, workspace),
-    ),
-  /**
-   * 确认旧工单归属：用户选定/手输 workspace 后由服务端持久化，之后详情与写操作才按该归属放行。
-   * workspace 走请求体（不是 `?workspace=` scope），因为这一步正是在决定归属。
-   * 响应 {ok, ticket}；错误：无目录/科目/节点 422、draft/已归属别区重绑 409、相同归属幂等 200。
-   */
-  confirmTicketWorkspace: (id: string, workspace: string) =>
-    jsonFetch<{ ok: boolean; ticket: TicketDetail }>(
-      `/api/tickets/${encodeURIComponent(id)}/claim`,
-      {
-        method: "POST",
-        body: JSON.stringify({ workspace }),
-      },
-    ),
-  quickEditTicketArtifact: (
-    id: string,
-    path: string,
-    content: string,
-    workspace?: WorkspaceParam,
-  ) =>
-    jsonFetch<{ ok: boolean }>(
-      withWorkspace(`/api/tickets/${encodeURIComponent(id)}/artifact`, workspace),
-      {
-        method: "PUT",
-        body: JSON.stringify({ path, content }),
-      },
-    ),
-  abandonTicket: (id: string, workspace?: WorkspaceParam) =>
-    jsonFetch<{ ok: boolean }>(
-      withWorkspace(`/api/tickets/${encodeURIComponent(id)}/abandon`, workspace),
-      {
-        method: "POST",
-        body: JSON.stringify({}),
-      },
-    ),
-
-  // 草稿区（建课链 D）
-  listDrafts: () => jsonFetch<DraftInfo[]>("/api/drafts"),
-  getDraft: (slug: string) =>
-    jsonFetch<DraftDetail>(`/api/drafts/${encodeURIComponent(slug)}`),
-  deleteDraft: (slug: string) =>
-    jsonFetch<{ ok: boolean }>(`/api/drafts/${encodeURIComponent(slug)}`, {
-      method: "DELETE",
-    }),
-  addDraftMaterial: (slug: string, title: string, text: string) =>
-    jsonFetch<{ ok: boolean; path: string }>(
-      `/api/drafts/${encodeURIComponent(slug)}/materials`,
-      { method: "POST", body: JSON.stringify({ title, text }) },
-    ),
-  draftFileUrl: (slug: string, relativePath: string) =>
-    `/api/drafts/${encodeURIComponent(slug)}/files/${relativePath
-      .split("/")
-      .filter(Boolean)
-      .map((part) => encodeURIComponent(part))
-      .join("/")}`,
-
-  // 落点确认：带上会话 id，后端据此把 promote 出来的科目关联回该会话
-  promoteDraft: (slug: string, sessionId?: string | null, target?: string) =>
-    jsonFetch<{ ok: boolean; subject_dir: string }>(
-      `/api/drafts/${encodeURIComponent(slug)}/promote`,
-      {
-        method: "POST",
-        body: JSON.stringify({ target: target ?? null, session_id: sessionId ?? null }),
-      },
-    ),
 };
 
 export interface StreamHandlers {
@@ -820,7 +756,6 @@ export interface StreamHandlers {
   /** 思维链增量（网关 reasoning_content / anthropic thinking_delta） */
   onReasoning?: (piece: string) => void;
   onNotice?: (message: string) => void;
-  onConfirm?: (payload: { slug: string; name: string }) => void;
   /** 工具化运行时（K0）：模型发起一次工具调用 */
   onToolCall?: (payload: { id: string; name: string; arguments: string }) => void;
   /**
@@ -850,29 +785,6 @@ export interface StreamHandlers {
    * 本轮错误：新后端下发结构化 ErrorInfo，旧后端/旧调用点仍可能是字符串。
    * 前端统一用 `normalizeError` 收编，调用方按 ErrorInfo 处理。
    */
-  onError?: (error: ErrorInfo | string) => void;
-}
-
-/** 编排进度快照（后端 ProgressReporter 每几秒发一次）：用来证明"确实在工作" */
-export interface OrchestrationProgress {
-  stage: string;
-  round: number;
-  elapsed_s: number;
-  reasoning_chars: number;
-  text_chars?: number;
-  tool_calls: number;
-  last_tool?: string;
-}
-
-/** 编排 SSE 的事件处理（production 路由：stage/retry/progress/handoff/done/error）。 */
-export interface OrchestrationHandlers {
-  onSession?: (sessionId: string) => void;
-  onStage?: (payload: { stage: string; status: string; artifacts?: string[]; problems?: TicketProblem[] }) => void;
-  /** 周期性进度（第几轮 / 已等待多久 / 工具次数）：编排卡据此显示"在干活" */
-  onProgress?: (payload: OrchestrationProgress) => void;
-  onRetry?: (payload: { round: number; owners: string[]; reason?: string }) => void;
-  onHandoff?: (payload: { ticket: InspectionTicket }) => void;
-  onDone?: (payload: { message?: string; slug?: string; stage?: string; artifacts?: string[] }) => void;
   onError?: (error: ErrorInfo | string) => void;
 }
 
@@ -978,7 +890,6 @@ export async function streamChat(
         payload as unknown as { id: string; task: ProductionTask },
       );
     else if (event === "usage") handlers.onUsage?.(payload.usage as Usage);
-    else if (event === "confirm") handlers.onConfirm?.(payload as never);
     else if (event === "done") {
       settled = true;
       handlers.onDone?.(payload.session_id as string);
@@ -1029,90 +940,4 @@ async function consumeSSE(
       sink(event, JSON.parse(data));
     }
   }
-}
-
-/** 编排端点通用客户端：产课 / 建课 / 工单重试与复检（POST SSE）。 */
-export async function streamOrchestration(
-  url: string,
-  body: Record<string, unknown>,
-  handlers: OrchestrationHandlers,
-  signal?: AbortSignal,
-): Promise<void> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok) {
-    handlers.onError?.((await parseErrorResponse(res)).error);
-    return;
-  }
-  await consumeSSE(res, (event, payload) => {
-    if (event === "session") handlers.onSession?.(payload.session_id as string);
-    else if (event === "stage") handlers.onStage?.(payload as never);
-    else if (event === "progress") handlers.onProgress?.(payload as never);
-    else if (event === "retry") handlers.onRetry?.(payload as never);
-    else if (event === "handoff") handlers.onHandoff?.(payload as never);
-    else if (event === "done") handlers.onDone?.(payload);
-    else if (event === "error") handlers.onError?.(coerceSseError(payload));
-    // finished / confirm 在编排流里忽略（confirm 仅 chat 流使用；progress 高频、不持久化）
-  });
-}
-
-/** 产课（C 链）：为节点跑「讲解→出题→渲染→检查→打回」。 */
-export function produceNode(
-  slug: string,
-  nodeId: string,
-  handlers: OrchestrationHandlers,
-  sessionId?: string | null,
-  workspace?: WorkspaceParam,
-): Promise<void> {
-  return streamOrchestration(
-    withWorkspace(`/api/courses/${encodeURIComponent(slug)}/nodes/${encodeURIComponent(nodeId)}/produce`, workspace),
-    { session_id: sessionId ?? null },
-    handlers,
-  );
-}
-
-/** 建课编排（D 链）：草稿上跑「大纲+采图并行 → 门禁 → 落盘」。 */
-export function buildDraft(
-  slug: string,
-  handlers: OrchestrationHandlers,
-  sessionId?: string | null,
-  signal?: AbortSignal,
-): Promise<void> {
-  return streamOrchestration(
-    `/api/drafts/${encodeURIComponent(slug)}/build`,
-    { session_id: sessionId ?? null },
-    handlers,
-    signal,
-  );
-}
-
-/** 工单重试（按归属重派，附报错原文与可选补充说明）。 */
-export function retryTicket(
-  id: string,
-  handlers: OrchestrationHandlers,
-  options: { hint?: string; sessionId?: string | null; workspace?: WorkspaceParam } = {},
-): Promise<void> {
-  return streamOrchestration(
-    withWorkspace(`/api/tickets/${encodeURIComponent(id)}/retry`, options.workspace),
-    { hint: options.hint ?? null, session_id: options.sessionId ?? null },
-    handlers,
-  );
-}
-
-/** 工单复检（外部改完文件后只重跑渲染+检查）。 */
-export function recheckTicket(
-  id: string,
-  handlers: OrchestrationHandlers,
-  sessionId?: string | null,
-  workspace?: WorkspaceParam,
-): Promise<void> {
-  return streamOrchestration(
-    withWorkspace(`/api/tickets/${encodeURIComponent(id)}/recheck`, workspace),
-    { session_id: sessionId ?? null },
-    handlers,
-  );
 }

@@ -300,8 +300,11 @@ export interface CourseDetail {
     searched_on: string;
     sources: Array<{title: string; url: string}>;
     environment: {tool: string; compatibility: string; verification: string} | null;
+    research_summary?: string;
+    evidence_chunks?: Array<{text: string; url: string; content_hash: string}>;
   } | null;
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  design?: import("./learning").CourseDesign | null;
 }
 
 export interface SubjectSummary {
@@ -409,6 +412,25 @@ export interface TestConnectionResponse {
   ok: boolean;
   latency_ms: number;
   sample: string;
+  cached?: boolean;
+  profile?: {
+    family: string;
+    display_name: string;
+    source: string;
+    matched_by: string;
+    api_format: string;
+    context_window: number | null;
+    max_output_tokens: number | null;
+    reasoning_variants: string[];
+    supports_reasoning: boolean;
+    supports_json_mode: boolean;
+    supports_tools: boolean;
+    reasoning_transport: string;
+    output_token_parameter: string;
+    extra_body_defaults?: Record<string, unknown>;
+    probed_at?: number | null;
+    field_sources?: Record<string, string>;
+  };
 }
 
 export type MisconceptionImportance = "low" | "medium" | "high";
@@ -440,7 +462,7 @@ export type MisconceptionPatch = Partial<MisconceptionPayload>;
 
 export interface HealthInfo {
   status: string;
-  engine: "node" | "python";
+  engine: "lore" | "cache";
   yaml_hygiene?: { checked: number; needs_migration: number; sample?: string[]; hint?: string };
 }
 
@@ -467,8 +489,38 @@ export interface LessonInfo {
 export type LessonReading = {
   markdown: string;
   version: string;
-  exercises: {id: string; anchor: string; q: string; opts?: string[]; ans?: number; why?: string; answer?: string; criteria?: string}[];
+  practice_version: string;
+  signal: LessonSignal;
+  concepts?: string[];
+  prerequisites?: string[];
+  task?: string;
+  exercises: {
+    id: string;
+    anchor: string;
+    q: string;
+    kind?: string;
+    opts?: string[];
+    ans?: number;
+    why?: string;
+    answer?: string;
+    criteria?: string;
+    expected_output?: string;
+    tier?: string;
+    hint?: string;
+    sample_code?: string;
+    预测?: string;
+    比对?: string;
+    交付物?: string;
+    证据?: string;
+  }[];
 };
+
+export interface LessonSignal {
+  mode: "start" | "apply" | "challenge" | "review";
+  attempts: Record<string, {first: boolean; tries: number; correct: boolean}>;
+  weak: string[];
+  independent: number;
+}
 
 export type LessonMaterials = LessonInfo & {
   course_title: string;
@@ -579,7 +631,7 @@ export interface ExportResult {
 
 export interface WorkspaceInfo {
   path: string;
-  /** 来源说明文案，如「环境变量 STUDYMATE_WORKSPACE」「默认（~/Lore，上游未配置）」 */
+  /** 来源说明文案，如「环境变量 LORE_WORKSPACE」「默认（~/Lore，上游未配置）」 */
   source: string;
   exists: boolean;
   subjects_dir: string;
@@ -627,68 +679,4 @@ export interface GenerateCoursePayload {
 export interface GenerateCourseResponse {
   summary: SubjectSummary;
   curriculum: { nodes: GraphNode[]; edges: GraphEdge[] };
-}
-
-/** 编排事件的持久化载荷（与后端 production 路由的 SSE 事件对应） */
-export interface TicketProblem {
-  owner: string;
-  path: string;
-  line: string;
-  message: string;
-}
-
-export type TicketStatus = "待处理" | "重试中" | "已解决" | "已放弃";
-
-/**
- * 工单归属判定（与后端 `tickets.ticket_ownership` 同一口径）：
- * - owned / legacy_draft：可安全定位到某工作区（或全局草稿区）；
- * - other：明确属于别的工作区（该 scope 下应 404）；
- * - ambiguous：缺 workspace 记录、无法证实归属，写入前必须由用户显式确认；
- * - legacy_default：**历史值，后端已不再产出**；仅为兼容旧快照保留在联合类型里。
- *   绝不能据此把缺归属的旧单回落/认领到默认工作区——缺 workspace 一律走确认流程。
- */
-export type TicketOwnership = "owned" | "other" | "legacy_draft" | "legacy_default" | "ambiguous";
-
-export interface InspectionTicket {
-  id: string;
-  kind: "produce" | "build";
-  slug: string;
-  node_id: string | null;
-  base_label: string;
-  problems: TicketProblem[];
-  artifacts: string[];
-  retries: number;
-  status: TicketStatus;
-  created_at: number;
-  updated_at: number;
-  /**
-   * 工单记录的真实归属工作区（绝对路径）。缺失表示旧单归属未知（ambiguous），
-   * 必须走「确认归属」流程，**绝不能回落默认工作区自动认领**。
-   */
-  workspace?: string | null;
-  /**
-   * 归属模糊的旧单标志（后端对无法证实归属的旧单置 true）。
-   * 为 true 时详情需展示「需要确认工作区」，确认前禁止一切会改产物的操作。
-   */
-  workspace_ambiguous?: boolean;
-  /** 服务端归属判定（后端 list/detail 均回传；owned/other/legacy_draft/ambiguous） */
-  ownership?: TicketOwnership | null;
-}
-
-export interface TicketDetail extends InspectionTicket {
-  groups: Record<string, TicketProblem[]>;
-  /** 归属模糊的旧单没有可安全指向的产物目录，服务端返回 null（不得拿请求工作区猜） */
-  base_dir: string | null;
-}
-
-export interface DraftInfo {
-  slug: string;
-  name: string;
-  goal: string;
-}
-
-export interface DraftDetail {
-  draft: DraftInfo & Record<string, unknown>;
-  curriculum: { nodes: GraphNode[]; edges: GraphEdge[] };
-  materials: string[];
 }

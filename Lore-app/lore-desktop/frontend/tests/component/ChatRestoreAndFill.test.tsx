@@ -36,10 +36,7 @@ vi.mock("@/lib/workspace", async () => {
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/api")>(),
   api,
-  buildDraft: vi.fn(),
   streamChat,
-  recheckTicket: vi.fn(),
-  retryTicket: vi.fn(),
 }));
 
 function setWorkspace(over: Record<string, unknown>) {

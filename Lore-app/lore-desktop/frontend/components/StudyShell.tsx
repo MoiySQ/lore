@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import {useRef, useState} from "react";
-import {ArrowLeft, BookOpen, ClipboardList, List, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, X} from "lucide-react";
+import {ArrowLeft, BookOpen, Check, ClipboardList, List, Maximize2, Minimize2, PanelLeftClose, PanelLeftOpen, X} from "lucide-react";
 import {courseURL, lessonURL, practiceURL, readingURL, type LessonTarget} from "@/lib/courseRoutes";
 import type {GraphNode, PracticeResume} from "@/lib/types";
 import {LessonView} from "./LessonView";
@@ -21,7 +21,9 @@ export function CourseOutline({nodes, target, reading = false, onNavigate, drawe
         aria-current={node.id === target.id ? "step" : undefined}
         href={reading ? lessonURL({...target, id: node.id}) : courseURL(target.slug, target.workspace, node.id)}
         scroll={false} onClick={onNavigate} className="outline-entry">
-        <span className="outline-index">{node.index}</span>
+        <span className="outline-index" data-completed={node.status === "已学完"}>
+          {node.status === "已学完" ? <><Check size={15} aria-hidden="true"/><span className="sr-only">{node.index}</span></> : node.index}
+        </span>
         <span className="min-w-0"><span className="block break-words text-sm font-medium">{node.title}</span>
           <span className="mt-0.5 block text-xs opacity-75">{node.kind} · {node.status}</span>
         </span>
@@ -58,7 +60,9 @@ export function StudyShell({target, nodes, total, section, anchor, resume, onPro
         <ArrowLeft size={17} aria-hidden="true"/><span className="sr-only">返回课程</span>
       </Link>
       <h1 title={target.title}>{target.title}</h1>
-      <span className="study-progress" aria-label={`已完成 ${completed} 节，共 ${total} 节`}>{completed}/{total}</span>
+      <span className="study-progress" aria-label={`已完成 ${completed} 节，共 ${total} 节`}>
+        {total > 0 && <progress aria-hidden="true" value={completed} max={total} className="course-progress"/>}{completed}/{total}
+      </span>
       <button className="study-command study-directory-trigger" ref={directoryButton} type="button" aria-haspopup="dialog"
         onClick={() => directory.current?.showModal()} title="课时目录"><List size={18} aria-hidden="true"/><span className="sr-only">课时目录</span></button>
       <button className="study-command study-directory-toggle" type="button" aria-controls="study-outline"
@@ -83,6 +87,7 @@ export function StudyShell({target, nodes, total, section, anchor, resume, onPro
     </header>
     <div className="study-layout">
       <nav id="study-outline" className="study-outline" aria-label="课时目录">
+        <p className="outline-title">课时目录<span>{nodes.length} 节</span></p>
         <CourseOutline nodes={nodes} target={target} reading/>
       </nav>
       <section className="study-reader" aria-label="课程原文">

@@ -8,11 +8,14 @@ const BACKEND_ORIGIN = process.env.BACKEND_ORIGIN || `http://127.0.0.1:${BACKEND
 // distDir 而触发启动锁冲突。未设置时保持默认 .next，生产与手动启动行为完全不变。
 // Next 会把该目录写进 next-env.d.ts 的类型导入；不同 distDir 是互不相交的根，
 // 不会与 .next/types 串类型文件。
-const DIST_DIR = process.env.STUDYMATE_NEXT_DIST || ".next";
+const DIST_DIR = process.env.LORE_NEXT_DIST || ".next";
 
 const nextConfig = {
   distDir: DIST_DIR,
-  ...(process.env.STUDYMATE_STANDALONE === "1" ? {
+  // 本地桌面验证会同时使用 localhost 与 127.0.0.1 访问开发服务。
+  // 允许回环来源，避免 Next dev 资源被跨源策略拦截，导致客户端水合停在服务端首帧。
+  allowedDevOrigins: ["localhost", "127.0.0.1"],
+  ...(process.env.LORE_STANDALONE === "1" ? {
     output: "standalone",
     cacheMaxMemorySize: 0,
     // Release builds only validate their own routes, not route files from an E2E dev server.

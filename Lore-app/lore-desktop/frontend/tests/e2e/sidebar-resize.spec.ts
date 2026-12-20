@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 420;
 const DEFAULT_WIDTH = 240;
-const WIDTH_KEY = "studymate-sidebar-width";
+const WIDTH_KEY = "lore-sidebar-width";
 const HANDLE_NAME = "调整侧边栏宽度";
 
 // 左栏是页面上唯一的 <aside>（右栏 RightRail 用 div[role=complementary]），
@@ -26,8 +26,8 @@ async function dragHandleBy(page: Page, dx: number): Promise<void> {
 
 test("sidebar can be resized by dragging and keeps the width across reloads", async ({ page }) => {
   await page.goto("/chat");
-  // 问候语由客户端 effect 写入，确认水合完成后再测宽度
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  // 等待兼容运行时就绪，确认水合完成后再测宽度
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   expect(Math.round((await sidebarOf(page).boundingBox())!.width)).toBe(DEFAULT_WIDTH);
 
   // 右栏同样可拖拽，但左栏拖拽不应影响右栏（两者手势各自独立）

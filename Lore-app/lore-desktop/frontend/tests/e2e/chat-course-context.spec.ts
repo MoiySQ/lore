@@ -8,7 +8,7 @@ test("chat with course context binds the subject and keeps it locked", async ({
   request,
 }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   await associateSubject(page, "computer-networks");
   await sendChatMessage(page, "继续学这一节");
@@ -25,7 +25,7 @@ test("chat with course context binds the subject and keeps it locked", async ({
   await expect(page.getByTestId("new-session-association")).toHaveCount(0);
 
   // 切到新会话：关联行回来且复位「不关联」
-  await page.getByTitle("新对话").click();
+  await page.getByTitle("新建会话").click();
   await expect(topBarTitle).toHaveText("新的对话");
   const subjectSelect = page.getByTitle("关联科目", { exact: true });
   await expect(subjectSelect).toHaveValue("");

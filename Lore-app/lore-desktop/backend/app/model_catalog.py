@@ -35,9 +35,9 @@ def endpoint(base_url: str, api_format: str) -> str:
 async def list_models(url: str, api_format: str, api_key: str) -> dict:
     parts = urlsplit(url)
     origin = f"{parts.scheme}://{parts.netloc}"
-    if os.getenv("STUDYMATE_ORIGIN") and not os.getenv("STUDYMATE_DESKTOP_TOKEN"):
+    if os.getenv("LORE_ORIGIN") and not os.getenv("LORE_DESKTOP_TOKEN"):
         allowed = {value.strip().rstrip("/") for value in
-                   os.getenv("STUDYMATE_MODEL_CATALOG_ORIGINS", "").split(",")}
+                   os.getenv("LORE_MODEL_CATALOG_ORIGINS", "").split(",")}
         if origin not in allowed:
             raise CatalogError("此站点未启用该地址的模型拉取，请手动添加模型。")
     anthropic = api_format == "anthropic"

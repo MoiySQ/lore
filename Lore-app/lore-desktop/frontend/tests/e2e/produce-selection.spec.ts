@@ -24,8 +24,8 @@ import { associateSubject } from "./helpers";
  * 独立临时科目（现有 API 建，用完删），不碰共享 computer-networks，避免并发污染。
  */
 
-const NODE1 = "reg-alpha";
-const NODE2 = "reg-beta";
+const NODE1 = "request.1";
+const NODE2 = "request.2";
 const FINAL_TEXT = "已按大纲顺序处理下一节尚未产出的课件，请以工具结果为准。";
 
 let counter = 0;
@@ -37,40 +37,24 @@ function uniqueSlug(): string {
   return `e2e-reg-${Date.now()}-${counter}`;
 }
 
-/** 现有 API 建两节点（均概念）临时科目；第二课 = 第一个未产出节点。 */
-async function createTwoNodeSubject(request: APIRequestContext, slug: string): Promise<void> {
-  const created = await request.post(`${BACKEND_URL}/api/courses`, {
-    data: { name: `产课选择回归 ${slug}`, slug, goal: "验证空参数产课的节点选择" },
+/** 通过新的课程任务链生成两节课的事实图，不再写入旧 curriculum 接口。 */
+async function createTwoNodeSubject(request: APIRequestContext, slug: string): Promise<string> {
+  const jobId = `e2e-${slug}`;
+  const queued = await request.put(`${BACKEND_URL}/api/course-jobs/${jobId}`, {
+    data: { goal: "学习网络原理，共2课", web_search: false },
   });
-  expect(created.ok(), `创建临时科目应成功：${created.status()}`).toBeTruthy();
-  const saved = await request.put(`${BACKEND_URL}/api/courses/${slug}/curriculum`, {
-    data: {
-      nodes: [
-        {
-          id: NODE1,
-          title: "回归第一课",
-          kind: "概念",
-          objective: "为回归建立已产出的第一课",
-          problem: "E2E 记录用节点",
-          prerequisites: [],
-          status: "未开始",
-          mastery: 0,
-        },
-        {
-          id: NODE2,
-          title: "回归第二课",
-          kind: "概念",
-          objective: "验证空参数产课落在第一个未产出节点",
-          problem: "E2E 记录用节点",
-          prerequisites: [NODE1],
-          status: "未开始",
-          mastery: 0,
-        },
-      ],
-      edges: [{ from: NODE1, to: NODE2, reason: "" }],
-    },
-  });
-  expect(saved.ok(), `写入两节点大纲应成功：${saved.status()}`).toBeTruthy();
+  expect(queued.ok(), `课程任务应成功入队：${queued.status()}`).toBeTruthy();
+  let courseSlug = slug;
+  await expect
+    .poll(async () => {
+      const response = await request.get(`${BACKEND_URL}/api/course-jobs`);
+      const job = (await response.json()) as { status?: string; error?: string; course?: { target?: { slug?: string } } };
+      if (job.status === "failed") throw new Error(job.error || "课程任务失败");
+      if (job.course?.target?.slug) courseSlug = job.course.target.slug;
+      return job.status;
+    }, { timeout: 60_000 })
+    .toBe("ready");
+  return courseSlug;
 }
 
 /**
@@ -191,9 +175,9 @@ test("empty-arg produce_lesson picks the first unproduced node, not the focused 
   request,
 }) => {
   test.setTimeout(120_000);
-  const slug = uniqueSlug();
+  let slug = uniqueSlug();
+  slug = await createTwoNodeSubject(request, slug);
   createdSubjects.push(slug);
-  await createTwoNodeSubject(request, slug);
   await produceFirstLesson(request, slug);
   await markFirstLessonStudying(request, slug);
 

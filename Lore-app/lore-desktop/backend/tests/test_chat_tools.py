@@ -69,16 +69,12 @@ def test_subject_bound_chat_offers_action_tools_and_long_budget(client, monkeypa
 
 
 def _seed_node(cs, slug: str, node_id: str = "a.first") -> str:
-    cs.save_curriculum(
-        slug,
-        {
-            "nodes": [
-                {"id": node_id, "title": "第一课", "kind": "概念", "objective": "目标"},
-                {"id": "a.second", "title": "第二课", "kind": "概念", "objective": "目标"},
-            ],
-            "edges": [],
-        },
-    )
+    from conftest import seed_course_facts
+
+    seed_course_facts(cs, slug, [
+        {"id": node_id, "title": "第一课", "kind": "概念", "objective": "目标"},
+        {"id": "a.second", "title": "第二课", "kind": "概念", "objective": "目标"},
+    ])
     return node_id
 
 
@@ -231,24 +227,27 @@ def _marker(payload: dict) -> str:
 
 
 def test_interview_last_marker_wins(client, monkeypatch):
-    from app import draft, storage
+    from app import course_jobs, storage
     from app.routers.chat import _handle_interview_result
 
     session_id = storage.create_session("盘问")["id"]
     seen: dict = {}
 
-    def fake_create_draft(name, slug=None, goal="", interview=None):
-        seen["name"] = name
-        return "second-slug"
+    def fake_enqueue(job_id, request):
+        seen["name"] = "Second"
+        seen["goal"] = request.goal
+        return {"id": str(job_id)}
 
-    monkeypatch.setattr(draft, "create_draft", fake_create_draft)
+    monkeypatch.setattr(course_jobs, "_enqueue", fake_enqueue)
+    monkeypatch.setattr(course_jobs, "wake_workers", lambda: None)
     first = {"name": "First", "purpose": "入门", "level": "能上手", "background": "零基础"}
     second = {"name": "Second", "purpose": "进阶", "level": "能独立", "background": "有基础"}
     reply = "先给一版结论。" + _marker(first) + "\n更正：" + _marker(second)
 
     confirm = _handle_interview_result(session_id, reply)
-    assert confirm == {"slug": "second-slug", "name": "Second"}
+    assert confirm and confirm["name"] == "Second" and confirm["job_id"]
     assert seen["name"] == "Second"
+    assert seen["goal"] == "进阶"
 
 
 def test_interview_unparseable_marker_echoes_raw_text(client):
@@ -290,8 +289,8 @@ def test_interview_hint_only_on_conclusion_shape_and_once(client):
 # ---------- start_course_interview（建课切换工具，2026-10-05 拍板③） ----------
 
 
-def test_start_course_interview_switches_mode_and_closes_same_turn(client):
-    """普通会话经工具切建课模式，同一轮的收口标记也要被解析出「确认建课」卡。"""
+def test_start_course_interview_guides_to_course_studio(client):
+    """普通会话经工具转入新的 AI 开课工作台，不再切换旧 interview 草稿模式。"""
     import re
 
     from app import storage
@@ -306,13 +305,9 @@ def test_start_course_interview_switches_mode_and_closes_same_turn(client):
     session_id = match.group(1)
 
     session = storage.require_session(session_id)
-    # 工具已把会话切进建课模式
-    assert session["mode"] == "interview"
-    # 同轮收口：草稿建立 + 确认卡落库 + 标记从正文剥掉
+    assert session["mode"] == "chat"
     kinds = [m.get("kind") for m in session["messages"]]
-    assert "build_confirm" in kinds
-    assistant_text = next(m["content"] for m in session["messages"] if m["role"] == "assistant")
-    assert "<!--INTERVIEW_RESULT-->" not in assistant_text
+    assert "build_confirm" not in kinds
 
 
 def test_start_course_interview_offered_without_subject(client, monkeypatch):
@@ -332,7 +327,7 @@ def test_start_course_interview_offered_without_subject(client, monkeypatch):
     assert "start_course_interview" in captured[0]
 
 
-def test_start_course_interview_refuses_subject_bound_session(client, new_subject):
+def test_start_course_interview_is_available_from_subject_bound_session(client, new_subject):
     from app import storage
     from app.tools import ToolContext, execute
 
@@ -342,30 +337,25 @@ def test_start_course_interview_refuses_subject_bound_session(client, new_subjec
     ctx = ToolContext(state={"session_id": session_id})
 
     result = asyncio.run(execute("start_course_interview", {}, ctx))
-    assert result["is_error"] is True
-    assert "已关联科目" in result["content"]
-    # 模式保持 chat：失败的工具调用不得产生副作用
+    assert result["is_error"] is False
+    assert "AI 开课" in result["content"]
     assert str(storage.require_session(session_id).get("mode") or "chat") == "chat"
 
 
 # ---------- 新增工具：get_course_outline / read_misconceptions / list_learning_records / call_subagent ----------
 
 
-def test_get_course_outline_returns_nodes_and_recommendation(client, new_subject):
+def test_get_course_outline_returns_nodes_and_recommendation(client, new_subject, cs):
     from app import curriculum_store as cs
     from app.tools import ToolContext, execute
 
     slug, _ = new_subject
-    cs.save_curriculum(
-        slug,
-        {
-            "nodes": [
-                {"id": "n1", "title": "第一课", "kind": "概念", "objective": "掌握基础"},
-                {"id": "n2", "title": "第二课", "kind": "实操", "objective": "动手实验"},
-            ],
-            "edges": [],
-        },
-    )
+    from conftest import seed_course_facts
+
+    seed_course_facts(cs, slug, [
+        {"id": "n1", "title": "第一课", "kind": "概念", "objective": "掌握基础"},
+        {"id": "n2", "title": "第二课", "kind": "实操", "objective": "动手实验"},
+    ])
     cs.save_progress(
         slug,
         {
@@ -476,8 +466,8 @@ def test_call_subagent_in_fixture_mode(client):
 
 
 def test_generate_course_uses_unified_gate(client, monkeypatch):
-    """验证 /api/courses/generate 接入统一的 build.run_curriculum_gate 门禁。"""
-    from app import build as build_svc
+    """验证 /api/courses/generate 接入课程编译门禁。"""
+    from app import course_gates as build_svc
 
     gate_called = []
     original_gate = build_svc.run_curriculum_gate
@@ -499,11 +489,11 @@ def test_generate_course_uses_unified_gate(client, monkeypatch):
     assert r.status_code == 422
     assert len(gate_called) == 1
     data = r.json()
-    assert "门禁模拟拦截：缺少实操节点" in data["problems"][0]
+    assert "门禁模拟拦截：缺少实操节点" in data["detail"]
 
 
 
-def test_start_course_interview_idempotent_when_already_interview(client):
+def test_start_course_interview_from_legacy_mode_returns_studio_guidance(client):
     from app import storage
     from app.tools import ToolContext, execute
 
@@ -513,4 +503,4 @@ def test_start_course_interview_idempotent_when_already_interview(client):
 
     result = asyncio.run(execute("start_course_interview", {}, ctx))
     assert result["is_error"] is False
-    assert "已是建课会话" in result["content"]
+    assert "AI 开课" in result["content"]

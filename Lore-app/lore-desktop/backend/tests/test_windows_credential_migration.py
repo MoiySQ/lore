@@ -17,7 +17,7 @@ def fake_vault(monkeypatch, tmp_path):
     monkeypatch.setattr(windows_credentials, "delete", lambda ref: values.pop(ref, None))
 
     def write(key):
-        reference = "StudyMate/model/" + f"{len(values) + 1:032x}"
+        reference = "Lore/model/" + f"{len(values) + 1:032x}"
         values[reference] = key
         return reference
 

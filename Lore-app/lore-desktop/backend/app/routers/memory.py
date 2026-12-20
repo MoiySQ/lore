@@ -11,7 +11,8 @@ from .. import prompts
 from .. import storage
 from .. import workspace_ctx
 from ..common import optional_workspace, require_provider
-from ..llm import chat_once, extract_json
+from ..llm import extract_json
+from ..model_calling import generate_json
 from .courses import bound_workspace
 from .records import _format_messages
 
@@ -80,14 +81,14 @@ async def _suggest_updates(session: dict[str, Any]) -> dict[str, Any]:
         "没有值得记的就输出 {\"entries\": []}，不要输出其他文字。",
     ]
     try:
-        raw = await chat_once(
+        raw = await generate_json(
             provider,
             [
                 {"role": "system", "content": SUGGEST_SYSTEM_PROMPT},
                 *([{"role": "system", "content": skill_text}] if skill_text else []),
                 {"role": "user", "content": "\n".join(user_lines)},
             ],
-            json_mode=True,
+            role="memory",
             fixture_kind="memory_suggest",
         )
     except Exception as exc:  # noqa: BLE001 - 上游错误统一转 502，不落盘

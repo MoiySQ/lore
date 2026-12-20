@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
 export function proxy(request: NextRequest) {
-  const expected = process.env.STUDYMATE_DESKTOP_TOKEN;
+  const expected = process.env.LORE_DESKTOP_TOKEN;
   if (!expected) return NextResponse.next();
   const supplied = Buffer.from(request.headers.get("x-lore-desktop") ?? "");
   const secret = Buffer.from(expected);

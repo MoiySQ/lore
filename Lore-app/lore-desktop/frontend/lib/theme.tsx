@@ -5,8 +5,14 @@ import {createContext, useContext, useEffect, useState, type ReactNode} from "re
 type Theme = "light" | "dark";
 type ThemeMode = Theme | "system";
 type Palette = "blue" | "green";
-const themeKey = "studymate-theme";
-const paletteKey = "studymate-palette";
+type ReadingSize = "small" | "normal" | "large";
+type ReadingWidth = "normal" | "wide";
+type Density = "comfortable" | "compact";
+type DisplayPreferences = {readingSize: ReadingSize; readingWidth: ReadingWidth; density: Density};
+const displayDefaults: DisplayPreferences = {readingSize: "normal", readingWidth: "normal", density: "comfortable"};
+const displayKey = "lore-display";
+const themeKey = "lore-theme";
+const paletteKey = "lore-palette";
 
 function readPreference(key: string) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -19,13 +25,16 @@ function writePreference(key: string, value: string) {
 const ThemeContext = createContext<{
   mode: ThemeMode; theme: Theme; palette: Palette;
   applyMode: (mode: ThemeMode) => void; applyPalette: (palette: Palette) => void;
-}>({mode: "system", theme: "light", palette: "blue", applyMode: () => {}, applyPalette: () => {}});
+  display: DisplayPreferences; applyDisplay: (preferences: Partial<DisplayPreferences>) => void;
+}>({mode: "system", theme: "light", palette: "blue", applyMode: () => {}, applyPalette: () => {},
+  display: displayDefaults, applyDisplay: () => {}});
 
 export const useTheme = () => useContext(ThemeContext);
 
 export function ThemeProvider({children}: {children: ReactNode}) {
   const [preferences, setPreferences] = useState<{mode: ThemeMode; palette: Palette}>();
   const [theme, setTheme] = useState<Theme>("light");
+  const [display, setDisplay] = useState<DisplayPreferences>(displayDefaults);
 
   useEffect(() => {
     const stored = readPreference(themeKey);
@@ -33,6 +42,14 @@ export function ThemeProvider({children}: {children: ReactNode}) {
       mode: stored === "dark" || stored === "light" ? stored : "system",
       palette: readPreference(paletteKey) === "green" ? "green" : "blue",
     });
+    try {
+      const saved = JSON.parse(readPreference(displayKey) ?? "{}");
+      setDisplay({
+        readingSize: saved.readingSize === "small" || saved.readingSize === "large" ? saved.readingSize : "normal",
+        readingWidth: saved.readingWidth === "wide" ? "wide" : "normal",
+        density: saved.density === "compact" ? "compact" : "comfortable",
+      });
+    } catch { /* Use the default display. */ }
   }, []);
 
   const mode = preferences?.mode;
@@ -53,6 +70,15 @@ export function ThemeProvider({children}: {children: ReactNode}) {
   useEffect(() => {
     if (palette) document.documentElement.dataset.palette = palette;
   }, [palette]);
+  useEffect(() => {
+    Object.assign(document.documentElement.dataset, display);
+  }, [display]);
+
+  function applyDisplay(next: Partial<DisplayPreferences>) {
+    const updated = {...display, ...next};
+    setDisplay(updated);
+    writePreference(displayKey, JSON.stringify(updated));
+  }
 
   function applyMode(next: ThemeMode) {
     writePreference(themeKey, next);
@@ -63,7 +89,7 @@ export function ThemeProvider({children}: {children: ReactNode}) {
     setPreferences(current => ({mode: current?.mode ?? "system", palette: next}));
   }
 
-  return <ThemeContext.Provider value={{mode: mode ?? "system", theme, palette: palette ?? "blue", applyMode, applyPalette}}>
+  return <ThemeContext.Provider value={{mode: mode ?? "system", theme, palette: palette ?? "blue", applyMode, applyPalette, display, applyDisplay}}>
     {children}
   </ThemeContext.Provider>;
 }

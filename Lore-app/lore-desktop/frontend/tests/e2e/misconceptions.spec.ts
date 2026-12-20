@@ -8,7 +8,7 @@ import { subjectDir } from "./constants";
 const TOPIC = "E2E 临时概念：三次握手的次数";
 
 const card = (page: Page, topic: string) =>
-  page.locator("div.group.rounded-xl", { hasText: topic });
+  page.getByRole("article", { name: topic, exact: true });
 
 async function createEntry(
   page: Page,

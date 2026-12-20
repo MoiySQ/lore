@@ -12,7 +12,7 @@ const NO_SUBJECT_QUESTION = "没有关联科目时也能记入概念本吗？";
 
 test("save an assistant reply into the misconception notebook", async ({ page }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   await associateSubject(page, "computer-networks");
   await sendChatMessage(page, QUESTION);
 
@@ -36,7 +36,7 @@ test("save an assistant reply into the misconception notebook", async ({ page })
   await page.getByRole("button", { name: "保存", exact: true }).click();
 
   // 用唯一的 question 文本锁定新卡片；主题文本会与其它卡片的节点徽标撞车
-  const card = page.locator("div.group.rounded-xl", { hasText: QUESTION });
+  const card = page.getByRole("article").filter({ hasText: QUESTION });
   await expect(card).toBeVisible();
 
   const progress = fs.readFileSync(
@@ -55,7 +55,7 @@ test("save an assistant reply into the misconception notebook", async ({ page })
 // adverse：聊天未关联科目时 draft.subject 为空，旧实现点保存毫无反应
 test("record a misconception when the chat has no associated subject", async ({ page }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   await sendChatMessage(page, NO_SUBJECT_QUESTION);
 
   const saveButton = page.getByTitle("记入概念本");
@@ -81,7 +81,7 @@ test("record a misconception when the chat has no associated subject", async ({ 
   await dialog.getByRole("button", { name: "保存", exact: true }).click();
 
   // 用唯一的 question 文本锁定新卡片；主题预填为「学习笔记」，文本不唯一
-  const card = page.locator("div.group.rounded-xl", { hasText: NO_SUBJECT_QUESTION });
+  const card = page.getByRole("article").filter({ hasText: NO_SUBJECT_QUESTION });
   await expect(card).toBeVisible();
 
   const notebook = fs.readFileSync(

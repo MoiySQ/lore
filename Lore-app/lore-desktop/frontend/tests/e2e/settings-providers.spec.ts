@@ -95,7 +95,7 @@ test("testing a model without an api key reports the error", async ({ page }) =>
   await page.getByLabel("Base URL").fill("http://10.255.255.1:9/v1");
   await page.getByTitle("测试 deepseek-ai/DeepSeek-V3").click();
 
-  await expect(page.getByText("缺少 API Key")).toBeVisible();
+  await expect(page.getByText("接口地址或格式已更改，请输入该接口的 API Key。")).toBeVisible();
 });
 
 test("a model test surfaces an upstream failure for an unreachable address", async ({ page }) => {
@@ -117,12 +117,12 @@ test("a model test surfaces an upstream failure for an unreachable address", asy
   await expect(page.getByText("连接成功")).toHaveCount(0);
 });
 
-test("a stored api key is backfilled into the input and drives the connection test", async ({
+test("a masked credential drives the connection test without revealing its value", async ({
   page,
 }) => {
   await page.goto("/settings/providers");
 
-  // fixture 里只有 DeepSeek 存了 Key：选中后输入框应回填真实 Key，而不是掩码占位
+  // 切换可见性也不能把已保存的密钥带回浏览器。
   await page.getByRole("button", { name: /DeepSeek/ }).click();
   const keyInput = page.getByLabel(/API Key/);
   await expect(keyInput).toHaveAttribute("type", "password");
@@ -132,10 +132,11 @@ test("a stored api key is backfilled into the input and drives the connection te
   // 眼睛切换明文 / 掩码
   await page.getByTitle("显示密钥").click();
   await expect(keyInput).toHaveAttribute("type", "text");
+  await expect(keyInput).toHaveValue("********");
   await page.getByTitle("隐藏密钥").click();
   await expect(keyInput).toHaveAttribute("type", "password");
 
-  // 回填的 Key 参与模型连接测试（fixture 模式不外呼上游）
+  // 由后端解析凭据引用。
   await page.getByTitle("测试 deepseek-chat").click();
   await expect(page.getByText(/连接成功 · \d+ ms/)).toBeVisible();
   await expect(page.getByText("缺少 API Key")).toHaveCount(0);

@@ -7,7 +7,7 @@ try {
     cwd: root,
     detached: true,
     stdio: "ignore",
-    env: {...process.env, STUDYMATE_SOURCE_ROOT: root, STUDYMATE_NODE_EXE: process.execPath},
+    env: {...process.env, LORE_SOURCE_ROOT: root, LORE_NODE_EXE: process.execPath},
   });
   app.once("error", error => { console.error(error); process.exitCode = 1; });
   app.unref();

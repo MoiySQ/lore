@@ -1,12 +1,12 @@
 "use client";
 
-import { courseURL } from "@/lib/courseRoutes";
-
-import { useEffect, useState } from "react";
+import { COURSE_CREATE_URL, COURSE_TASK_URL, courseURL } from "@/lib/courseRoutes";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import * as Toggle from "@radix-ui/react-toggle-group";
-import { ArrowRight, BookOpen, Loader2, WandSparkles } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowUp, BookOpen, ChartNoAxesCombined, Check, ClipboardList, CodeXml, Languages, Loader2, RotateCw, Sparkles, WandSparkles, SlidersHorizontal, Activity, MessageCircle, Globe } from "lucide-react";
 import { lessonURL } from "@/lib/learning";
+import { ContractDetails, CourseDesignDetails, DomainDetails } from "./CourseDesignDetails";
 import { Action, ActionLink, LearningError } from "./LearningUI";
 import { useStudio } from "./CourseStudio";
 import { useWorkspace } from "@/lib/workspace";
@@ -15,30 +15,26 @@ import { effectiveActiveOf, modelVariant } from "./ModelSelector";
 import type { ActiveProvider, AppSettings } from "@/lib/types";
 
 const topics = [
-  {name: "Python 自动化", goal: "用 Python 批量整理电脑里的文件"},
-  {name: "数据分析", goal: "用表格把销售数据做成可读的图表"},
-  {name: "旅行英语", goal: "用英语独立完成问路、点餐和入住"},
-  {name: "AI 帮我选", goal: "请你选一门适合新手、能解决日常问题的实用短课"},
+  {icon: CodeXml, name: "Python 自动化", goal: "用 Python 批量整理电脑里的文件"},
+  {icon: ChartNoAxesCombined, name: "数据分析", goal: "用表格把销售数据做成可读的图表"},
+  {icon: Languages, name: "旅行英语", goal: "用英语独立完成问路、点餐和入住"},
+  {icon: Sparkles, name: "AI 帮我选", goal: "请你选一门适合新手、能解决日常问题的实用短课"},
 ];
 
-const levelHelp: Record<string, string> = {
-  自动判断: "根据目标里写明的经验安排。没提供经验时按入门处理。",
-  零基础: "从环境安装、运行验证和第一个例子开始。适用于第一次接触这门课。",
-  有基础: "先用小任务确认起点，再从应用开始。可在目标里补充会什么、已经装好哪些工具。",
-};
-
 export function GenerateWizard() {
-  const {job, busy, start, reset, retry, cancel, draft, setDraft, persistentJobs} = useStudio();
-  const {setActiveWorkspace} = useWorkspace();
-  const {goal, level, webSearch, allLessons} = draft;
+  const {job, busy, retry, draft, setDraft, persistentJobs} = useStudio();
+  const showTask = useSearchParams().get("view") === "task";
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (showTask) navigation.current?.scrollIntoView({block: "nearest"});
+  }, [showTask]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [settingsError, setSettingsError] = useState(false);
   const [retryModel, setRetryModel] = useState<{id?: string; model: ActiveProvider}>();
   const [attempt, setAttempt] = useState(0);
-  const [hydrated, setHydrated] = useState(false);
+  const hydrated = useSyncExternalStore(() => () => {}, () => true, () => false);
 
   useEffect(() => {
-    setHydrated(true);
     const controller = new AbortController();
     api.getSettings(controller.signal).then(settings => {
       if (controller.signal.aborted) return;
@@ -47,7 +43,6 @@ export function GenerateWizard() {
     return () => controller.abort();
   }, [attempt]);
 
-  const course = job?.course;
   const models = (settings?.providers ?? []).filter(provider => provider.enabled !== false && provider.has_key)
     .flatMap(provider => provider.models.filter(model => model.enabled !== false).map(model => ({
       label: `${provider.name} / ${model.display_name || model.name}`,
@@ -69,165 +64,319 @@ export function GenerateWizard() {
       <select value={modelIndex(model)} title={models[modelIndex(model)]?.label} onChange={event => {
         const option = models[Number(event.target.value)];
         if (option) onChange(option.active);
-      }} disabled={!models.length} className="mt-2 block w-full truncate rounded-lg border bg-[var(--surface-subtle)] px-3 py-2 text-sm">
+      }} disabled={!models.length}>
         {modelIndex(model) < 0 && <option value={-1} disabled>{modelPlaceholder}</option>}
         {models.map((option, index) => <option key={`${option.active.provider_id}/${option.active.model}`} value={index}>
           {option.label}
         </option>)}
       </select>
     </label>;
-  const batch = !!job?.all_lessons;
+  const modelNotice = settingsError ? <div role="alert" className="course-notice bg-amber-500/10">
+    <span>暂时无法读取模型状态。</span>
+    <Action tone="subtle" onClick={() => {setSettingsError(false);setAttempt(n => n + 1);}}>重新检查</Action>
+  </div> : settings && !selectedModel ? <div role="status" className="course-notice bg-[var(--surface-subtle)]">
+    <span>连接并启用模型后，即可生成课程。</span>
+    <ActionLink tone="subtle" href="/settings/providers">模型设置</ActionLink>
+  </div> : null;
+  const canRetry = !busy && (job?.status === "failed" || job?.status === "cancelled" ||
+    (!persistentJobs && job?.course && job.error));
+  const taskStatus = busy ? "生成中" : job?.ready ? "已完成" : job?.status === "cancelled" ? "已停止"
+    : job?.error || job?.status === "failed" ? "需处理" : "";
+
+  return <div data-hydrated={hydrated}>
+    <nav ref={navigation} aria-label="AI 开课导航" className="course-studio-nav">
+      <Link href={COURSE_CREATE_URL} aria-current={!showTask ? "page" : undefined}>
+        <WandSparkles size={17} aria-hidden="true"/>课程设计助手
+      </Link>
+      <Link href={COURSE_TASK_URL} aria-current={showTask ? "page" : undefined}>
+        <ClipboardList size={17} aria-hidden="true"/>开课任务
+        {taskStatus && <span aria-hidden="true">{taskStatus}</span>}
+      </Link>
+    </nav>
+    {showTask ? <CourseTask hasModelNotice={!!canRetry && !!modelNotice}>
+      {canRetry && job && <>
+        {modelNotice}
+        <div className="course-retry">
+          {persistentJobs && modelPicker("继续生成的模型", displayModel, model => setRetryModel({id: job.id, model}))}
+          <Action disabled={persistentJobs && modelIndex(displayModel) < 0} onClick={() => void retry(undefined, jobModel)}>
+            <RotateCw size={15} aria-hidden="true"/>
+            {job.kind === "lesson" ? "继续准备课件" : job.all_lessons && job.course ? "继续生成剩余课时"
+              : job.course ? "继续生成第一课" : "继续规划大纲"}
+          </Action>
+        </div>
+      </>}
+    </CourseTask> : <CourseAssistant selectedModel={selectedModel} modelNotice={modelNotice} hydrated={hydrated}
+      modelField={persistentJobs && modelPicker("课程生成模型", selectedModel, model => setDraft(current => ({...current, model})))}/>}
+  </div>;
+}
+
+function CourseTask({children, hasModelNotice}: {children: ReactNode; hasModelNotice: boolean}) {
+  const {job, busy, reset, cancel} = useStudio();
+  const {setActiveWorkspace} = useWorkspace();
+  if (!job) return <section className="course-panel course-task-empty" aria-labelledby="empty-task-title">
+    <ClipboardList aria-hidden="true"/>
+    <h2 id="empty-task-title" className="text-base font-semibold">暂无开课任务</h2>
+    <p className="mt-1 mb-3 text-sm text-secondary">确认课程需求后，可以在这里查看生成进度和课程大纲。</p>
+    <ActionLink href={COURSE_CREATE_URL}><WandSparkles size={16} aria-hidden="true"/>去设计课程</ActionLink>
+  </section>;
+  const {course, metrics} = job;
+  const lessonTitles = new Map(course?.outline?.map(node => [node.id, node.title]));
+  const contract = course?.contract ?? metrics?.contract;
+  const batch = !!job.all_lessons;
   const lessonCount = course?.lessons.length ?? 0;
   const lessonsDone = job?.completed_lessons ?? 0;
-  const phases = job?.kind === "lesson" ? ["讲解与示例", "随堂练习", "交付检查"]
-    : ["课程设计", "首课讲解", "随堂练习", "交付检查"];
-  const completed = job?.ready ? phases.length : Math.min(job?.milestone ?? (course ? 1 : 0), phases.length - 1);
-  const activePhase = job?.status === "running" ? completed : -1;
+  const phases = job.kind === "lesson" ? ["练习与验收任务", "讲解与示例", "交付检查"]
+    : ["课程设计", "练习与验收任务", "讲解与示例", "交付检查"];
+  const completed = job.ready ? phases.length : Math.min(job.milestone ?? (course ? 1 : 0), phases.length - 1);
+  const activePhase = job.status === "running" ? completed : -1;
   const openLesson = () => {
     if (course) setActiveWorkspace(course.target.workspace);
   };
 
-  return <div className="flex w-full min-w-0 flex-1 flex-col" data-hydrated={hydrated}>
-    {job && <section aria-labelledby="course-job-title" className={`rounded-2xl border bg-[var(--surface-card)] p-5 ${busy ? "flex-1" : "mb-5"}`}>
+  return <section aria-labelledby="course-job-title" className="course-panel course-task">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="course-job-title" className="break-words text-lg font-semibold">{course?.name || "开课任务"}</h2>
-          <p role="status" className="mt-1 flex items-center gap-2 text-sm">
-            {busy && <Loader2 size={15} className="animate-spin text-[var(--link)]" aria-hidden="true"/>}
+          <h2 id="course-job-title" className="break-words text-base font-semibold">{course?.name || contract?.subject || (job.kind === "lesson" ? "准备课件" : "生成课程")}</h2>
+          <p role="status" className="mt-1 flex items-center gap-2 text-sm font-medium text-[var(--link)]">
+            {busy && <Loader2 size={15} className="shrink-0 animate-spin text-[var(--link)]" aria-hidden="true"/>}
             {job.stage}
           </p>
-          {job.goal && <p className="mt-2 break-words text-sm opacity-75">{job.goal}{job.level && <span className="ml-2">· {job.level}</span>}</p>}
+          {job.goal && <p className="mt-1 break-words text-sm opacity-75">{job.goal}{job.level && <span className="ml-2">· {job.level}</span>}</p>}
         </div>
         {!busy && <button type="button" onClick={reset}
           className="min-h-9 rounded-lg px-3 text-sm transition-colors hover:bg-[var(--muted)]">收起任务</button>}
       </div>
-      {batch ? <div className="my-4">
+      {batch ? <div className="my-3">
         <p id="course-job-progress-label" className="mb-2 text-sm">
           {lessonCount ? `已完成 ${lessonsDone}/${lessonCount} 节` : "正在设计课程路线"}
         </p>
         <progress className="course-progress" aria-labelledby="course-job-progress-label"
           value={lessonCount ? lessonsDone : undefined} max={lessonCount || 1}/>
-      </div> : <div className="my-4">
+      </div> : <div className="my-3">
         <div className="mb-2 flex justify-between gap-2 text-xs">
           <span id="course-job-progress-label">生成进度</span>
           <span className="tabular-nums">已完成 {completed}/{phases.length} 步</span>
         </div>
         <progress className="course-progress" aria-labelledby="course-job-progress-label" value={completed} max={phases.length}/>
-        <ol className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-flow-col sm:auto-cols-fr">
+        <ol className="course-phases">
           {phases.map((phase, index) => <li key={phase} aria-current={index === activePhase ? "step" : undefined}
-            className={`rounded-lg border px-2 py-2 ${index === activePhase ? "border-brand/40 bg-brand/10 text-[var(--link)]" : ""}`}>
-            <span className="font-medium">{phase}</span>
-            <span className="mt-1 block opacity-75">{index < completed ? "已完成" : index === activePhase ? "进行中" : "待完成"}</span>
+            data-complete={index < completed}>
+            <span aria-hidden="true">{index < completed ? <Check size={14}/> : index + 1}</span>
+            <div>{phase}<span className="sr-only">{index < completed ? "已完成" : index === activePhase ? "进行中" : "待完成"}</span></div>
           </li>)}
         </ol>
       </div>}
-      <LearningError text={job.error}/>
-      {course && <details className="my-4 rounded-xl border px-3 py-2">
+      <LearningError text={job.error} modelSettings={hasModelNotice ? false : undefined}/>
+      {children}
+      <div className="my-3 flex flex-wrap items-center gap-2 empty:hidden">
+        {job.error && !job.id && !course && <ActionLink href={COURSE_CREATE_URL} tone="subtle">返回课程设计助手</ActionLink>}
+        {(job.status === "queued" || job.status === "running") &&
+          <Action tone="subtle" onClick={() => void cancel()}>停止生成</Action>}
+        {course && (job.ready || lessonsDone > 0) && <>
+          <ActionLink onClick={openLesson} href={lessonURL(course.target)}>
+            <BookOpen size={17} aria-hidden="true"/>{job.kind === "lesson" ? "打开课件" : "开始第一课"}
+          </ActionLink>
+          <Link onClick={openLesson} href={courseURL(course.target.slug, course.target.workspace)}
+            className="text-sm text-[var(--link)] hover:underline">查看课程路线 <span aria-hidden="true">→</span></Link>
+        </>}
+      </div>
+      {course?.purpose && <p className="mb-2 text-sm leading-5">{course.purpose}</p>}
+      {metrics && <section className="job-telemetry" aria-label="实时生成统计">
+        <h3><Activity size={16}/>生成统计</h3>
+        <div className="job-metrics">
+          {[
+            ["模型请求", metrics.requests ?? 0],
+            ["对象缓存命中", metrics.hits ?? 0],
+            ["前缀缓存 token", metrics.prompt_cache_hit_tokens ?? 0],
+            ["累计耗时", `${Math.round(metrics.seconds ?? 0)} 秒`],
+          ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
+        </div>
+      </section>}
+      {metrics && <details className="my-3 rounded-xl border px-3 py-2">
+        <summary className="min-h-8 cursor-pointer content-center text-sm font-medium">生成统计与质量检查</summary>
+        <dl className="grid gap-2 text-sm sm:grid-cols-2">
+          <div><dt className="text-secondary">输入 / 输出 token</dt><dd>{metrics.prompt_tokens ?? 0} / {metrics.completion_tokens ?? 0}</dd></div>
+          <div><dt className="text-secondary">已核验对象 / 修订</dt><dd>{metrics.approved ?? 0} / {metrics.revisions ?? 0}</dd></div>
+          <div><dt className="text-secondary">结构 / 事实检查失败</dt><dd>{metrics.schema_failures ?? 0} / {metrics.fact_failures ?? 0}</dd></div>
+          <div><dt className="text-secondary">资料来源 / 正文证据</dt><dd>{metrics.research_sources ?? 0} / {metrics.research_evidence ?? 0}</dd></div>
+        </dl>
+        {metrics.planning_strategy === "direct" && <p className="mt-2 text-sm">根据学习目标直接规划短课。</p>}
+        {metrics.planning_strategy === "staged" && <p className="mt-2 text-sm">
+          {metrics.milestones ? `按 ${metrics.milestones} 个阶段规划课程。` : "按阶段安排课时与验收。"}
+        </p>}
+        {!!metrics.proposals && <p className="mt-2 text-sm">并行分析提出 {metrics.proposals} 项能力候选。</p>}
+        {[
+          {label: "规划质量", report: metrics.plan_quality},
+          {label: "最近发布课时质量", report: metrics.lesson_quality},
+        ].map(({label, report}) => report && <div key={label} className="mt-3">
+          <h4 className="text-sm font-medium">{label}</h4>
+          <ul className="mt-1 space-y-1 text-xs">
+            {report.checks.map(check => <li key={check.id} className="flex justify-between gap-2">
+              <span>{check.title}</span>
+              <span>{check.status === "passed" ? "通过" : check.status === "failed" ? "未通过" : "尚未验证"}</span>
+            </li>)}
+          </ul>
+        </div>)}
+        {!!metrics.findings?.length && <ul className="mt-2 space-y-2 text-xs">
+          {metrics.findings.map((finding, index) => <li key={index}>{finding.perspective} · {finding.target} · {finding.issue}<p>{finding.fix}</p></li>)}
+        </ul>}
+      </details>}
+      <div className="course-task-details">
+      {course && <details open className="rounded-xl border px-3 py-1">
         <summary className="min-h-8 cursor-pointer content-center text-sm font-medium">课程设计 · {course.lessons.length} 节</summary>
-        <ol className="max-h-72 list-decimal space-y-2 overflow-y-auto pb-2 pl-6 text-sm">
-          {(course.outline ?? course.lessons.map((title, index) => ({id: String(index), title, objective: ""}))).map(node =>
+        <ol className="max-h-[26rem] list-decimal space-y-2 overflow-y-auto pb-2 pl-6 text-sm">
+          {(course.outline ?? []).map((node, index) =>
             <li key={node.id} className="break-words pl-1">
-              <span className="font-medium">{node.title}</span>
+              <span className="font-medium">{node.title}</span> <span className="text-xs text-secondary">{node.kind}</span>
+              {node.checkpoint && <span className="ml-2 rounded-md bg-brand/10 px-2 py-1 text-xs text-[var(--link)]">
+                {index === course.lessons.length - 1 ? "结课挑战" : "阶段验收"}</span>}
               {node.objective && <p className="mt-0.5 opacity-75">{node.objective}</p>}
+              {node.practice && <details className="mt-1 text-xs leading-5">
+                <summary className="cursor-pointer text-[var(--link)]">任务与验收</summary>
+                <p>{node.problem}</p><p>{node.practice}</p>
+                {node.checkpoint && <p className="whitespace-pre-line">独立验收 · {node.checkpoint.variant}{"\n"}{node.checkpoint.evidence}</p>}
+                {!!node.prerequisites?.length && <p>前置课 · {node.prerequisites.map(id => lessonTitles.get(id) ?? id).join("、")}</p>}
+              </details>}
             </li>)}
         </ol>
       </details>}
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        {(job.status === "queued" || job.status === "running") &&
-          <Action tone="subtle" onClick={() => void cancel()}>停止生成</Action>}
-        {course && (job.ready || lessonsDone > 0) && <ActionLink onClick={openLesson} href={lessonURL(course.target)}>
-          <BookOpen size={17} aria-hidden="true"/>{job.kind === "lesson" ? "打开课件" : "开始第一课"}
-        </ActionLink>}
-        {!busy && (job.status === "failed" || job.status === "cancelled") && <>
-          {persistentJobs && models.length > 0 && modelPicker("继续生成的模型", displayModel,
-            model => setRetryModel({id: job.id, model}))}
-          <Action tone="subtle" disabled={persistentJobs && modelIndex(displayModel) < 0}
-            onClick={() => void retry(undefined, jobModel)}>
-            {job.kind === "lesson" ? "继续准备课件" : batch && course ? "继续生成剩余课时" : course ? "重试第一课" : "重试开课"}
-          </Action>
-        </>}
-        {course && (job.ready || lessonsDone > 0) && <Link onClick={openLesson} href={courseURL(course.target.slug, course.target.workspace)}
-          className="text-sm text-[var(--link)] hover:underline">查看课程路线 <span aria-hidden="true">→</span></Link>}
+      {(contract || course?.domain || metrics?.domain || course?.project) && <div className="course-task-inspector">
+        {contract && <ContractDetails contract={contract}/>}
+        {(course?.domain ?? metrics?.domain) && <DomainDetails domain={(course?.domain ?? metrics?.domain)!}/>}
+        {course?.project && course.capabilities && course.milestones && <CourseDesignDetails
+          project={course.project} capabilities={course.capabilities} milestones={course.milestones}/>}
+      </div>}
       </div>
-    </section>}
+    </section>;
+}
 
-    {!busy && <form className="learning-card flex flex-1 flex-col rounded-2xl border bg-[var(--surface-card)]"
-      onSubmit={event => {event.preventDefault(); if (selectedModel) void start(selectedModel);}}>
-      <div className="flex min-w-0 flex-1 flex-col" inert={!hydrated}>
-        <h2 className="text-xl font-semibold">想学会做什么？</h2>
-        <p className="course-create-hint mb-4 mt-1 text-sm leading-6 text-secondary">写下想完成的任务，选择生成范围。</p>
-        {settings && !selectedModel && <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-[var(--surface-subtle)] p-3 text-sm">
-          <span>连接并启用模型后，即可生成课程。</span>
-          <ActionLink tone="subtle" href="/settings/providers">模型设置</ActionLink>
+function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
+  selectedModel?: ActiveProvider | null; modelField: ReactNode; modelNotice: ReactNode; hydrated: boolean;
+}) {
+  const {busy, start, draft, setDraft, persistentJobs, ask, asking} = useStudio();
+  const {goal, webSearch, allLessons, turns, brief, answer} = draft;
+  const router = useRouter();
+  const input = useRef<HTMLTextAreaElement>(null);
+  const ready = !!brief && !brief.question;
+  const text = brief ? answer : goal;
+  useEffect(() => {
+    if (brief && !asking) {
+      input.current?.focus({preventScroll: true});
+      input.current?.scrollIntoView({block: "nearest"});
+    }
+  }, [brief, asking]);
+  function generate() {
+    if (!selectedModel || busy || asking) return;
+    void start(selectedModel);
+    router.push(COURSE_TASK_URL);
+  }
+
+  return <form className="course-assistant" inert={!hydrated}
+      onSubmit={event => {
+        event.preventDefault();
+        if (!selectedModel || asking || busy || !text.trim()) return;
+        if (persistentJobs) void ask(selectedModel);
+        else generate();
+      }}>
+      <div className="course-goal-group course-panel">
+        <div className="studio-section-label"><MessageCircle size={16}/>课程设计对话</div>
+        {modelNotice}
+        {busy && <div role="status" className="course-notice bg-[var(--accent-soft)]">
+          <span>已有任务正在生成，完成后可提交新目标。</span>
+          <Link className="font-medium text-[var(--link)] hover:underline" href={COURSE_TASK_URL}>查看进度 →</Link>
         </div>}
-        {settingsError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-amber-500/10 p-3 text-sm">
-          <span>暂时无法读取模型状态。</span>
-          <Action tone="subtle" onClick={() => {setSettingsError(false);setAttempt(n => n + 1);}}>重新检查</Action>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-xl font-semibold">{brief || asking ? "梳理课程需求" : "想学会做什么？"}</h2>
+          {brief && <button type="button" disabled={asking || busy} className="text-xs text-secondary hover:underline"
+            onClick={() => setDraft(current => ({...current, brief: undefined, turns: [], answer: "", interviewError: undefined}))}>重新梳理目标</button>}
+        </div>
+        <div role="log" aria-label="开课对话" className="course-dialog flex flex-col gap-3 break-words text-sm leading-6">
+          {!brief && !asking && <p className="text-secondary">描述想完成的作品或想解决的问题，AI 会根据你的目标和经验自动判断学习基础。</p>}
+          {(brief || asking) && <p className="course-message">{goal}</p>}
+          {turns.map((turn, index) => <div className="grid gap-2" key={index}>
+            {turn.question && <p>{turn.question}</p>}<p className="course-message">{turn.answer}</p>
+          </div>)}
+          {asking && brief?.question && <p className="font-medium">{brief.question}</p>}
+          {asking && answer && <p className="course-message">{answer}</p>}
+          {asking && <p role="status" className="flex items-center gap-2 text-secondary"><Loader2 size={15} className="animate-spin"/>正在梳理需求…</p>}
+          {brief && !asking && <div className="course-confirmation">
+            <p className="font-medium">{ready ? "请确认课程需求" : "已了解的需求"} · {brief.level}</p>
+            <p className="mt-1">{brief.summary}</p>
+            {ready && <Action className="mt-3" disabled={busy || !selectedModel || !!answer.trim()} onClick={generate}>
+              <WandSparkles size={16}/>{allLessons ? "生成全部课时" : "生成我的课程"}
+            </Action>}
+          </div>}
+          {!asking && brief?.question && <p className="font-medium">{brief.question}</p>}
+        </div>
+        <LearningError text={draft.interviewError ?? ""}/>
+        {brief?.question && !asking && <div className="flex flex-wrap gap-2" aria-label="建议回答">
+          {brief.choices.map(choice => <button key={choice} type="button" disabled={busy || !selectedModel}
+            onClick={() => selectedModel && void ask(selectedModel, choice)}
+            className="rounded-xl border px-3 py-2 text-left text-sm hover:border-brand hover:bg-brand/5">{choice}</button>)}
+          <button type="button" onClick={() => input.current?.focus()} className="px-2 text-sm text-[var(--link)]">自定义回答</button>
         </div>}
-        <div className="course-create-grid">
-        <div className="course-goal-group flex min-w-0 flex-col">
-        <label className="flex flex-1 flex-col">
-          <span className="mb-2 block text-sm font-medium">学习目标</span>
-          <textarea className="course-goal-input min-h-24 w-full resize-y rounded-xl border bg-[var(--surface-subtle)] p-3 text-sm leading-6"
-            rows={3} maxLength={600} placeholder="例如，我想看懂机器学习里的矩阵运算"
-            value={goal} onChange={event => {
-              const goal = event.target.value;
-              setDraft(current => ({...current, goal}));
+        <div className="course-input">
+          <textarea ref={input} aria-label={brief ? "自定义回答" : "学习目标"} disabled={asking}
+            className="block w-full resize-y bg-transparent p-2 text-sm leading-6 outline-none"
+            rows={brief ? 2 : 3} maxLength={600} placeholder={ready ? "还想调整什么？在这里补充" : brief ? "输入自己的回答…" : "例如，我会一点 Python，想学会自动整理每周的销售报表。"}
+            value={text} onKeyDown={event => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }} onChange={event => {
+              const value = event.target.value;
+              setDraft(current => ({...current, [brief ? "answer" : "goal"]: value, interviewError: undefined}));
             }}/>
-        </label>
-        <div className="mt-3 flex flex-wrap gap-2" aria-label="学习目标示例">
-          {topics.map(topic => <button type="button" key={topic.name} aria-pressed={goal === topic.goal}
-            onClick={() => setDraft(current => ({...current, goal: topic.goal}))}
-            className="min-h-8 rounded-lg border px-2.5 text-xs transition-colors hover:bg-[var(--muted)] aria-pressed:border-brand aria-pressed:bg-brand/10 aria-pressed:text-[var(--link)]">
-            {topic.name}
+          <div className="flex flex-wrap items-center justify-between gap-2 pl-2">
+            <span className="text-xs text-secondary">Shift + Enter 换行</span>
+            <Action type="submit" busy={asking} className="min-h-9 px-3 py-1.5" disabled={busy || !text.trim() || !selectedModel}>
+              {persistentJobs ? ready ? "补充需求" : brief ? "发送回答" : "发送目标" : "生成我的课程"}<ArrowUp size={15}/>
+            </Action>
+          </div>
+        </div>
+        {!brief && !asking && <div className="course-examples" role="group" aria-label="学习目标示例">
+          {topics.map(({name, goal: example, icon: Icon}) => <button type="button" key={name} aria-pressed={goal === example}
+            onClick={() => {setDraft(current => ({...current, goal: example, interviewError: undefined})); input.current?.focus();}}>
+            <Icon size={15} aria-hidden="true"/>{name}
           </button>)}
-        </div>
-        </div>
-        <div className="course-create-options">
-        {persistentJobs && <>
-          {modelPicker("课程生成模型", selectedModel, model => setDraft(current => ({...current, model})))}
+        </div>}
+      </div>
+      <aside className="studio-inspector" aria-label="课程配置">
+      <fieldset disabled={asking || busy} className="course-create-options course-panel" aria-label="课程生成选项">
+        <div className="studio-section-label"><SlidersHorizontal size={16}/>生成设置</div>
+        <div className="course-fields">
+          {modelField}
+          {persistentJobs &&
           <label className="block text-sm font-medium">
             生成范围
             <select value={allLessons ? "all" : "first"} onChange={event => {
               const allLessons = event.target.value === "all";
               setDraft(current => ({...current, allLessons}));
-            }}
-              className="mt-2 block w-full rounded-lg border bg-[var(--surface-subtle)] px-3 py-2 text-sm">
+            }}>
               <option value="first">大纲和第一课</option>
               <option value="all">大纲和全部课时</option>
             </select>
-          </label>
-        </>}
-        <label className="flex w-fit items-start gap-2.5 rounded-lg text-sm">
+          </label>}
+        </div>
+        <p className="mt-2 text-xs leading-5 text-secondary">
+          课时与内容按目标规划。{allLessons ? "全部生成耗时较长，后续课件无法根据作答调整。" : "后续课时按需生成，可根据近期作答调整难度。"}
+        </p>
+        <label className="studio-switch">
+          <Globe size={18} aria-hidden="true"/>
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">联网查资料</span>
+            <span id="course-search-description" className="mt-0.5 block text-xs leading-5 text-secondary">
+              搜索与学习目标相关的资料。
+            </span>
+          </span>
           <input type="checkbox" checked={webSearch} onChange={event => {
             const webSearch = event.target.checked;
             setDraft(current => ({...current, webSearch}));
           }}
-            className="mt-1 size-4 shrink-0 accent-brand" aria-describedby="course-search-description"/>
-          <span>
-            <span className="font-medium">联网查资料</span>
-            <span id="course-search-description" className="mt-0.5 block text-xs leading-5 text-secondary">
-              使用学习目标生成搜索词并发送给搜索服务，查不到资料时继续生成。
-            </span>
-          </span>
+            className="studio-toggle" aria-label="联网查资料" aria-describedby="course-search-description"/>
         </label>
-        <details className="min-w-0 self-start rounded-xl border bg-surface-card px-3">
-          <summary className="min-h-10 cursor-pointer content-center rounded-lg text-sm font-medium hover:text-[var(--link)]">
-            高级设置 <span className="ml-1 inline-block text-xs font-normal text-secondary">当前基础 · {level}</span>
-          </summary>
-          <Toggle.Root aria-label="当前基础" aria-describedby="course-level-description" type="single" value={level} onValueChange={value => value && setDraft(current => ({...current, level: value}))}
-            className="flex flex-wrap rounded-xl bg-[var(--muted)] p-1">
-            {["自动判断", "零基础", "有基础"].map(item => <Toggle.Item type="button" key={item} value={item}
-              className="flex-1 whitespace-nowrap rounded-lg px-2 py-2 text-xs hover:text-[var(--link)] data-[state=on]:bg-[var(--surface-card)] data-[state=on]:text-[var(--link)] data-[state=on]:shadow-sm">{item}</Toggle.Item>)}
-          </Toggle.Root>
-          <p id="course-level-description" className="my-2 max-w-xs text-xs leading-5 text-secondary">{levelHelp[level]}</p>
-        </details>
-          <Action type="submit" className="course-create-submit" disabled={!goal.trim() || !selectedModel}>
-            <WandSparkles size={16} aria-hidden="true"/>{allLessons && persistentJobs ? "生成全部课时" : "生成我的课程"}<ArrowRight size={15} aria-hidden="true"/>
-          </Action>
-        </div>
-        </div>
-      </div>
-    </form>}
-  </div>;
+      </fieldset>
+      </aside>
+    </form>;
 }

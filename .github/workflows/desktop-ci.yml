@@ -44,7 +44,6 @@ jobs:
           cache: npm
           cache-dependency-path: |
             Lore-app/lore-desktop/frontend/package-lock.json
-            Lore-app/lore-desktop/engine-node/package-lock.json
 
       - uses: actions/setup-python@v7
         with:
@@ -53,12 +52,6 @@ jobs:
           cache-dependency-path: |
             Lore-app/lore-desktop/backend/requirements.lock.txt
             Lore-app/lore-desktop/backend/requirements-dev.lock.txt
-
-      - name: Set up engine-node
-        working-directory: Lore-app/lore-desktop/engine-node
-        run: |
-          node setup.mjs
-          node --test "tests/*.test.mjs"
 
       - name: Install frontend dependencies
         working-directory: Lore-app/lore-desktop/frontend
@@ -129,8 +122,6 @@ jobs:
         with:
           python-version: '3.13'
       - run: npm ci --prefix frontend
-      - run: node setup.mjs
-        working-directory: Lore-app/lore-desktop/engine-node
       - run: |
           python -m venv backend/.venv
           backend/.venv/Scripts/python.exe -m pip install --require-hashes -r backend/requirements.lock.txt
@@ -156,7 +147,7 @@ jobs:
         shell: pwsh
         run: |
           $compilerSetup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.3.exe'
-          $compilerDir = Join-Path $env:RUNNER_TEMP 'studymate-inno'
+          $compilerDir = Join-Path $env:RUNNER_TEMP 'lore-inno'
           Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $compilerSetup
           if ((Get-FileHash -LiteralPath $compilerSetup -Algorithm SHA256).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732') {
             throw 'Inno Setup checksum mismatch'

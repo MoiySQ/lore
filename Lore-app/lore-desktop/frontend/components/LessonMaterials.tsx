@@ -3,7 +3,7 @@
 import {useEffect, useState} from "react";
 import Link from "next/link";
 import {api} from "@/lib/api";
-import {COURSE_CREATE_URL, courseURL, lessonURL, practiceURL, type LessonTarget} from "@/lib/courseRoutes";
+import {COURSE_TASK_URL, courseURL, lessonURL, practiceURL, type LessonTarget} from "@/lib/courseRoutes";
 import {friendlyError, prepareLesson} from "@/lib/learning";
 import type {LessonMaterials} from "@/lib/types";
 import {useStudio} from "./CourseStudio";
@@ -59,9 +59,9 @@ export function LessonAction({target, label, showLinks = true}: {
     {showLinks && ready && materials?.readable && <ActionLink href={lessonURL(target)}>{label || "打开课件"}</ActionLink>}
     {showLinks && ready && materials?.has_quiz && materials.checkpoint_anchor &&
       <ActionLink tone="subtle" href={practiceURL(target, undefined, materials.checkpoint_anchor)}>节点验收</ActionLink>}
-    {active && <ActionLink tone="subtle" href={COURSE_CREATE_URL}>查看生成进度</ActionLink>}
+    {active && <ActionLink tone="subtle" href={COURSE_TASK_URL}>查看生成进度</ActionLink>}
     {materials && !ready && !active && (jobStatus === "failed" || jobStatus === "cancelled"
-      ? <ActionLink tone="subtle" href={COURSE_CREATE_URL}>查看准备任务</ActionLink>
+      ? <ActionLink tone="subtle" href={COURSE_TASK_URL}>查看准备任务</ActionLink>
       : materials.previous
       ? <Link className="text-sm text-[var(--link)] underline" href={courseURL(slug, workspace, materials.previous.id)}>
           先准备「{materials.previous.title}」

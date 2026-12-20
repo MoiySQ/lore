@@ -14,7 +14,7 @@ from .. import records as records_svc
 from .. import storage
 from .. import workspace_ctx
 from ..common import optional_workspace, require_node, require_provider, require_subject, today
-from ..llm import chat_once
+from ..model_calling import generate_text
 from ..models import AssessRequest, SummaryRequest
 from .courses import bound_workspace
 
@@ -109,7 +109,7 @@ async def _parse_assessment_with_repair(
         return _fail(what, result.stage or "parse", [result.detail], detail)
 
     try:
-        repaired_raw = await chat_once(
+        repaired_raw = await generate_text(
             provider,
             [
                 {"role": "system", "content": ASSESS_REPAIR_SYSTEM_PROMPT},
@@ -118,7 +118,7 @@ async def _parse_assessment_with_repair(
                     "content": "【原始评估输出】\n" + raw + "\n\n请只做格式修复，逐字保留所有字段取值。",
                 },
             ],
-            fixture_kind="assess",
+            role="assessment", fixture_kind="assess",
         )
     except asyncio.CancelledError:
         raise
@@ -227,14 +227,14 @@ async def _assess_node(slug: str, node_id: str, payload: AssessRequest):
     )
 
     try:
-        raw = await chat_once(
+        raw = await generate_text(
             provider,
             [
                 {"role": "system", "content": ASSESS_SYSTEM_PROMPT},
                 *([{"role": "system", "content": skill_text}] if skill_text else []),
                 {"role": "user", "content": "\n".join(user_lines)},
             ],
-            fixture_kind="assess",
+            role="assessment", fixture_kind="assess",
         )
     except asyncio.CancelledError:
         raise
@@ -364,14 +364,14 @@ async def _summarize_session(
     )
 
     try:
-        raw = await chat_once(
+        raw = await generate_text(
             provider,
             [
                 {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
                 *([{"role": "system", "content": skill_text}] if skill_text else []),
                 {"role": "user", "content": "\n".join(user_lines)},
             ],
-            fixture_kind="summary",
+            role="summary", fixture_kind="summary",
         )
     except asyncio.CancelledError:
         raise

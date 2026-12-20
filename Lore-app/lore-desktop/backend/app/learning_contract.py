@@ -1,12 +1,16 @@
-"""The task and evidence stored in the upstream-compatible curriculum practice field."""
+"""Independent assessment is an explicit property of a compiled lesson."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
 CHECKPOINT_ANCHOR = "独立验收"
-PRACTICE_FORMAT = "独立任务：<要完成的任务>；达标证据：<可核对的产出或判断依据>"
-_PRACTICE = re.compile(r"独立任务[：:]\s*(.+?)[；;]\s*达标证据[：:]\s*(.+)", re.DOTALL)
+_LONG_OPTION = re.compile(r"(?<![a-zA-Z0-9_-])--[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*")
+
+
+def command_options(nodes: list[dict]) -> set[str]:
+    return {option for node in nodes for key in ("title", "objective", "problem", "practice")
+            for option in _LONG_OPTION.findall(str(node.get(key) or ""))}
 
 
 @dataclass(frozen=True)
@@ -16,12 +20,9 @@ class Checkpoint:
 
 
 def checkpoint_for(node: dict) -> Checkpoint | None:
-    value = node.get("practice")
-    if not isinstance(value, str):
-        return None
-    match = _PRACTICE.fullmatch(value.strip())
-    if match and all(part.strip() for part in match.groups()):
-        return Checkpoint(*(part.strip() for part in match.groups()))
+    value = node.get("checkpoint")
+    if isinstance(value, dict) and value.get("task") and value.get("evidence"):
+        return Checkpoint(value["task"], value["evidence"])
     return None
 
 

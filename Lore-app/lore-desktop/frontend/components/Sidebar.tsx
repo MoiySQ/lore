@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { COURSE_CREATE_URL } from "@/lib/courseRoutes";
 import { useTheme } from "@/lib/theme";
 import clsx from "clsx";
 import {
@@ -20,33 +21,31 @@ import {
   Pencil,
   Plus,
   Settings,
+  Sparkles,
   Sun,
   Trash2,
 } from "lucide-react";
-import { RuntimeFooter, useRuntime } from "./Runtime";
+import { useRuntime } from "./Runtime";
 import { useWorkspace } from "@/lib/workspace";
 import { useResizable } from "@/lib/useResizable";
 import { api } from "@/lib/api";
 import type { SessionMeta } from "@/lib/types";
-import pkg from "../package.json";
 
 const navItems = [
-  { href: "/", label: "首页", icon: House, startsNewSession: false },
-  // 「新对话」既是导航入口也是新会话动作：点它回到一个干净的新对话界面
-  { href: "/chat", label: "新对话", icon: MessagesSquare, startsNewSession: true },
-  { href: "/courses", label: "我的课程", icon: GraduationCap, startsNewSession: false },
-  { href: "/misconceptions", label: "概念本", icon: NotebookPen, startsNewSession: false },
+  { href: "/", label: "首页", icon: House },
+  { href: "/courses", label: "我的课程", icon: GraduationCap },
+  { href: COURSE_CREATE_URL, label: "AI 开课", icon: Sparkles },
+  { href: "/misconceptions", label: "概念本", icon: NotebookPen },
+  { href: "/chat", label: "对话", icon: MessagesSquare },
 ];
 
 // 侧边栏宽度：默认 240px（原 w-60），可拖拽范围 180–420px，刷新后保留
-const SIDEBAR_WIDTH_KEY = "studymate-sidebar-width";
+const SIDEBAR_WIDTH_KEY = "lore-sidebar-width";
 const SIDEBAR_DEFAULT_WIDTH = 240;
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 420;
 
-// 折叠态：收成 60px 图标轨，刷新后保留
-const SIDEBAR_COLLAPSED_KEY = "studymate-sidebar-collapsed";
-const SIDEBAR_COLLAPSED_WIDTH = 60;
+const SIDEBAR_COLLAPSED_KEY = "lore-sidebar-collapsed";
 
 // 会话列表默认可见条数（2026-10-05 拍板①取 5）：更多历史收进「展开历史会话」，
 // 防止会话条目过多把下方的科目区挤出可视范围
@@ -73,48 +72,15 @@ function workspaceName(path: string): string {
   return at >= 0 ? trimmed.slice(at + 1) : trimmed;
 }
 
-export function Sidebar() {
-  const pathname = usePathname();
+function useSessionSidebarState() {
+  const onChat = usePathname() === "/chat";
   const { shared } = useRuntime();
-  const router = useRouter();
-  const {
-    sessions,
-    subjects,
-    activeSessionId,
-    runningSessionId,
-    setActiveSessionId,
-    setActiveNodeId,
-    refreshSessions,
-    newSession,
-    openSession,
-    deleteSession,
-    renameSession,
-  } = useWorkspace();
-
-  // 拖拽调宽逻辑与右侧栏（RightRail）共用一套 useResizable
-  const { width, resizing, startResize } = useResizable({
-    storageKey: SIDEBAR_WIDTH_KEY,
-    defaultWidth: SIDEBAR_DEFAULT_WIDTH,
-    minWidth: SIDEBAR_MIN_WIDTH,
-    maxWidth: SIDEBAR_MAX_WIDTH,
-    side: "left",
-  });
-
-  const {theme, applyMode} = useTheme();
   const [collapsePreference, setCollapsed] = useState(false);
   const [compactWindow, setCompactWindow] = useState(false);
   const [compactOpen, setCompactOpen] = useState(false);
   const sidebar = useRef<HTMLElement>(null);
   const toggleButton = useRef<HTMLButtonElement>(null);
   const collapsed = compactWindow ? !compactOpen : collapsePreference;
-  // 区块折叠与会话历史展开都是界面态：不持久化，每次进来回到「收起历史」的默认形态
-  const [sessionsOpen, setSessionsOpen] = useState(true);
-  const [historyExpanded, setHistoryExpanded] = useState(false);
-  // 「项目」折叠区：区块折叠 + 各组历史展开（组默认展开、折叠态不持久化）
-  const [projectsOpen, setProjectsOpen] = useState(true);
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
-  const [groupHistoryExpanded, setGroupHistoryExpanded] = useState<Set<string>>(new Set());
-
   // 折叠态：首帧保持展开（避免 SSR 不一致），水合后恢复持久化值
   useEffect(() => {
     try {
@@ -125,8 +91,7 @@ export function Sidebar() {
   }, [shared]);
 
   useEffect(() => {
-    if (!shared) return;
-    const query = window.matchMedia?.("(max-width: 759px)");
+    const query = window.matchMedia?.("(max-width: 959px)");
     if (!query) return;
     const update = () => {
       setCompactWindow(query.matches);
@@ -135,19 +100,32 @@ export function Sidebar() {
     update();
     query.addEventListener?.("change", update);
     return () => query.removeEventListener?.("change", update);
-  }, [shared]);
+  }, []);
 
   useEffect(() => {
-    if (!compactOpen) return;
+    if (!compactOpen || !onChat) return;
     const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !sidebar.current?.contains(event.target)) setCompactOpen(false);
+      if (event.target instanceof Node && !sidebar.current?.contains(event.target) &&
+          !toggleButton.current?.contains(event.target)) setCompactOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+      setCompactOpen(false);
+      toggleButton.current?.focus();
     };
     document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  }, [compactOpen]);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [compactOpen, onChat]);
+
+  useEffect(() => {
+    if (!onChat) setCompactOpen(false);
+  }, [onChat]);
 
   const toggleCollapsed = () => {
-    requestAnimationFrame(() => toggleButton.current?.focus());
     if (compactWindow) {
       setCompactOpen(!compactOpen);
       return;
@@ -162,6 +140,60 @@ export function Sidebar() {
       return next;
     });
   };
+  return {collapsed, compactWindow, compactOpen, setCompactOpen, toggleCollapsed, sidebar, toggleButton};
+}
+
+const SessionSidebarContext = createContext<ReturnType<typeof useSessionSidebarState> | null>(null);
+
+export function SessionSidebarProvider({children}: {children: ReactNode}) {
+  const state = useSessionSidebarState();
+  return <SessionSidebarContext.Provider value={state}>{children}</SessionSidebarContext.Provider>;
+}
+
+export function ChatSidebarControls() {
+  const state = useContext(SessionSidebarContext);
+  const {newSession} = useWorkspace();
+  if (!state) return null;
+  const {collapsed, toggleButton, toggleCollapsed, setCompactOpen} = state;
+  const toggleLabel = collapsed ? "展开侧边栏" : "折叠侧边栏";
+  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  return <div className="chat-sidebar-controls">
+    <button ref={toggleButton} type="button" aria-controls={collapsed ? undefined : "workspace-sessions"}
+      aria-expanded={!collapsed} aria-label={toggleLabel} title={toggleLabel} onClick={toggleCollapsed}>
+      <ToggleIcon size={18} strokeWidth={1.8} aria-hidden="true"/>
+    </button>
+    <button type="button" title="新建会话" aria-label="新建会话" onClick={() => {
+      newSession();
+      setCompactOpen(false);
+    }}><Plus size={19} aria-hidden="true"/></button>
+  </div>;
+}
+
+export function Sidebar() {
+  const pathname = usePathname();
+  const inCourse = pathname === "/lesson" || pathname === "/practice";
+  const activePath = inCourse ? "/courses" : pathname;
+  const onChat = pathname === "/chat";
+  const {shared} = useRuntime();
+  const router = useRouter();
+  const {
+    sessions, subjects, activeSessionId, runningSessionId, setActiveSessionId, setActiveNodeId,
+    refreshSessions, newSession, openSession, deleteSession, renameSession,
+  } = useWorkspace();
+  const {collapsed, compactWindow, compactOpen, setCompactOpen, sidebar} = useContext(SessionSidebarContext)!;
+  const {width, resizing, startResize} = useResizable({
+    storageKey: SIDEBAR_WIDTH_KEY,
+    defaultWidth: SIDEBAR_DEFAULT_WIDTH,
+    minWidth: SIDEBAR_MIN_WIDTH,
+    maxWidth: SIDEBAR_MAX_WIDTH,
+    side: "left",
+  });
+  const {theme, applyMode} = useTheme();
+  const [sessionsOpen, setSessionsOpen] = useState(true);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const [groupHistoryExpanded, setGroupHistoryExpanded] = useState<Set<string>>(new Set());
 
   const toggleTheme = () => applyMode(theme === "dark" ? "light" : "dark");
 
@@ -226,6 +258,7 @@ export function Sidebar() {
   // 项目组头「+ 新会话」：把新会话直接绑定到该项目工作区
   const handleNewProjectSession = (workspace: string) => {
     newSession(workspace);
+    setCompactOpen(false);
     router.push("/chat");
   };
 
@@ -281,7 +314,7 @@ export function Sidebar() {
       key={s.id}
       className={clsx(
         "group flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm transition-colors",
-        activeSessionId === s.id
+        activePath === "/chat" && activeSessionId === s.id
           ? "bg-brand/10 font-medium text-brand-dark dark:text-[var(--link)]"
           : "text-secondary hover:bg-[var(--muted)] hover:text-[var(--foreground)]",
       )}
@@ -295,7 +328,7 @@ export function Sidebar() {
         />
       )}
       <button type="button" onClick={() => handleOpenSession(s.id)}
-        aria-current={activeSessionId === s.id ? "page" : undefined}
+        aria-current={activePath === "/chat" && activeSessionId === s.id ? "page" : undefined}
         className="min-w-0 flex-1 truncate rounded text-left">{s.title || "未命名会话"}</button>
 
       {s.subject_slug && (
@@ -333,18 +366,41 @@ export function Sidebar() {
     </div>
   );
 
-  return (
+  return <>
+    <nav aria-label="主导航" className="workspace-rail">
+      <Link href={shared ? "/" : "/chat"} className="workspace-logo" aria-label="知序" title="知序">
+        <BookOpen size={20} strokeWidth={1.85} aria-hidden="true"/>
+      </Link>
+      <div className="workspace-destinations">
+        {navItems.filter(item => shared || item.href !== "/").map(({href, label, icon: Icon}) =>
+          <Link key={href} href={href} aria-label={label} title={label}
+            aria-current={activePath === href ? "page" : undefined}
+            onClick={() => setCompactOpen(false)}>
+            <Icon size={19} strokeWidth={1.8} aria-hidden="true"/>
+            <span>{label}</span>
+          </Link>)}
+      </div>
+      <div className="workspace-destinations workspace-utilities">
+        <button type="button" onClick={toggleTheme}
+          aria-label={theme === "dark" ? "切换到亮色模式" : "切换到暗夜模式"}
+          title={theme === "dark" ? "切换到亮色模式" : "切换到暗夜模式"}>
+          {theme === "dark" ? <Sun size={18} aria-hidden="true"/> : <Moon size={18} aria-hidden="true"/>}
+          <span>主题</span>
+        </button>
+        <Link href="/settings/providers" title="设置"
+          aria-current={pathname.startsWith("/settings") ? "page" : undefined}>
+          <Settings size={19} strokeWidth={1.8} aria-hidden="true"/><span>设置</span>
+        </Link>
+      </div>
+    </nav>
+    {onChat && !collapsed &&
     <aside
+      id="workspace-sessions"
+      aria-label="会话列表"
       ref={sidebar}
       className="app-sidebar relative flex shrink-0 flex-col border-r bg-[var(--surface-subtle)] select-none"
       data-compact-open={compactOpen}
-      onKeyDown={event => {
-        if (compactOpen && event.key === "Escape") toggleCollapsed();
-      }}
-      onBlur={event => {
-        if (compactOpen && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setCompactOpen(false);
-      }}
-      style={{ borderColor: "var(--border)", width: collapsed ? SIDEBAR_COLLAPSED_WIDTH : width }}
+      style={{ width }}
     >
       {/* 拖拽调宽手柄：折叠态隐藏，展开态沿右边缘左右拖动（180–420px 并持久化） */}
       {!collapsed && !compactWindow && (
@@ -361,83 +417,12 @@ export function Sidebar() {
         />
       )}
 
-      {/* 品牌 + 折叠按钮 */}
-      {collapsed ? (
-        <div className="flex items-center justify-center py-3.5">
-          <button
-            ref={toggleButton}
-            aria-expanded={false}
-            onClick={toggleCollapsed}
-            title="展开侧边栏"
-            aria-label="展开侧边栏"
-            className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--muted)]"
-          >
-            <PanelLeftOpen className="h-4 w-4" />
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-2.5 py-4 pl-4 pr-3">
-          {/* logo：public/icon-192.png（docs/images/logo.png 的 192×192 裁切版），圆角裁切 */}
-          {shared ? <BookOpen className="h-6 w-6 text-[var(--link)]" /> : <img
-            src="/icon-192.png"
-            alt="Lore"
-            width={28}
-            height={28}
-            className="h-7 w-7 shrink-0 rounded-xl object-cover shadow-xs"
-          />}
-          <span className="min-w-0 flex-1 truncate font-serif text-[17px] font-semibold tracking-tight text-[var(--foreground)]">
-            Lore
-          </span>
-          <button
-            ref={toggleButton}
-            aria-expanded
-            onClick={toggleCollapsed}
-            title="折叠侧边栏"
-            aria-label="折叠侧边栏"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--muted)]"
-          >
-            <PanelLeftClose className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
-      {/* 导航 */}
-      <nav aria-label="主导航" className={clsx("flex flex-col gap-1 py-1.5", collapsed ? "px-2" : "px-3")}>
-        {navItems.filter(item => shared || item.href !== "/").map((item) => {
-          // 「新对话」只在真的没有活动会话时才算选中；否则选中交给会话行，
-          // 避免「正在看历史会话」时导航和会话行同时发亮
-          const active =
-            (item.href === "/" ? pathname === "/" : pathname.startsWith(item.href)) &&
-            (!item.startsNewSession || activeSessionId === null);
-          const Icon = item.icon;
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-current={active ? "page" : undefined}
-              onClick={() => {
-                setCompactOpen(false);
-                if (item.startsNewSession) newSession();
-              }}
-              title={collapsed ? item.label : undefined}
-              className={clsx(
-                "flex items-center gap-3 rounded-xl py-2.5 text-sm font-medium transition-colors",
-                collapsed ? "justify-center px-0" : "px-3",
-                active
-                  ? "bg-brand/10 text-brand-dark dark:text-[var(--link)]"
-                  : "hover:bg-[var(--muted)]",
-              )}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {!collapsed && item.label}
-            </Link>
-          );
-        })}
-      </nav>
-
-      <div className={clsx("flex-1 overflow-y-auto px-3 pb-2", collapsed && "hidden")}>
+      <header className="workspace-session-header">
+        <h2>会话记录</h2>
+      </header>
+      <div className="flex-1 overflow-y-auto px-2.5 pb-2">
         {/* 会话 */}
-        <div className="mt-3">
+        <div className="pt-3">
           <div className="mb-1.5 flex items-center justify-between px-2">
             <button
               onClick={() => setSessionsOpen((v) => !v)}
@@ -593,44 +578,6 @@ export function Sidebar() {
 
       </div>
 
-      {/* 底栏：主题切换 + 设置 */}
-      <div
-        className={clsx("border-t py-2.5", collapsed ? "px-2" : "px-3")}
-        style={{ borderColor: "var(--border)" }}
-      >
-        <div className={clsx("flex items-center gap-1.5", collapsed && "flex-col gap-2")}>
-          <Link
-            href="/settings/providers"
-            aria-current={pathname.startsWith("/settings") ? "page" : undefined}
-            onClick={() => setCompactOpen(false)}
-            title={collapsed ? "设置" : undefined}
-            className={clsx(
-              "flex items-center gap-2.5 rounded-xl py-2 text-sm font-medium transition-colors",
-              collapsed ? "w-8 justify-center px-0" : "flex-1 px-3",
-              pathname.startsWith("/settings")
-                ? "bg-brand/10 text-brand-dark dark:text-[var(--link)]"
-                : "hover:bg-[var(--muted)]",
-            )}
-          >
-            <Settings className="h-4 w-4 shrink-0" />
-            {!collapsed && "设置"}
-          </Link>
-          {/* 明暗切换：与设置同一行、位于其右侧 */}
-          <button
-            onClick={toggleTheme}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-            title={theme === "dark" ? "切换到亮色模式" : "切换到暗夜模式"}
-          >
-            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </button>
-        </div>
-        <RuntimeFooter collapsed={collapsed} />
-        {!shared && !collapsed && (
-          <div className="px-2 pt-2 text-[11px] text-muted font-mono">
-            v{pkg.version} · learn with doing
-          </div>
-        )}
-      </div>
-    </aside>
-  );
+    </aside>}
+  </>;
 }

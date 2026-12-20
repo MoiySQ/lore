@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
-from .. import course_jobs, curriculum_store as cs, produce
+from .. import course_compiler, course_jobs, curriculum_store as cs, learning_activity, produce
 from ..common import require_node, require_subject
 from ..learning_contract import CHECKPOINT_ANCHOR, checkpoint_for
 from ..quiz_bank import quiz_items
@@ -42,15 +42,24 @@ def read_lesson(slug: str, node_id: str, workspace: str | None = None) -> dict[s
         page = produce.existing_lesson_page(base, index, node_id).resolve()
         if not page.is_relative_to(base) or not page.is_file():
             raise HTTPException(404, "课件不存在")
+        if not course_compiler.verified(base, index, node_id):
+            raise HTTPException(409, "课件已改变或未完整发布，请重新准备。")
         content = page.read_bytes()
         checkpoint = checkpoint_for(node)
-        fields = ("id", "anchor", "q", "opts", "ans", "why", "answer", "criteria")
+        fields = ("id", "anchor", "q", "opts", "ans", "why", "answer", "criteria", "expected_output", "tier", "hint",
+                  "sample_code", "预测", "比对", "交付物", "证据")
+        version, items = learning_activity.bank(slug, node_id)
         exercises = [{key: item[key] for key in fields if key in item}
-                     for item in quiz_items(slug, node_id, index)
+                     for item in items.values()
                      if not checkpoint or item["anchor"] != CHECKPOINT_ANCHOR]
         return {
             "markdown": content.decode("utf-8-sig"),
             "version": hashlib.sha256(content).hexdigest(),
+            "practice_version": version,
+            "signal": learning_activity.lesson_signal(slug, node_id, version, items),
+            "concepts": node["concepts"],
+            "prerequisites": [n["title"] for n in _node_map(slug).values() if n["id"] in node["prerequisites"]],
+            "task": node["practice"],
             "exercises": exercises,
         }
 
@@ -81,9 +90,11 @@ def list_lessons(slug: str, workspace: str | None = None) -> dict[str, list[dict
                 if not match:
                     continue
                 node_id = match.group(2)
-                if node_id in pending:
+                if node_id in pending or node_id not in nodes:
                     continue
                 node = nodes.get(node_id)
+                if not course_compiler.verified(lessons_dir.parent, int(match.group(1)), node_id):
+                    continue
                 items.append(
                     {
                         "seq": int(match.group(1)),
@@ -115,13 +126,13 @@ def get_materials(slug: str, node_id: str, workspace: str | None = None) -> dict
         file = page.relative_to(base).as_posix()
         artifact_index = int(page.name.partition("-")[0])
         availability = produce.lesson_availability(base, artifact_index, node_id, kind)
-        readable = page.is_file() and page.stat().st_size > 0
+        readable = availability["state"] == "ready"
         pending = course_jobs.unpublished_nodes(slug)
         if slug in course_jobs.unpublished_slugs() or node_id in pending:
             availability = {"state": "unprepared", "missing": []}
             readable = False
         try:
-            has_quiz = any(question.get("q") for question in quiz_items(slug, node_id, index))
+            has_quiz = readable and any(question.get("q") for question in quiz_items(slug, node_id, index))
         except HTTPException as exc:
             if exc.status_code not in (409, 500):
                 raise
@@ -130,7 +141,7 @@ def get_materials(slug: str, node_id: str, workspace: str | None = None) -> dict
         if not readable:
             nodes = [item for item in curriculum.get("nodes", []) if isinstance(item, dict)]
             for position, item in enumerate(nodes[:index - 1], 1):
-                if (item["id"] in pending or not produce.existing_lesson_page(base, position, item["id"]).is_file()):
+                if item["id"] in pending or not course_compiler.verified(base, position, item["id"]):
                     previous = {"id": item["id"], "title": item.get("title") or item["id"]}
                     break
         return {
@@ -150,6 +161,16 @@ def get_file(slug: str, file_path: str, workspace: str | None = None) -> Any:
         target = (base / file_path).resolve()
         if target != base and base not in target.parents:
             raise HTTPException(400, "路径越出科目目录")
+        relative = target.relative_to(base).as_posix()
+        if relative.startswith(("specs/", "manifests/", ".compile-")):
+            raise HTTPException(404, "该文件不属于公开课件")
+        if relative.startswith(("lab/", "lessons/")) and relative != "lab/README.md":
+            pending = course_jobs.unpublished_nodes(slug)
+            if slug in course_jobs.unpublished_slugs() or not any(
+                relative in course_compiler.paths(i, key) and key not in pending and course_compiler.verified(base, i, key)
+                for i, key in enumerate(_node_map(slug), 1)
+            ):
+                raise HTTPException(404, "课件未完整发布")
         if not target.is_file():
             if file_path == "index.html":
                 return HTMLResponse(
@@ -203,4 +224,6 @@ def get_quiz(slug: str, node_id: str, workspace: str | None = None) -> dict[str,
     with bound_workspace(workspace):
         require_subject(slug)
         _, index = require_node(slug, node_id)
+        if slug in course_jobs.unpublished_slugs() or node_id in course_jobs.unpublished_nodes(slug):
+            raise HTTPException(404, "课件尚未发布")
         return {"items": quiz_items(slug, node_id, index, include_ids=False)}

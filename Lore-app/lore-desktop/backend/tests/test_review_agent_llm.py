@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 
 import httpx
@@ -166,6 +167,105 @@ def test_chat_openai_chat_flattens_list_content(monkeypatch):
     assert fake.closed is True
 
 
+def test_chat_openai_chat_raises_eof_when_finish_missing(monkeypatch):
+    fake = _make_client([_chunk(content="半截")], finish=False)
+    monkeypatch.setattr(llm, "build_client", lambda _p: fake)
+    _real_mode(monkeypatch)
+
+    with pytest.raises(errors.UpstreamEOFError):
+        _run(
+            llm._chat_openai_chat(
+                {"model": "m", "api_format": "openai_chat"},
+                [{"role": "user", "content": "q"}],
+                False,
+            )
+        )
+    assert fake.closed is True
+
+
+def test_wire_payload_roles_are_normalized():
+    messages = [
+        {"role": "developer", "content": "规则"},
+        {"role": "mystery", "content": "未知"},
+        {"role": "assistant", "content": "答复"},
+        {"role": "tool", "tool_call_id": "c1", "content": "结果"},
+        {
+            "role": "developer",
+            "content": "",
+            "tool_calls": [{"id": "c2", "name": "lookup", "arguments": "{}"}],
+        },
+    ]
+    chat_roles = [message["role"] for message in llm._openai_wire_messages_safe(messages)]
+    assert chat_roles == ["system", "user", "assistant", "tool", "assistant"]
+
+    responses = llm._responses_payload(
+        {"model": "m", "api_format": "openai_responses"}, messages, False, False
+    )
+    assert responses["instructions"] == "规则"
+    assert [item.get("role") for item in responses["input"] if "role" in item] == [
+        "user",
+        "assistant",
+    ]
+
+    anthropic = llm._anthropic_payload(
+        {"model": "m", "api_format": "anthropic"}, messages, False
+    )
+    assert anthropic["system"] == "规则"
+    assert [message["role"] for message in anthropic["messages"]] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("api_format", "response_json"),
+    [
+        ("openai_responses", {"output": []}),
+        ("anthropic", {"content": []}),
+    ],
+)
+def test_nonstream_provider_empty_content_is_preserved_for_chat_once(
+    monkeypatch, api_format, response_json
+):
+    requests: list[dict] = []
+
+    def serve(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json=response_json)
+
+    monkeypatch.setattr(
+        llm,
+        "_raw_client",
+        lambda _provider: httpx.AsyncClient(transport=httpx.MockTransport(serve)),
+    )
+    monkeypatch.setattr(llm, "LLM_RETRIES", 2)
+    monkeypatch.setattr(llm, "retry_delay", lambda *_: 0)
+    _real_mode(monkeypatch)
+
+    provider = {
+        "model": "m",
+        "api_format": api_format,
+        "base_url": "http://example.test",
+    }
+    with pytest.raises(llm.EmptyModelResponse):
+        _run(
+            llm.chat_once(
+                provider,
+                [{"role": "user", "content": "q"}],
+                json_mode=True,
+                max_attempts=2,
+                max_seconds=2,
+            )
+        )
+    assert len(requests) == 2
+    if api_format == "openai_responses":
+        assert requests[0]["text"] == {"format": {"type": "json_object"}}
+    else:
+        assert "JSON" in requests[0]["system"]
+
+
 def test_openai_chat_turn_flattens_list_content(monkeypatch):
     fake = _make_client([_chunk(content=[{"type": "text", "text": "你好"}])])
     monkeypatch.setattr(llm, "build_client", lambda _p: fake)
@@ -244,11 +344,12 @@ def test_stream_turn_propagates_non_400_status(monkeypatch):
 def test_is_transient_covers_httpx_and_provider_error(monkeypatch):
     assert llm._is_transient(httpx.ReadTimeout("t")) is True
     assert llm._is_transient(httpx.ConnectError("c")) is True
+    assert llm._is_transient(errors.UpstreamEOFError("eof")) is True
     assert llm._is_transient(llm.ProviderError("HTTP 503: upstream")) is True
-    monkeypatch.delenv("STUDYMATE_RETRY_AUTH", raising=False)
+    monkeypatch.delenv("LORE_RETRY_AUTH", raising=False)
     assert llm._is_transient(llm.ProviderError("HTTP 401: invalid credentials")) is False
     with monkeypatch.context() as gateway:
-        gateway.setenv("STUDYMATE_RETRY_AUTH", "1")
+        gateway.setenv("LORE_RETRY_AUTH", "1")
         assert llm._is_transient(llm.ProviderError("HTTP 401: gateway jitter")) is True
     assert llm._is_transient(llm.ProviderError("HTTP 400: bad request")) is False
     assert llm._is_transient(llm.ProviderError("no status")) is False

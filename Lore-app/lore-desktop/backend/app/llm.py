@@ -20,15 +20,23 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
+from httpx_sse import EventSource, SSEError
 from openai import APIStatusError, AsyncOpenAI
 
 from .message_content import content_text as _text_of_content, openai_wire_messages as _openai_wire_messages
 from . import errors
+from . import model_runtime, provider_adapters
 
-try:
-    import httpx
-except ImportError:  # openai v3 自带 httpx2（同 API 的分叉）
-    import httpx2 as httpx
+# Compatibility exports retained for callers and older tests. New model policy code lives
+# in model_runtime so provider-specific rules have one source of truth.
+ReasoningRequest = model_runtime.ReasoningRequest
+REASONING_OFF_VALUES = model_runtime.REASONING_OFF_VALUES
+REASONING_ON_VALUES = model_runtime.REASONING_ON_VALUES
+OPENAI_EFFORT_VALUES = model_runtime.OPENAI_EFFORT_VALUES
+DEFAULT_REASONING_EFFORT = model_runtime.DEFAULT_REASONING_EFFORT
+ANTHROPIC_THINKING_BUDGETS = model_runtime.ANTHROPIC_THINKING_BUDGETS
+ANTHROPIC_THINKING_HEADROOM = model_runtime.ANTHROPIC_THINKING_HEADROOM
 
 logger = logging.getLogger(__name__)
 request_observer: ContextVar[Callable[..., None] | None] = ContextVar("llm_request_observer", default=None)
@@ -38,33 +46,20 @@ ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_MAX_TOKENS = 4096
 # 推理模型（含 reasoning 链）长产出时 60s 偏紧：实测 mimo-v2.6-flash（medium）
 # 单次课件派工纯思考约 10 分钟、全程 694s；300s 读超时在网关负载下会误杀长产出。
-REQUEST_TIMEOUT = float(os.getenv("STUDYMATE_LLM_TIMEOUT", "900.0") or 900.0)
-# 仅对瞬时失败重试。已知鉴权状态不稳定的网关可显式开启 STUDYMATE_RETRY_AUTH=1。
-LLM_RETRIES = max(1, int(os.getenv("STUDYMATE_LLM_RETRIES", "3") or 3))
+REQUEST_TIMEOUT = float(os.getenv("LORE_LLM_TIMEOUT", "900.0") or 900.0)
+# 仅对瞬时失败重试。已知鉴权状态不稳定的网关可显式开启 LORE_RETRY_AUTH=1。
+LLM_RETRIES = max(1, int(os.getenv("LORE_LLM_RETRIES", "3") or 3))
 # 单次 chat_once 的**总时限**（绝对 deadline，覆盖全部重试与退避）。per-read 的
 # REQUEST_TIMEOUT 只在"网关每 899s 吐一个字节"时永不触发（实测有会话静默 2h38m）；
-# 轮数预算也封不住"一次调用本身跑很久"。默认 300s，`STUDYMATE_LLM_MAX_SECONDS` 可覆盖；
+# 轮数预算也封不住"一次调用本身跑很久"。默认 300s，`LORE_LLM_MAX_SECONDS` 可覆盖；
 # 建课/产课等长派工由调用方显式传 max_seconds（实测单次可达 694s，owner 给 1800s）。
-MAX_SECONDS = float(os.getenv("STUDYMATE_LLM_MAX_SECONDS", "300") or 300.0)
+MAX_SECONDS = float(os.getenv("LORE_LLM_MAX_SECONDS", "300") or 300.0)
 TEMPERATURE = 0.2
 _ERROR_TEXT_LIMIT = 2000
 # 档位表里有两类取值（2026-10-04 维护者指出）：`low/medium/high/max` 是**推理档位**，
 # 直接映射到协议的 effort 参数；`disabled/enabled`、`off/on` 是**思考开关**——"开"没有
 # 对应的档位名，映射成默认档（medium），"关"完全不发思考参数。把开关值原样当 effort
 # 发出去会被网关 400（实测 new-api 只认 none/minimal/low/medium/high/xhigh/max）。
-REASONING_OFF_VALUES = frozenset(
-    {"off", "disabled", "disable", "none", "false", "no", "0", "关闭", "禁用", "停用"}
-)
-REASONING_ON_VALUES = frozenset(
-    {"on", "enabled", "enable", "true", "yes", "1", "default", "auto", "开启", "启用", "默认"}
-)
-OPENAI_EFFORT_VALUES = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
-DEFAULT_REASONING_EFFORT = "medium"
-ANTHROPIC_THINKING_BUDGETS = {"low": 2048, "medium": 8192, "high": 24576}
-# Anthropic 要求 budget_tokens < max_tokens
-ANTHROPIC_THINKING_HEADROOM = 4096
-
-
 class ProviderTransientError(RuntimeError):
     """上游瞬时失败（鉴权抖动 / 读超时 / 空响应）：值得整体重试。"""
 
@@ -85,7 +80,7 @@ _TRANSIENT_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 522, 524}
 
 
 def _retryable_status(status: int | None) -> bool:
-    return status in _TRANSIENT_STATUS or (status == 401 and os.getenv("STUDYMATE_RETRY_AUTH") == "1")
+    return status in _TRANSIENT_STATUS or (status == 401 and os.getenv("LORE_RETRY_AUTH") == "1")
 
 
 def _status_of(exc: "ProviderError") -> int | None:
@@ -104,6 +99,8 @@ def _is_transient(exc: Exception) -> bool:
     anthropic 协议走裸 httpx，抛 TimeoutException / TransportError，或由本模块包成
     ProviderError——三处都要认，避免"只有 openai_chat 才会重试"的协议差异。
     """
+    if isinstance(exc, ProviderError) and exc.retryable is not None:
+        return exc.retryable
     name = type(exc).__name__
     if name in ("APITimeoutError", "TimeoutError", "APIConnectionError", "InternalServerError"):
         return True
@@ -117,21 +114,22 @@ def _is_transient(exc: Exception) -> bool:
         return True
     if isinstance(exc, ProviderError):
         return _retryable_status(_status_of(exc))
-    return isinstance(exc, ProviderTransientError)
+    return isinstance(exc, (ProviderTransientError, errors.UpstreamEOFError))
 
 
 def retry_delay(exc: Exception, fallback: float) -> float:
     from datetime import datetime, timezone
     from email.utils import parsedate_to_datetime
 
-    if isinstance(exc, APIStatusError) and exc.status_code == 429:
+    if isinstance(exc, APIStatusError) and exc.status_code in {429, 503}:
         header = exc.response.headers.get("Retry-After")
-    elif isinstance(exc, ProviderError) and _status_of(exc) == 429:
+    elif isinstance(exc, ProviderError) and _status_of(exc) in {429, 503}:
         header = exc.retry_after
     else:
         return fallback
     if not header:
         return fallback
+    header = str(header).strip()
     if header.isascii() and header.isdecimal() and len(header) <= 9:
         return float(header)
     try:
@@ -140,15 +138,19 @@ def retry_delay(exc: Exception, fallback: float) -> float:
         return fallback
 
 
-@dataclass(frozen=True)
-class ReasoningRequest:
-    """归一化后的思考请求。
-
-    enabled=False 表示"本次不发任何思考参数"；effort 为要发的档位名（None = 用默认档）。
-    """
-
-    enabled: bool
-    effort: str | None = None
+def _has_connect_failure(exc: BaseException) -> bool:
+    """递归检查异常链中的连接建立失败，兼容 cause/context 串联与循环引用。"""
+    pending: list[BaseException | None] = [exc]
+    visited: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in visited:
+            continue
+        visited.add(id(current))
+        if isinstance(current, (httpx.ConnectError, httpx.ConnectTimeout)):
+            return True
+        pending.extend((current.__cause__, current.__context__))
+    return False
 
 
 def _reasoning_request(provider: dict[str, Any]) -> ReasoningRequest:
@@ -159,24 +161,7 @@ def _reasoning_request(provider: dict[str, Any]) -> ReasoningRequest:
     - 其余值按**档位**原样透出（各协议自行决定收不收；Anthropic 只认自己的预算表，
       认不出就不发思考参数，不会 400）。
     """
-    reasoning = provider.get("reasoning")
-    if not isinstance(reasoning, dict) or not reasoning.get("enabled"):
-        return ReasoningRequest(False)
-    variants = reasoning.get("variants")
-    if not isinstance(variants, list) or not variants:
-        return ReasoningRequest(False)
-    variant = str(provider.get("reasoning_variant") or "") or str(
-        reasoning.get("default_variant") or ""
-    )
-    variant = variant.strip()
-    if not variant:
-        return ReasoningRequest(False)
-    lowered = variant.lower()
-    if lowered in REASONING_OFF_VALUES:
-        return ReasoningRequest(False)
-    if lowered in REASONING_ON_VALUES:
-        return ReasoningRequest(True, None)
-    return ReasoningRequest(True, lowered)
+    return model_runtime.reasoning_request(provider)
 
 
 def _openai_reasoning_effort(provider: dict[str, Any]) -> str | None:
@@ -185,13 +170,7 @@ def _openai_reasoning_effort(provider: dict[str, Any]) -> str | None:
     开关"开"与未识别的档位名都落到默认档（medium），保证"要求思考"真的生效；
     `none` 是网关接受的显式关闭值，不主动发（关就用"不发参数"表达）。
     """
-    request = _reasoning_request(provider)
-    if not request.enabled:
-        return None
-    effort = (request.effort or DEFAULT_REASONING_EFFORT).lower()
-    if effort == "none":
-        return None
-    return effort
+    return model_runtime.openai_reasoning_effort(provider)
 
 
 def _max_output_limit(provider: dict[str, Any]) -> int | None:
@@ -228,6 +207,12 @@ class ProviderError(RuntimeError):
         self.upstream_code = upstream_code
         self.retryable = retryable
         self.retry_after: str | None = None
+
+
+class UnexpectedReasoning(ProviderError):
+    def __init__(self):
+        super().__init__("供应商在关闭推理后仍持续输出推理内容，已中止接收。",
+                         code="provider_protocol_error", retryable=False)
 
 
 # 只有"上游不接受 tools"这一类请求错误值得去掉 tools 再试一次：400/404/422。
@@ -321,6 +306,44 @@ def _content_parts(content: Any) -> list[dict[str, Any]]:
     if isinstance(content, str):
         return [{"type": "text", "text": content}] if content else []
     return [part for part in (content or []) if isinstance(part, dict)]
+
+
+_WIRE_MESSAGE_ROLES = frozenset({"system", "user", "assistant", "tool"})
+
+
+def _wire_role(role: Any) -> str:
+    """归一化内部消息角色，避免把私有/未知角色直接发给上游协议。
+
+    `developer` 在内部消息历史里等价于 system。未知值降级为 user，保留消息正文
+    同时保证 Chat Completions、Responses 和 Anthropic 的外发 schema 只出现已支持
+    的角色名。tool 由各协议的专用转换分支继续处理。
+    """
+    value = str(role or "").strip().lower()
+    if value == "developer":
+        return "system"
+    if value in _WIRE_MESSAGE_ROLES:
+        return value
+    return "user"
+
+
+def _wire_message_role(message: dict[str, Any]) -> str:
+    role = _wire_role(message.get("role"))
+    if message.get("tool_calls") and role != "tool":
+        return "assistant"
+    return role
+
+
+def _openai_wire_messages_safe(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """调用共享 wire 转换后再收紧 role，且不修改调用方的消息对象。"""
+    wire_messages = _openai_wire_messages(messages)
+    safe_messages: list[dict[str, Any]] = []
+    for message in wire_messages:
+        entry = dict(message)
+        # tool_calls are assistant output by OpenAI's wire schema. A malformed
+        # internal role must not turn that message into user/system content.
+        entry["role"] = _wire_message_role(entry)
+        safe_messages.append(entry)
+    return safe_messages
 
 
 def _data_url_parts(url: str) -> tuple[str, str] | None:
@@ -446,6 +469,8 @@ def _usage_payload(usage: Any) -> dict[str, int] | None:
         "prompt_tokens": prompt,
         "completion_tokens": completion,
         "total_tokens": total if total is not None else prompt + completion,
+        **{key: n for key in ("prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
+           if (n := _number(key)) is not None},
     }
 
 
@@ -553,26 +578,23 @@ async def _raise_for_status(response: httpx.Response) -> None:
 
 
 async def _iter_sse(response: httpx.Response) -> AsyncGenerator[tuple[str, dict[str, Any]], None]:
-    """解析 SSE 数据行；兼容 httpx（原样行）与 httpx2（自动剥 data: 前缀）。"""
-    event_name = ""
-    async for raw_line in response.aiter_lines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if line.startswith("event:"):
-            event_name = line[len("event:"):].strip()
-            continue
-        if line.startswith("data:"):
-            line = line[len("data:"):].strip()
-        if not line or line == "[DONE]":
-            continue
-        try:
-            data = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(data, dict):
-            yield str(data.get("type") or event_name), data
-        event_name = ""
+    """Delegate SSE framing to httpx-sse. Never publish a partially decoded event."""
+    try:
+        async for event in EventSource(response).aiter_sse():
+            if event.data.strip() == "[DONE]":
+                return
+            if not event.data.strip() or event.event == "ping":
+                continue
+            data = event.json()
+            if not isinstance(data, dict):
+                raise ProviderError("供应商流事件不是 JSON 对象", code="invalid_stream")
+            kind = str(data.get("type") or event.event)
+            if kind == "error" or data.get("error"):
+                raise ProviderError("供应商流返回错误事件", code="stream_error",
+                                    upstream_code=_upstream_code_of(event.data))
+            yield kind, data
+    except (SSEError, json.JSONDecodeError) as exc:
+        raise ProviderError("供应商返回了无效的事件流", code="invalid_stream") from exc
 
 
 # ---------- openai_chat：{base}/chat/completions，delta 流，response_format ----------
@@ -582,20 +604,14 @@ async def _stream_openai_chat(
     provider: dict[str, Any],
     messages: list[dict[str, Any]],
 ) -> AsyncGenerator[str, None]:
-    kwargs: dict[str, Any] = {}
-    limit = _max_output_limit(provider)
-    if limit is not None:
-        kwargs["max_tokens"] = limit
-    effort = _openai_reasoning_effort(provider)
-    if effort:
-        kwargs["extra_body"] = {"reasoning_effort": effort}
+    kwargs = model_runtime.chat_options(provider, _max_output_limit(provider))
     client = build_client(provider)
     saw_chunk = False
     finished = False
     try:
         stream = await client.chat.completions.create(
             model=provider.get("model") or "",
-            messages=_openai_wire_messages(messages),  # type: ignore[arg-type]
+            messages=_openai_wire_messages_safe(messages),  # type: ignore[arg-type]
             stream=True,
             **kwargs,
         )
@@ -622,41 +638,113 @@ async def _chat_openai_chat(
     json_mode: bool,
 ) -> str:
     client = build_client(provider)
-    kwargs: dict[str, Any] = {}
-    if json_mode:
+    kwargs = model_runtime.chat_options(provider, _max_output_limit(provider))
+    if json_mode and not provider.get("_prompt_json_only"):
         kwargs["response_format"] = {"type": "json_object"}
-    limit = _max_output_limit(provider)
-    if limit is not None:
-        kwargs["max_tokens"] = limit
-    effort = _openai_reasoning_effort(provider)
-    if effort:
-        kwargs["extra_body"] = {"reasoning_effort": effort}
+    elif json_mode:
+        messages = [{"role": "system", "content": "只输出一个完整合法的 JSON 对象，不要附加其他文字。"}, *messages]
     # 走流式再聚合：部分中转网关对长非流式请求有 ~120s 硬超时（HTTP 524），
     # 流式增量不受该窗口限制；语义等价（仍拿到完整文本），长产出（课件/题库）必需。
     chunks: list[str] = []
     observe = request_observer.get()
+    endpoint = provider_adapters.resolve(provider)
+    structured_streaming = provider.get("_structured_streaming", endpoint.json_streaming)
+    if observe and structured_streaming and endpoint.include_stream_usage:
+        kwargs["stream_options"] = {"include_usage": True}
+    # Some OpenAI-compatible relays accept a streaming request but terminate
+    # structured JSON streams before sending the final finish marker. The
+    # caller can switch this specific provider/role to a complete response
+    # after the first strict stream failure.
+    if json_mode and structured_streaming is False:
+        try:
+            response = await client.chat.completions.create(
+                model=provider.get("model") or "",
+                messages=_openai_wire_messages_safe(messages),  # type: ignore[arg-type]
+                temperature=TEMPERATURE,
+                stream=False,
+                **kwargs,
+            )
+            choices = getattr(response, "choices", None) or []
+            if not choices:
+                raise EmptyModelResponse("上游返回空响应")
+            choice = choices[0]
+            finish_reason = getattr(choice, "finish_reason", None)
+            message = getattr(choice, "message", None)
+            text = _delta_text(getattr(message, "content", None)) if message is not None else ""
+            reasoning = (
+                _delta_field(message, "reasoning_content")
+                or _delta_field(message, "reasoning")
+                if message is not None
+                else ""
+            )
+            if observe:
+                if usage := _usage_payload(getattr(response, "usage", None)):
+                    observe("model_usage", **usage)
+                observe(
+                    "model_stream_summary",
+                    chunks=1,
+                    reasoning_chunks=1 if reasoning else 0,
+                    reasoning_chars=len(str(reasoning or "")),
+                    text_chars=len(text),
+                    finish_reason=finish_reason,
+                    transport="non_stream",
+                )
+            if not finish_reason:
+                raise errors.UpstreamEOFError("上游响应未正常结束（缺少 finish 标记）")
+            if (
+                provider.get("_unexpected_reasoning_chars")
+                and len(reasoning) > provider["_unexpected_reasoning_chars"]
+                and not provider.get("_allow_unexpected_reasoning_with_text")
+            ):
+                raise UnexpectedReasoning()
+            if not text:
+                raise EmptyModelResponse("上游返回空正文")
+            if provider.get("_probe_observations") is not None:
+                provider["_probe_observations"]["reasoning_chunks"] = int(bool(reasoning))
+            return text
+        finally:
+            await _close_quietly(client)
     received = 0
     reasoning_chunks = 0
+    reasoning_chars = 0
+    text_chars = 0
+    reasoning_limit = provider.get("_unexpected_reasoning_chars")
     finish = None
+    saw_chunk = False
+    finished = False
     try:
         stream = await client.chat.completions.create(
             model=provider.get("model") or "",
-            messages=_openai_wire_messages(messages),  # type: ignore[arg-type]
+            messages=_openai_wire_messages_safe(messages),  # type: ignore[arg-type]
             temperature=TEMPERATURE,
             stream=True,
             **kwargs,
         )
         async for chunk in stream:
+            saw_chunk = True
             if observe:
                 received += 1
                 if received == 1:
                     observe("model_first_chunk")
+                if usage := _usage_payload(getattr(chunk, "usage", None)):
+                    observe("model_usage", **usage)
             for choice in chunk.choices or []:
                 delta = getattr(choice, "delta", None)
+                reason = getattr(choice, "finish_reason", None)
+                if reason:
+                    finished = True
+                reasoning = _delta_field(delta, "reasoning_content") or _delta_field(delta, "reasoning")
+                if reasoning:
+                    reasoning_chunks += 1
+                    reasoning_chars += len(str(reasoning))
+                    if (
+                        reasoning_limit
+                        and reasoning_chars > reasoning_limit
+                        and not provider.get("_allow_unexpected_reasoning_with_text")
+                    ):
+                        finish = "unexpected_reasoning"
+                        raise UnexpectedReasoning()
                 if observe:
-                    if getattr(delta, "reasoning_content", None):
-                        reasoning_chunks += 1
-                    reason = getattr(choice, "finish_reason", None)
                     if reason in {"stop", "length", "content_filter", "tool_calls", "function_call"}:
                         finish = reason
                 text = _delta_text(getattr(delta, "content", None)) if delta is not None else ""
@@ -664,10 +752,16 @@ async def _chat_openai_chat(
                     if observe and not chunks:
                         observe("model_first_text")
                     chunks.append(text)
+                    text_chars += len(text)
     finally:
         await _close_quietly(client)
-    if observe:
-        observe("model_stream_summary", chunks=received, reasoning_chunks=reasoning_chunks, finish_reason=finish)
+        if observe:
+            observe("model_stream_summary", chunks=received, reasoning_chunks=reasoning_chunks,
+                    reasoning_chars=reasoning_chars, text_chars=text_chars, finish_reason=finish)
+    if provider.get("_probe_observations") is not None:
+        provider["_probe_observations"]["reasoning_chunks"] = reasoning_chunks
+    if saw_chunk and not finished:
+        raise errors.UpstreamEOFError("上游流未正常结束（缺少 finish 标记）")
     return "".join(chunks)
 
 
@@ -685,11 +779,11 @@ def _responses_payload(
     instructions = "\n\n".join(
         _text_of_content(message.get("content"))
         for message in messages
-        if message.get("role") == "system"
+        if _wire_message_role(message) == "system"
     )
     input_items: list[dict[str, Any]] = []
     for message in messages:
-        role = message.get("role")
+        role = _wire_message_role(message)
         if role == "system":
             continue
         if role == "tool":
@@ -800,6 +894,8 @@ async def _chat_openai_responses(
         )
     await _raise_for_status(response)
     data = response.json()
+    if (observer := request_observer.get()) and (usage := _usage_payload(data.get("usage"))):
+        observer("model_usage", **usage)
     if data.get("error"):
         raise _provider_error(json.dumps(data["error"], ensure_ascii=False))
     return _responses_output_text(data)
@@ -835,7 +931,7 @@ def _anthropic_payload(
     system_chunks = [
         _text_of_content(message.get("content"))
         for message in messages
-        if message.get("role") == "system"
+        if _wire_message_role(message) == "system"
     ]
     if json_mode:
         system_chunks.append("只输出一个合法的 JSON 对象，不要输出任何其他文字。")
@@ -849,7 +945,7 @@ def _anthropic_payload(
             pending_results.clear()
 
     for message in messages:
-        role = message.get("role")
+        role = _wire_message_role(message)
         if role == "system":
             continue
         if role == "tool":
@@ -918,8 +1014,13 @@ def _anthropic_payload(
         else None
     )
     if budget is not None:
-        # 协议要求 budget_tokens < max_tokens：声明值不足时抬高到预算 + 余量
-        payload["max_tokens"] = max(payload["max_tokens"], budget + ANTHROPIC_THINKING_HEADROOM)
+        if _max_output_limit(provider) is None:
+            payload["max_tokens"] = max(payload["max_tokens"], budget + ANTHROPIC_THINKING_HEADROOM)
+        else:
+            budget = min(budget, payload["max_tokens"] // 2)
+            if budget < 1024:
+                raise ProviderError("当前输出上限不足以同时容纳 Claude 思考和正文，请关闭思考或提高上限",
+                                    code="thinking_budget", retryable=False)
         payload["thinking"] = {"type": "enabled", "budget_tokens": budget}
     system_text = "\n\n".join(chunk for chunk in system_chunks if chunk)
     if system_text:
@@ -970,6 +1071,8 @@ async def _chat_anthropic(
         )
     await _raise_for_status(response)
     data = response.json()
+    if (observer := request_observer.get()) and (usage := _usage_payload(data.get("usage"))):
+        observer("model_usage", **usage)
     return "".join(
         part.get("text", "")
         for part in data.get("content") or []
@@ -987,13 +1090,7 @@ async def _openai_chat_turn(
     tool_choice: str | None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     client = build_client(provider)
-    kwargs: dict[str, Any] = {}
-    limit = _max_output_limit(provider)
-    if limit is not None:
-        kwargs["max_tokens"] = limit
-    effort = _openai_reasoning_effort(provider)
-    if effort:
-        kwargs["extra_body"] = {"reasoning_effort": effort}
+    kwargs = model_runtime.chat_options(provider, _max_output_limit(provider))
     if tools:
         kwargs["tools"] = _openai_tools(tools)
         kwargs["tool_choice"] = tool_choice or "auto"
@@ -1004,7 +1101,7 @@ async def _openai_chat_turn(
     try:
         stream = await client.chat.completions.create(
             model=provider.get("model") or "",
-            messages=_openai_wire_messages(messages),  # type: ignore[arg-type]
+            messages=_openai_wire_messages_safe(messages),  # type: ignore[arg-type]
             temperature=TEMPERATURE,
             stream=True,
             **kwargs,
@@ -1246,10 +1343,10 @@ async def stream_turn(
         yield event
 
 
-# ---------- E2E fixture 模式：STUDYMATE_E2E_FIXTURE=1 时 LLM 调用不外呼 ----------
+# ---------- E2E fixture 模式：LORE_E2E_FIXTURE=1 时 LLM 调用不外呼 ----------
 
-FIXTURE_ENV = "STUDYMATE_E2E_FIXTURE"
-FIXTURE_SCENARIO_ENV = "STUDYMATE_E2E_SCENARIO"
+FIXTURE_ENV = "LORE_E2E_FIXTURE"
+FIXTURE_SCENARIO_ENV = "LORE_E2E_SCENARIO"
 FIXTURE_STREAM_SEGMENTS = (
     "这是固定测试回复的第一段：先把要讲的概念立起来。",
     "第二段：用一个具体例子把要点串起来。",
@@ -1346,6 +1443,46 @@ def fixture_guided_curriculum() -> dict[str, Any]:
 
 
 def _fixture_chat(fixture_kind: str | None) -> str:
+    if fixture_kind == "course_review":
+        return '{"files":[],"data":{"findings":[]},"report":{}}'
+    if fixture_kind and fixture_kind.startswith("course_sized:"):
+        size, install, diagnostic = map(int, fixture_kind.split(":")[1:])
+        course = json.loads(_fixture_chat("course_plan_setup"))
+        rows = json.loads(_fixture_chat(f"course_stage:0:{size}:{install}:{diagnostic}"))["data"]["nodes"]
+        edges = []
+        for i, row in enumerate(rows, 1):
+            row.update(id=f"step.{i}", status="未开始", prerequisites=[f"step.{i-1}"] if i > 1 else [])
+            if i > 1:
+                edges.append({"from": f"step.{i-1}", "to": row["id"], "reason": "核对前一批输入"})
+        if size >= 12:
+            rows[size//2]["practice"] = "独立任务：合并两份统计；达标证据：核对合计并解释差异"
+        course["data"] = {"nodes": rows, "edges": edges}
+        course["report"]["knowledge"][0]["apply"] = size
+        return json.dumps(course, ensure_ascii=False)
+    if fixture_kind and fixture_kind.startswith("course_stages:"):
+        course = json.loads(_fixture_chat("course_plan_setup"))
+        course["data"] = {}
+        course["report"]["stages"] = [f"阶段 {i+1} 的独立交付" for i in range(int(fixture_kind.split(":")[1]))]
+        course["report"]["handoffs"] = ["独立交付"] * len(course["report"]["stages"])
+        course["report"]["knowledge"] = [
+            {"name": f"样本分析{i+1}", "stage": i+1, "requires": [f"样本分析{i}"] if i else []}
+            for i in range(len(course["report"]["stages"]))]
+        course["report"]["brief"]["contract"] = "输入样本每行一条记录，独立交付时按有效记录计数。"
+        return json.dumps(course, ensure_ascii=False)
+    if fixture_kind and fixture_kind.startswith("course_stage:"):
+        index, size, install, diagnostic = map(int, fixture_kind.split(":")[1:])
+        rows = []
+        for j in range(size):
+            label = f"样本 {index+1}-{j+1}"
+            rows.append({"title": f"分析{label}", "objective": f"核对{label}的计数", "kind": "实操",
+                         "problem": f"独立交付的{label}有多条记录", "practice": f"随堂自测：统计{label}的记录"})
+        if not index and install:
+            rows[0].update(title="安装 Python 并运行分析脚本", objective="运行脚本核对第一组样本")
+        if not index and diagnostic:
+            rows[0]["problem"] = "起点自测：统计两行数据，核对计数，不会时复习循环。"
+        rows[-1]["practice"] = f"独立任务：分析新目录 {index+1}；达标证据：核对总数，解释选择"
+        mapping = {"name": f"样本分析{index+1}", "teach": 1, "practice": 2, "apply": size}
+        return json.dumps({"files": [], "data": {"nodes": rows}, "report": {"coverage": [mapping]}}, ensure_ascii=False)
     if fixture_kind == "grade_strict":
         return '{"criteria_checks":[{"id":1,"met":false,"quote":""}],"comment":"请补充关键步骤。"}'
     if fixture_kind == "grade":
@@ -1411,6 +1548,8 @@ def _fixture_chat(fixture_kind: str | None) -> str:
                 },
             }
         data = fixture_guided_curriculum() if fixture_kind != "generate" else FIXTURE_CURRICULUM
+        if fixture_kind != "generate":
+            data["nodes"][0]["practice"] = "随堂自测：给一段新的请求标出参与角色"
         if fixture_kind == "course_plan_setup":
             report["brief"] = {"name": "Python 入门", "purpose": "安装并用 Python 运行脚本",
                                "environment": {"tool": "Python", "compatibility": "Windows",
@@ -1418,7 +1557,7 @@ def _fixture_chat(fixture_kind: str | None) -> str:
             data["nodes"][0].update(title="安装 Python 并运行首个脚本",
                                     objective="验证安装并运行脚本，观察终端输出",
                                     problem="电脑上还没有可用的 Python",
-                                    practice="独立任务：运行另一个脚本；达标证据：在终端看到对应的输出")
+                                    practice="随堂自测：运行另一个脚本并核对终端输出")
             data["nodes"][1].update(title="用脚本处理一份文件清单", objective="运行脚本并说明处理顺序",
                                     problem="需要核对两份文件清单",
                                     practice="独立任务：处理一份新清单；达标证据：给出输出并解释一项选择")
@@ -1426,6 +1565,9 @@ def _fixture_chat(fixture_kind: str | None) -> str:
             data["nodes"][0].update(title="用网络面板定位请求",
                                     objective="从网络面板找出一条请求并解释其状态",
                                     problem="起点自测：先找出最近一条请求并读出状态，卡住时回顾如何打开网络面板。")
+        if fixture_kind != "generate":
+            report["knowledge"] = [{"name": data["nodes"][0]["title"], "stage": 1, "requires": [],
+                                    "teach": 1, "practice": 1, "apply": 2}]
         return json.dumps({"files": [], "data": data, "report": report}, ensure_ascii=False)
     if fixture_kind == "memory_suggest":
         return json.dumps(
@@ -1516,6 +1658,7 @@ async def chat_once(
     fixture_kind: str | None = None,
     max_seconds: float | None = None,
     max_attempts: int | None = None,
+    retry_connect_only: bool = False,
 ) -> str:
     """非流式调用，temperature 0.2；json_mode 按协议启用结构化输出。
 
@@ -1524,10 +1667,25 @@ async def chat_once(
     整体重试 LLM_RETRIES 次；某一格式持续失败仍抛原异常。
 
     max_seconds 覆盖本次调用的**总时限**（默认 MAX_SECONDS，即
-    `STUDYMATE_LLM_MAX_SECONDS`）：绝对 deadline 覆盖全部重试与退避，到点抛
+    `LORE_LLM_MAX_SECONDS`）：绝对 deadline 覆盖全部重试与退避，到点抛
     LLMDeadlineExceeded 且不再重试。<=0 表示不限时。建课/产课长派工传 1800。
+    max_attempts 必须是大于等于 1 的整数，表示本次调用最多执行多少轮。
     """
+    if max_attempts is not None and (
+        isinstance(max_attempts, bool) or not isinstance(max_attempts, int) or max_attempts < 1
+    ):
+        raise ValueError("max_attempts 必须是大于等于 1 的整数")
     if is_fixture_mode():
+        if provider.get("_probe"):
+            return json.dumps({"ok": True})
+        if fixture_kind in ("interview", "interview_followup"):
+            data = json.loads(messages[-1]["content"])
+            clarify = fixture_kind == "interview" and data["level"] == "自动判断" and len(data["goal"]) <= 10
+            return json.dumps({
+                "summary": (data["goal"] + "".join("，" + turn["answer"] for turn in data["turns"]))[:600],
+                "level": data["level"], "question": "你希望学完后能独立完成什么？" if clarify else "",
+                "choices": ["完成一个小项目", "解决日常问题", "掌握核心概念"] if clarify else [],
+            })
         return _fixture_chat(fixture_kind)
     api_format = str(provider.get("api_format") or "openai_chat")
     if api_format not in API_FORMATS:
@@ -1543,13 +1701,42 @@ async def chat_once(
     last: Exception | None = None
     observe = request_observer.get()
     attempts = LLM_RETRIES if max_attempts is None else min(LLM_RETRIES, max_attempts)
+    selected = provider
+    if api_format == "openai_chat" and json_mode and not provider.get("_force_json_mode"):
+        cached = model_runtime.get_cached_profile(provider)
+        if cached and cached.get("supports_json_mode") is False:
+            selected = {**provider, "_prompt_json_only": True}
+
+    async def invoke():
+        try:
+            return await call(selected, messages, json_mode)
+        except Exception as exc:
+            if (api_format != "openai_chat" or not json_mode
+                    or selected.get("_prompt_json_only")
+                    or not provider_adapters.json_mode_rejected(exc)):
+                raise
+            if observe:
+                observe("model_response", status="json_mode_rejected",
+                        http_status=getattr(exc, "status_code", None) or getattr(exc, "status", None))
+                observe("model_request", protocol=api_format, compatibility_retry="json_mode")
+            text = await call({**selected, "_prompt_json_only": True}, messages, json_mode)
+            if isinstance(extract_json(text), dict):
+                if provider.get("_probe"):
+                    provider["_json_mode_fallback"] = True
+                else:
+                    try:
+                        model_runtime.remember_json_mode(provider, False)
+                    except OSError:
+                        logger.warning("Unable to persist JSON mode capability")
+            return text
+
     for attempt in range(attempts):
         began = time.monotonic()
         if observe:
             observe("model_request", attempt=attempt + 1, protocol=api_format)
         try:
             text = await _await_within_deadline(
-                lambda: call(provider, messages, json_mode), deadline, limit
+                invoke, deadline, limit
             )
         except LLMDeadlineExceeded:
             if observe:
@@ -1562,7 +1749,12 @@ async def chat_once(
                 status_code = exc.status_code if isinstance(exc, APIStatusError) else exc.status if isinstance(exc, ProviderError) else None
                 observe("model_response", attempt=attempt + 1, status=type(exc).__name__,
                         http_status=status_code, duration_ms=round((time.monotonic() - began) * 1000))
-            if not _is_transient(exc) or attempt == attempts - 1:
+            # Long course requests may already incur usage when a read fails. Only
+            # reconnect if the transport failed to establish a connection.
+            retryable = _is_transient(exc)
+            if retry_connect_only:
+                retryable = _has_connect_failure(exc)
+            if not retryable or attempt == attempts - 1:
                 raise
             last = exc
             await _sleep_within_deadline(retry_delay(exc, 1.5 * (attempt + 1)), deadline, limit)
@@ -1571,7 +1763,7 @@ async def chat_once(
             observe("model_response", attempt=attempt + 1, status="ok" if text.strip() else "empty",
                     output_chars=len(text), duration_ms=round((time.monotonic() - began) * 1000))
         if not text.strip():
-            if attempt == attempts - 1:
+            if retry_connect_only or attempt == attempts - 1:
                 raise EmptyModelResponse("上游返回空响应")
             await _sleep_within_deadline(1.5 * (attempt + 1), deadline, limit)
             continue
@@ -1580,7 +1772,7 @@ async def chat_once(
 
 
 def extract_json(text: str) -> Any:
-    """容错解析 LLM 输出的 JSON：剥代码围栏、截首尾大括号。失败返回 None。"""
+    """保留最外层类型，仅接受单个完整值，避免把截断数组中的对象当成结果。"""
     if not text:
         return None
     stripped = text.strip()
@@ -1588,15 +1780,14 @@ def extract_json(text: str) -> Any:
         lines = stripped.splitlines()
         if len(lines) >= 2 and lines[-1].strip().startswith("```"):
             stripped = "\n".join(lines[1:-1]).strip()
-    for open_char, close_char in (("{", "}"), ("[", "]")):
-        start = stripped.find(open_char)
-        end = stripped.rfind(close_char)
-        if start != -1 and end > start:
-            try:
-                return json.loads(stripped[start : end + 1])
-            except json.JSONDecodeError:
-                continue
     try:
         return json.loads(stripped)
     except json.JSONDecodeError:
-        return None
+        start = re.search(r"[\[{]", stripped)
+        if not start:
+            return None
+        try:
+            value, end = json.JSONDecoder().raw_decode(stripped, start.start())
+        except json.JSONDecodeError:
+            return None
+        return None if re.search(r"[\[\]{}]", stripped[end:]) else value

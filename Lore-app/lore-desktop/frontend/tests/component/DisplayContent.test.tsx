@@ -18,9 +18,7 @@ const { push, workspace, api, streamChat } = vi.hoisted(() => ({
     getWorkspace: vi.fn(),
     attachmentFileUrl: vi.fn(() => "#"),
     courseFileUrl: vi.fn(() => "#"),
-    draftFileUrl: vi.fn(() => "#"),
     uploadAttachment: vi.fn(),
-    promoteDraft: vi.fn(),
     renameSession: vi.fn(),
   },
   streamChat: vi.fn(),
@@ -33,10 +31,7 @@ vi.mock("@/lib/workspace", () => ({
 }));
 vi.mock("@/lib/api", () => ({
   api,
-  buildDraft: vi.fn(),
   streamChat,
-  recheckTicket: vi.fn(),
-  retryTicket: vi.fn(),
 }));
 
 const sessionMeta: SessionMeta = {
@@ -72,8 +67,6 @@ function loadSession(messages: ChatMessage[]) {
     refreshSessions: vi.fn(),
     refreshSubjects: vi.fn(),
     setMisconceptionDraft: vi.fn(),
-      // 建课编排开始/结束由 ChatView 上报（侧栏转圈推导用）
-      setBuildingSessionId: vi.fn(),
   };
   api.getSettings.mockResolvedValue(makeSettings([makeProvider()]));
 }

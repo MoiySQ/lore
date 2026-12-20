@@ -76,8 +76,6 @@ const api = vi.hoisted(() => ({
   getWorkspace: vi.fn(),
   attachmentFileUrl: vi.fn(() => "#"),
   courseFileUrl: vi.fn(() => "#"),
-  draftFileUrl: vi.fn(() => "#"),
-  promoteDraft: vi.fn(),
   uploadAttachment: vi.fn(),
   stopSession: vi.fn(),
 }));
@@ -104,10 +102,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     api,
-    buildDraft: vi.fn(),
     streamChat,
-    recheckTicket: vi.fn(),
-    retryTicket: vi.fn(),
   };
 });
 

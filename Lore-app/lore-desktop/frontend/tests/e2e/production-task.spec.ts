@@ -177,13 +177,13 @@ test("production task renders a single card with a lesson entry and persists the
     "done",
   );
 
-  // 课件入口常显（不在折叠 details 里），href 指向 /lesson?subject&node&workspace
+  // 课件入口常显（不在折叠 details 里），href 指向课程窗口
   const openLesson = page.getByTestId("open-lesson");
   await expect(openLesson).toBeVisible();
   const href = await openLesson.getAttribute("href");
   expect(href, "打开课件应有 href").toBeTruthy();
   const url = new URL(href!, "http://localhost");
-  expect(url.pathname).toBe("/lesson");
+  expect(url.pathname).toBe("/courses");
   expect(url.searchParams.get("subject")).toBe(SUBJECT);
   expect(url.searchParams.get("node")).toBe(NODE);
   expect(url.searchParams.get("workspace"), "课件链接应带已解析工作区").toBeTruthy();

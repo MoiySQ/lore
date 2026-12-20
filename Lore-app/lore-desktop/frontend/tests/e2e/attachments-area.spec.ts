@@ -11,7 +11,7 @@ test("the chat right rail exposes the attachments area for the associated subjec
   request,
 }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   // 未关联科目时不渲染附件区
   await expect(page.getByTestId("chat-attachments-area")).toHaveCount(0);

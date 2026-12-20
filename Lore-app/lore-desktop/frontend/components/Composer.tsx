@@ -175,6 +175,7 @@ interface ComposerProps {
    */
   fillHandle?: RefObject<ComposerFillHandle | null>;
   onSend: (text: string, attachments: UploadedAttachment[]) => void;
+  onCourseGoal?: (goal: string) => void;
   onStop: () => void;
 }
 
@@ -196,6 +197,7 @@ export function Composer({
   onSessionActiveChange,
   adoptNewDraftInto = null,
   fillHandle,
+  onCourseGoal,
   onSend,
   onStop,
 }: ComposerProps) {
@@ -388,7 +390,7 @@ export function Composer({
       <div className={clsx("mx-auto w-full", elevated ? "max-w-[720px]" : "max-w-3xl")}>
         <div
           className={clsx(
-            "flex flex-col rounded-3xl border bg-[var(--surface-card)] p-3 shadow-card transition-all",
+            "composer-paper flex flex-col rounded-3xl border bg-[var(--surface-card)] p-3 transition-shadow",
             "focus-within:border-brand focus-within:shadow-md focus-within:ring-2 focus-within:ring-brand/15",
             dragActive && "border-brand ring-2 ring-brand/20",
           )}
@@ -413,7 +415,7 @@ export function Composer({
               {pending.map((p) => (
                 <div
                   key={p.key}
-                  className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] py-1 pl-1 pr-2 text-xs shadow-xs"
+                  className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] py-1 pl-1 pr-2 text-xs shadow-xs"
                   style={{ borderColor: p.status === "error" ? "rgb(239 68 68 / 0.5)" : undefined }}
                   title={p.status === "error" ? "上传失败" : p.file.name}
                 >
@@ -470,7 +472,7 @@ export function Composer({
           </div>
 
           {/* 底部工具条：左侧附件，右侧「模型 + 思考档位 + 发送」（2026-10-04 拍板：下拉靠右） */}
-          <div className="mt-2 flex items-center justify-between border-t border-[var(--border)] pt-2">
+          <div className="composer-controls mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2">
             <div className="flex items-center gap-1.5">
               <input
                 ref={fileInputRef}
@@ -491,11 +493,15 @@ export function Composer({
               >
                 <Paperclip className="h-4 w-4" />
               </button>
+              {onCourseGoal && !disabled && !streaming && !sendPending && !pending.length &&
+                !!value.trim() && value.trim().length <= 600 &&
+                <button type="button" className="shrink-0 rounded-lg px-2 py-1 text-xs text-[var(--link)] hover:bg-brand/5"
+                  onClick={() => {onCourseGoal(value.trim()); clearDraft();}}>用这条消息开课</button>}
             </div>
 
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="composer-models relative ml-auto flex min-w-0 max-w-full items-center gap-2">
               {/* 模型快捷切换 + 推理档位下拉（都向上展开；会话内切换写会话绑定） */}
-              <div className={clsx("flex min-w-0 items-center gap-1", DROPDOWN_UPWARD)}>
+              <div className={clsx("composer-selectors flex min-w-0 items-center gap-1", DROPDOWN_UPWARD)}>
                 <ModelSelector
                   settings={settings}
                   onUpdated={onUpdated}

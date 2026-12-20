@@ -13,7 +13,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from . import curriculum_store
-from . import yaml_hygiene
 from .config import DATA_DIR, ensure_dirs, load_settings
 from .router_registry import register_learning_routes
 from .routers import fs_browse, uploads
@@ -49,6 +48,7 @@ app.add_middleware(
 )
 
 @app.get("/api/account")
+@app.get("/api/runtime")
 def local_account():
     return {"shared": False}
 
@@ -65,11 +65,7 @@ app.mount("/api/exports", StaticFiles(directory=_exports_root, html=True), name=
 
 @app.get("/api/health")
 def health() -> dict[str, object]:
-    # engine：引擎模式标识（批 5 起恒为 node——python 渲染链已退役；保留字段供前端与排障）；
-    # yaml_hygiene：采样工作区是否还有旧格式（多行标量）yaml——上游 TS 解析器不认，
-    # 有即提示跑 backend/scripts/migrate_yaml.py（只报不迁，见 yaml_hygiene 模块注释）
     return {
         "status": "ok",
-        "engine": "node",
-        "yaml_hygiene": yaml_hygiene.snapshot(),
+        "engine": "lore",
     }

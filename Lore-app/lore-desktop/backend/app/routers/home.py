@@ -1,6 +1,6 @@
-"""工作区主页：全工作区导出的阅读端 SPA 入口（app/exporter.export_workspace_home，按需刷新）。
+"""工作区主页：全工作区导出的 Lore 阅读入口（app/exporter.export_workspace_home，按需刷新）。
 
-gen_home 主页渲染已随 python 引擎退役；主页 = 上游导出应用自带的首页。
+主页由 Lore 导出器生成。
 `/api/home/{file_path}` 仍把工作区根作为只读文件根（旧产物时代的相对引用兜底），
 路径越出即拒。
 """
@@ -44,10 +44,7 @@ CONTENT_TYPES = {
 
 @router.get("/home")
 def get_home(workspace: str | None = None) -> FileResponse:
-    """工作区主页。node 模式 = 全工作区导出入口（按需刷新）；python 模式 = <ws>/index.html。
-
-    可选 `?workspace=` 指定工作区。
-    """
+    """工作区主页，可选 `?workspace=` 指定工作区。"""
     with _scope(workspace):
         try:
             entry = exporter.export_workspace_home()["entry"]

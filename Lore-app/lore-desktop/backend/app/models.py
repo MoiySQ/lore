@@ -1,24 +1,15 @@
 """Pydantic 请求/响应模型。"""
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal
 
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 Role = Literal["system", "user", "assistant"]
 
 APIFormat = Literal["openai_chat", "openai_responses", "anthropic"]
-
-LEGACY_VISION_MODES = ("auto", "on", "off")
-LEGACY_THINKING_TIERS = ("off", "low", "medium", "high")
-LEGACY_REASONING_VARIANTS = ["off", "low", "medium", "high"]
-
-
-def _legacy_modalities(vision: str) -> dict[str, bool]:
-    return {"text": True, "image": vision == "on", "video": False, "pdf": False}
-
 
 class Message(BaseModel):
     role: Role
@@ -54,32 +45,6 @@ class ModelEntry(BaseModel):
     capabilities: ModelCapabilities | None = None
     enabled: bool = True
 
-    @model_validator(mode="before")
-    @classmethod
-    def _upgrade_legacy(cls, data: Any) -> Any:
-        """旧模型字段（vision 三态 / thinking 四档）按迁移规则补齐新字段。"""
-        if not isinstance(data, dict):
-            return data
-        if "vision" not in data and "thinking" not in data:
-            return data
-        upgraded = {key: value for key, value in data.items() if key not in ("vision", "thinking")}
-        vision = str(data.get("vision") or "auto")
-        thinking = str(data.get("thinking") or "off")
-        if upgraded.get("modalities") is None and vision in ("on", "off"):
-            upgraded["modalities"] = _legacy_modalities(vision)
-        if (
-            upgraded.get("reasoning") is None
-            and thinking in LEGACY_THINKING_TIERS
-            and thinking != "off"
-        ):
-            upgraded["reasoning"] = {
-                "enabled": True,
-                "variants": list(LEGACY_REASONING_VARIANTS),
-                "default_variant": thinking,
-            }
-        return upgraded
-
-
 class ProviderEntry(BaseModel):
     id: str = ""
     name: str = ""
@@ -97,19 +62,6 @@ class ActiveRef(BaseModel):
     provider_id: str = ""
     model: str = ""
     reasoning_variant: str | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _upgrade_legacy(cls, data: Any) -> Any:
-        """旧 active.thinking → reasoning_variant（"off" 原样保留为档位名）。"""
-        if not isinstance(data, dict) or "thinking" not in data:
-            return data
-        upgraded = {key: value for key, value in data.items() if key != "thinking"}
-        tier = data.get("thinking")
-        if tier and not upgraded.get("reasoning_variant"):
-            upgraded["reasoning_variant"] = str(tier)
-        return upgraded
-
 
 class Settings(BaseModel):
     expected_revision: int | None = Field(default=None, ge=0)
@@ -198,11 +150,6 @@ class PatchSubjectRequest(BaseModel):
     name: str | None = None
     goal: str | None = None
     status: str | None = None
-
-
-class SaveCurriculumRequest(BaseModel):
-    nodes: list[dict[str, Any]] = Field(default_factory=list)
-    edges: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class UpdateProgressRequest(BaseModel):

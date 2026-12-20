@@ -15,6 +15,7 @@ from ..config import (
 )
 from ..llm import chat_once
 from .. import model_catalog
+from .. import model_runtime
 from ..scope import account_id
 from ..models import ActiveRef, ProviderTestRequest, Settings
 
@@ -185,7 +186,21 @@ async def discover_models(payload: ProviderTestRequest) -> dict[str, Any]:
         else:
             raise HTTPException(422, "请先填写 API Key。")
     try:
-        return await model_catalog.list_models(url, payload.api_format, api_key)
+        result = await model_catalog.list_models(url, payload.api_format, api_key)
+        for item in result.get("models") or []:
+            if not isinstance(item, dict):
+                continue
+            profile = model_runtime.resolve_model_profile(
+                {
+                    "base_url": payload.base_url,
+                    "api_format": payload.api_format,
+                    "model": item.get("id", ""),
+                    "api_key": api_key,
+                }
+            )
+            item["family"] = profile.family
+            item["preset"] = profile.as_dict()
+        return result
     except model_catalog.CatalogError as exc:
         raise HTTPException(502, str(exc)) from None
 
@@ -205,11 +220,16 @@ async def test_provider(payload: ProviderTestRequest) -> dict[str, Any]:
     }
     started = time.perf_counter()
     try:
-        sample = await chat_once(provider, [{"role": "user", "content": "ping，请回复 ok"}])
+        probe = await model_runtime.probe_model(provider, chat_once, force=True)
     except Exception as exc:  # noqa: BLE001 - 上游错误统一转 502
         raise HTTPException(502, f"{type(exc).__name__}: {exc}") from None
+    if not probe.get("ok"):
+        raise HTTPException(502, f"{probe.get('error_type', 'ProviderError')}: {probe.get('error', '模型探测失败')}")
+    profile = probe.get("profile") or model_runtime.resolve_model_profile(provider).as_dict()
     return {
         "ok": True,
         "latency_ms": round((time.perf_counter() - started) * 1000),
-        "sample": sample[:200],
+        "sample": "ok",
+        "cached": bool(probe.get("cached")),
+        "profile": profile,
     }

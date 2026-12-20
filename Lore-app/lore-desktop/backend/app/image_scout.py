@@ -17,8 +17,6 @@ import ipaddress
 import re
 import socket
 import struct
-import subprocess
-import sys
 import time
 from datetime import date
 from html.parser import HTMLParser
@@ -29,7 +27,6 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
-from .config import SCRIPTS_DIR
 from .llm import is_fixture_mode
 
 PAGES_PER_SITE = 8
@@ -485,27 +482,32 @@ async def _download_image(
 
 
 def _run_pool_check(base: Path) -> list[str]:
-    """check_pool.py 自检；任何异常只转 Gaps，不抛出（图片库为空也合格）。"""
-    gate = SCRIPTS_DIR / "check_pool.py"
-    if not gate.is_file():
-        return ["自检脚本缺失：scripts/check_pool.py"]
-    import os
-
-    try:
-        check = subprocess.run(
-            [sys.executable, "-B", str(gate), str(base)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=60,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"},
-        )
-        if check.returncode != 0:
-            return [line.strip() for line in (check.stdout or "").splitlines() if line.strip()]
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        return [f"自检执行失败：{type(exc).__name__}: {exc}"]
-    return []
+    """校验图片库存与索引，不启动第二个 Python 进程。"""
+    pool = base / POOL_DIR_REL
+    index = base / POOL_INDEX_REL
+    if not pool.is_dir():
+        return []
+    problems: list[str] = []
+    indexed: set[str] = set()
+    if index.is_file():
+        for line in index.read_text(encoding="utf-8").splitlines():
+            if line.startswith("|") and not line.startswith("|---") and line != INDEX_HEADER:
+                cells = [part.strip() for part in line.strip("|").split("|")]
+                if cells:
+                    indexed.add(cells[0])
+    for image in pool.iterdir():
+        if not image.is_file():
+            continue
+        if image.suffix.lower() not in IMAGE_EXTS:
+            problems.append(f"不支持的图片格式：{image.name}")
+        if image.name not in indexed:
+            problems.append(f"图片未登记：{image.name}")
+        try:
+            if image.stat().st_size > MAX_BYTES:
+                problems.append(f"图片超过大小限制：{image.name}")
+        except OSError as exc:
+            problems.append(f"图片无法读取：{image.name}（{exc}）")
+    return problems
 
 
 def _page_title(html: str) -> str:

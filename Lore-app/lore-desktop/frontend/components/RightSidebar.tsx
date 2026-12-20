@@ -175,7 +175,7 @@ export function RightSidebar({
             slug={activeSubjectSlug}
             workspace={activeWorkspace}
             layout="stacked"
-            splitStorageKey="studymate-chat-rail-graph-split"
+            splitStorageKey="lore-chat-rail-graph-split"
             onSelectNode={(id) =>
               router.push(
                 courseURL(activeSubjectSlug, activeWorkspace, id),

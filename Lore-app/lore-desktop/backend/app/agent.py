@@ -37,12 +37,12 @@ IDLE_NUDGE = "（上一轮没有任何输出，请直接给出最终答复。）
 # 为什么需要：`llm.REQUEST_TIMEOUT` 是 **per-read** 超时，网关只要在窗口内吐过字节就永不触发
 # （实测有会话在 `agent_start` 之后静默 9507s）；轮数预算也封不住"一轮本身跑了半小时"。
 # 两个口径分开：聊天一轮 300s 就该给答案了；建课/产课的单次派工实测可达 694s，给 1800s。
-CHAT_MAX_SECONDS = float(os.getenv("STUDYMATE_CHAT_MAX_SECONDS", "300") or 300)
-ORCH_MAX_SECONDS = float(os.getenv("STUDYMATE_ORCH_MAX_SECONDS", "1800") or 1800)
+CHAT_MAX_SECONDS = float(os.getenv("LORE_CHAT_MAX_SECONDS", "300") or 300)
+ORCH_MAX_SECONDS = float(os.getenv("LORE_ORCH_MAX_SECONDS", "1800") or 1800)
 # 建课收口阶段的墙钟：本轮只做纯最终输出（不跑工具），不需要聊天那 300s；
-# 默认取聊天上限与 120s 的较小值，可用 STUDYMATE_INTERVIEW_FINALIZE_MAX_SECONDS 覆盖。
+# 默认取聊天上限与 120s 的较小值，可用 LORE_INTERVIEW_FINALIZE_MAX_SECONDS 覆盖。
 INTERVIEW_FINALIZE_MAX_SECONDS = float(
-    os.getenv("STUDYMATE_INTERVIEW_FINALIZE_MAX_SECONDS", str(min(CHAT_MAX_SECONDS, 120)))
+    os.getenv("LORE_INTERVIEW_FINALIZE_MAX_SECONDS", str(min(CHAT_MAX_SECONDS, 120)))
     or min(CHAT_MAX_SECONDS, 120)
 )
 
@@ -292,7 +292,7 @@ FIXTURE_TOOL_SCRIPTS: dict[str, list[dict[str, Any]]] = {
         },
         {"text": "评估完成：判定与掌握度已写入评估记录，可打开记录查看判分细节。"},
     ],
-    # 产课任务卡场景（E2E）：真实跑 produce_lesson fixture 链生成 HTML，工具回吐
+    # 产课任务卡场景（E2E）：真实跑 produce_lesson fixture 编译链，工具回吐
     # task/lesson 元数据并 emit task_update；前端据此渲染任务卡而非旧工具卡。
     "production_task": [
         {
@@ -300,7 +300,7 @@ FIXTURE_TOOL_SCRIPTS: dict[str, list[dict[str, Any]]] = {
                 {
                     "id": "call-1",
                     "name": "produce_lesson",
-                    "arguments": json.dumps({"node_id": "net.layers"}, ensure_ascii=False),
+                    "arguments": json.dumps({"node_id": "net.layers", "regenerate": True}, ensure_ascii=False),
                 }
             ]
         },

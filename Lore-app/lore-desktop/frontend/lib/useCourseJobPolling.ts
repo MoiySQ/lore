@@ -58,14 +58,14 @@ export function useCourseJobPolling(
     };
     document.addEventListener("visibilitychange", focus);
     window.addEventListener("focus", focus);
-    window.addEventListener("studymate-course-job", focus);
+    window.addEventListener("lore-course-job", focus);
     return () => {
       disposed = true;
       request?.abort();
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", focus);
       window.removeEventListener("focus", focus);
-      window.removeEventListener("studymate-course-job", focus);
+      window.removeEventListener("lore-course-job", focus);
     };
   }, [shared, revision, lock, latest]);
   return pollUnavailable;

@@ -11,8 +11,8 @@ async function smoke() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lore-release-test-"));
   const copied = path.join(scratch, "离线 Lore");
   const data = path.join(scratch, "学习 数据");
-  const release = process.env.LORE_RELEASE_DIR || process.env.STUDYMATE_RELEASE_DIR || path.resolve(__dirname, "../release");
-  const installed = process.env.STUDYMATE_TEST_INSTALL_DIR;
+  const release = process.env.LORE_RELEASE_DIR || path.resolve(__dirname, "../release");
+  const installed = process.env.LORE_TEST_INSTALL_DIR;
   if (!installed) fs.cpSync(path.join(release, "Lore"), copied, {recursive: true});
   const executable = path.join(installed || copied, "Lore.exe");
   let app;
@@ -102,7 +102,7 @@ async function smoke() {
     assert.match(reading.markdown, /^---/);
     assert.ok(reading.exercises.length);
     const exported = await (await request(`/api/courses/${slug}/reading`)).json();
-    assert.match(await (await request(exported.url)).text(), /studymate-client\.js/);
+    assert.match(await (await request(exported.url)).text(), /<title>[^<]*Lore/);
     const practice = await (await request(`/api/courses/${slug}/nodes/${node}/practice-state`)).json();
     assert.equal(practice.items[0].kind, "客观题");
     assert.equal("ans" in practice.items[0], false);
@@ -115,13 +115,13 @@ async function smoke() {
       samples.push(performance.now() - started);
     }
     samples.sort((a, b) => a - b);
-    await app.page.evaluate(() => localStorage.setItem("studymate-theme", "dark"));
+    await app.page.evaluate(() => localStorage.setItem("lore-theme", "dark"));
     await app.close();
     app = undefined;
     const restart = performance.now();
     await start();
     const restartMs = performance.now() - restart;
-    assert.equal(await app.page.evaluate(() => localStorage.getItem("studymate-theme")), "dark");
+    assert.equal(await app.page.evaluate(() => localStorage.getItem("lore-theme")), "dark");
     assert.equal((await (await request(jobPath)).json()).status, "ready");
     console.log(JSON.stringify({startupMs: Math.round(startupMs), restartMs: Math.round(restartMs), courseApiP95Ms: Math.round(samples[28]),
       samples: samples.length, checks: "course library, course generation, Markdown reader, static export, attachments, SSE, preference persistence, restart, crash cleanup"}));

@@ -167,7 +167,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let layout = Layout::detect()?;
     if layout.resources.is_some()
         && env::var("LORE_HARDWARE_ACCELERATION")
-            .or_else(|_| env::var("STUDYMATE_HARDWARE_ACCELERATION"))
+            .or_else(|_| env::var("LORE_HARDWARE_ACCELERATION"))
             .as_deref()
             != Ok("1")
     {

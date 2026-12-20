@@ -8,6 +8,8 @@ frontend/node_modules/
 desktop/node_modules/
 desktop/release/
 frontend/test-results/
+frontend/test-results-desktop/
+frontend/lint.json
 frontend/playwright-report/
 frontend/e2e-run*.log
 .playwright-cli/

@@ -1,8 +1,6 @@
 import {expect, test} from "@playwright/test";
-import fs from "node:fs";
-import path from "node:path";
 
-test("retrying an unbound lesson keeps the default separate from the new course draft", async ({page, request}) => {
+test("retrying an unbound lesson keeps the default separate from the new course", async ({page, request}) => {
   const settings = await (await request.get("/api/settings")).json();
   const provider = settings.providers[0];
   Object.assign(provider, {enabled: true, has_key: true, models: [
@@ -16,16 +14,30 @@ test("retrying an unbound lesson keeps the default separate from the new course 
   const retry = `**/api/course-jobs/${job.id}/retry`;
   await page.route(retry, route => route.fulfill({json: job}));
   await page.setViewportSize({width: 760, height: 660});
-  await page.goto("/courses?view=create");
+  await page.goto("/generate?view=task");
   const picker = page.getByLabel("继续生成的模型");
   await expect(picker).toHaveValue("0");
+  const nav = page.getByRole("navigation", {name: "AI 开课导航"});
+  await nav.getByRole("link", {name: "课程设计助手"}).click();
+  await expect(picker).toHaveCount(0);
   await page.getByLabel("课程生成模型").selectOption("1");
+  await nav.getByRole("link", {name: "开课任务"}).click();
   await expect(picker).toHaveValue("0");
   await picker.selectOption("1");
+  await nav.getByRole("link", {name: "课程设计助手"}).click();
+  await nav.getByRole("link", {name: "开课任务"}).click();
+  await expect(picker).toHaveValue("1");
   const main = page.locator("main");
   expect(await main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await picker.press("Tab");
   const button = page.getByRole("button", {name: "继续准备课件"});
+  const modelBox = (await picker.boundingBox())!;
+  const retryBox = (await button.boundingBox())!;
+  expect(retryBox.height).toBe(modelBox.height);
+  expect(retryBox.y).toBe(modelBox.y);
+  await page.setViewportSize({width: 320, height: 480});
+  await expect.poll(() => page.locator(".course-retry").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect((await button.boundingBox())!.y).toBeGreaterThan((await picker.boundingBox())!.y);
+  await picker.press("Tab");
   await expect(button).toBeFocused();
   const sent = page.waitForRequest(retry);
   await button.press("Enter");
@@ -35,7 +47,7 @@ test("retrying an unbound lesson keeps the default separate from the new course 
 test("course creation distinguishes unavailable settings from an empty model list", async ({page}) => {
   await page.route("**/api/settings", route => route.fulfill({status: 503, body: "offline"}));
   await page.setViewportSize({width: 760, height: 660});
-  await page.goto("/courses?view=create");
+  await page.goto("/generate");
   const picker = page.getByLabel("课程生成模型");
   await expect(page.getByRole("button", {name: "重新检查"})).toBeVisible();
   await expect(picker).toContainText("模型读取失败");
@@ -44,7 +56,7 @@ test("course creation distinguishes unavailable settings from an empty model lis
   await expect(picker).toContainText("暂无可用模型");
   await expect(picker).toBeDisabled();
   await expect(page.getByRole("link", {name: "模型设置", exact: true})).toHaveAttribute("href", "/settings/providers");
-  await expect(page.getByRole("button", {name: "生成我的课程"})).toBeDisabled();
+  await expect(page.getByRole("button", {name: "发送目标"})).toBeDisabled();
 });
 
 test("a failed connection test only marks its own button busy and handles non-JSON errors", async ({page}) => {
@@ -163,40 +175,181 @@ test("an attached file and stopped chat are restored through the desktop entry",
   expect(stored.messages[0].attachments[0].filename).toBe("desktop-note.txt");
 });
 
-test("legacy QA records remain internal on the course and library screens", async ({page, request}) => {
-  const data = process.env.STUDYMATE_DESKTOP_E2E_DATA;
-  if (!data || !path.basename(data).startsWith("studymate-desktop-e2e-")) throw Error("Missing isolated test data");
-  const workspace = path.join(data, "local", "workspace");
-  const slug = "legacy-desktop-ticket";
-  const id = "desktoplegacy01";
-  const course = path.join(workspace, ".learning", "subjects", slug);
-  fs.mkdirSync(path.dirname(course), {recursive: true});
-  fs.mkdirSync(course);
-  fs.writeFileSync(path.join(course, "subject.yaml"), "name: Desktop legacy fixture\nslug: legacy-desktop-ticket\n");
-  fs.writeFileSync(path.join(course, "curriculum.yaml"), "nodes: []\nedges: []\n");
-  const ticketFile = path.join(data, "local", "tickets.json");
-  const previousTickets = fs.existsSync(ticketFile) ? fs.readFileSync(ticketFile, "utf8") : undefined;
-  const tickets = previousTickets === undefined ? [] : JSON.parse(previousTickets);
-  fs.writeFileSync(ticketFile, JSON.stringify([...tickets, {
-    id, slug, kind: "produce", base_label: "workspace", status: "待处理", node_id: null,
-    created_at: Date.now() / 1000, updated_at: Date.now() / 1000, retries: 0,
-    problems: [{owner: "讲解", path: "lessons/01.md", line: "", message: "桌面旧质检工单"}], artifacts: [],
-  }]));
-  try {
-    await page.goto("/courses?subject=" + slug);
-    await expect(page.getByRole("heading", {name: "Desktop legacy fixture"})).toBeVisible();
-    await expect(page.getByTestId("subject-tickets-entry")).toHaveCount(0);
-    await expect(page.getByText(/质检工单|待确认的旧工单/)).toHaveCount(0);
-    await page.getByRole("link", {name: "课程库", exact: true}).click();
-    await expect(page.getByRole("heading", {name: "我的课程"})).toBeVisible();
-    await expect(page.getByTestId("pending-ownership-entry")).toHaveCount(0);
-    const stored = await (await request.get("/api/tickets/" + id)).json();
-    expect(stored.workspace).toBeFalsy();
-  } finally {
-    if (previousTickets === undefined) fs.rmSync(ticketFile, {force: true});
-    else fs.writeFileSync(ticketFile, previousTickets);
-    expect((await request.delete(`/api/courses/${slug}`)).ok()).toBe(true);
-  }
+test("editing and deleting chat turns persists across desktop reloads", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const provider = settings.providers[0];
+  Object.assign(provider, {api_key: "fixture-only", enabled: true, models: [{name: "fixture-chat", enabled: true}]});
+  settings.active = {provider_id: provider.id, model: "fixture-chat"};
+  expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+  await page.goto("/chat");
+  const input = page.getByRole("textbox");
+  const messages = page.getByTestId("chat-messages");
+  const original = "桌面会话编辑原始问题";
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "edit-note.txt", mimeType: "text/plain", buffer: Buffer.from("用于编辑测试的附件"),
+  });
+  await expect(page.getByText("edit-note.txt")).toBeVisible();
+  await input.fill(original);
+  await page.getByTitle("发送", {exact: true}).click();
+  await expect(messages.getByText("第四段：本次回复到此结束，欢迎继续提问。")).toBeVisible();
+  await expect(page.getByTitle("停止", {exact: true})).toHaveCount(0);
+  await expect(messages.locator('a[download="edit-note.txt"]')).toBeVisible();
+  await input.fill("桌面会话后续问题");
+  await page.getByTitle("发送", {exact: true}).click();
+  await expect(messages.getByText("第四段：本次回复到此结束，欢迎继续提问。")).toHaveCount(2);
+  await expect(page.getByTitle("停止", {exact: true})).toHaveCount(0);
+
+  const session = (await (await request.get("/api/sessions")).json())
+    .find((item: {title: string}) => item.title === original);
+  expect(session).toBeTruthy();
+  const readSession = async () => (await request.get(`/api/sessions/${session.id}`)).json();
+  expect((await readSession()).messages).toHaveLength(4);
+
+  await messages.getByText(original, {exact: true}).hover();
+  await page.getByTestId("user-message-edit").first().click();
+  const attachment = page.getByTestId("message-edit-attachment");
+  await expect(attachment).toContainText("edit-note.txt");
+  await attachment.getByTitle("移除 edit-note.txt").click();
+  await expect(attachment).toHaveCount(0);
+  await page.getByTestId("message-edit-cancel").click();
+  await expect(messages.locator('a[download="edit-note.txt"]')).toBeVisible();
+
+  await page.getByTestId("user-message-edit").first().click();
+  await expect(attachment).toContainText("edit-note.txt");
+  await attachment.getByTitle("移除 edit-note.txt").click();
+  await page.getByTestId("message-edit-input").fill("桌面会话修订问题");
+  await page.getByTestId("message-edit-submit").click();
+  await expect(messages.getByText("桌面会话修订问题", {exact: true})).toBeVisible();
+  await expect(messages.getByText("第四段：本次回复到此结束，欢迎继续提问。")).toHaveCount(1);
+  await expect(page.getByTitle("停止", {exact: true})).toHaveCount(0);
+  await expect(messages.getByText("桌面会话后续问题", {exact: true})).toHaveCount(0);
+  await expect(messages.locator('a[download="edit-note.txt"]')).toHaveCount(0);
+  const edited = await readSession();
+  expect(edited.messages).toHaveLength(2);
+  expect(edited.messages[0].content).toContain("桌面会话修订问题");
+  expect(edited.messages[0].attachments ?? []).toHaveLength(0);
+
+  await page.reload();
+  await page.getByRole("complementary", {name: "会话列表"})
+    .getByRole("button", {name: edited.title, exact: true}).click();
+  await expect(messages.getByText("桌面会话修订问题", {exact: true})).toBeVisible();
+  await expect(messages.getByText("第四段：本次回复到此结束，欢迎继续提问。")).toBeVisible();
+  await page.getByTestId("turn-delete").click();
+  await expect(page.getByTestId("turn-delete-confirm")).toBeVisible();
+  await page.getByTestId("turn-delete-confirm-no").click();
+  await expect(messages.getByText("桌面会话修订问题", {exact: true})).toBeVisible();
+  await page.getByTestId("turn-delete").click();
+  await page.getByTestId("turn-delete-confirm-yes").click();
+  await expect(messages.getByText("桌面会话修订问题", {exact: true})).toHaveCount(0);
+  await expect.poll(async () => (await readSession()).messages).toEqual([]);
+  await page.reload();
+  await page.getByRole("complementary", {name: "会话列表"})
+    .getByRole("button", {name: (await readSession()).title, exact: true}).click();
+  await expect(messages.getByText("桌面会话修订问题", {exact: true})).toHaveCount(0);
+});
+
+for (const scenario of ["partial503", "empty503", "unexpected_eof", "transport_error"]) {
+  test(`chat stream error ${scenario} survives reopening the desktop conversation`, async ({page, request}) => {
+    const settings = await (await request.get("/api/settings")).json();
+    const provider = settings.providers[0];
+    Object.assign(provider, {api_key: "fixture-only", enabled: true, models: [{name: "fixture-chat", enabled: true}]});
+    settings.active = {provider_id: provider.id, model: "fixture-chat"};
+    expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+    await page.route("**/api/chat/stream", route => route.continue({
+      postData: JSON.stringify({...route.request().postDataJSON(), fixture_scenario: scenario}),
+    }));
+    await page.goto("/chat");
+    const message = `桌面流异常 ${scenario}`;
+    await page.getByRole("textbox").fill(message);
+    await page.getByTitle("发送", {exact: true}).click();
+    const notice = page.getByTestId("error-notice");
+    await expect(notice).toHaveAttribute("data-error-tone", "danger");
+    await expect(notice).toHaveAttribute("role", "alert");
+    await expect(notice).toHaveAttribute("data-error-code", /\S+/);
+    if (scenario.endsWith("503")) {
+      await expect(notice).toContainText("503");
+    }
+    const partial = page.getByTestId("chat-messages").getByText("我已经开始整理这节课，但回复尚未完成。");
+    await expect(partial).toHaveCount(scenario === "empty503" ? 0 : 1);
+    const toggle = notice.getByTestId("error-notice-toggle");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(notice.getByTestId("error-notice-detail")).toBeVisible();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await notice.getByTestId("error-notice-copy").click();
+    await expect(notice.getByTestId("error-notice-copied")).toBeVisible();
+
+    const session = (await (await request.get("/api/sessions")).json())
+      .find((item: {title: string}) => item.title === message);
+    expect(session).toBeTruthy();
+    const readSession = async () => (await request.get(`/api/sessions/${session.id}`)).json();
+    await expect.poll(async () => (await readSession()).streaming).toBe(false);
+    const stored = await readSession();
+    expect(stored.messages).toHaveLength(2);
+    expect(stored.messages[1]).toMatchObject({role: "assistant", stream_state: "error"});
+    expect(stored.messages[1].error).toBeTruthy();
+    await page.reload();
+    await page.getByRole("complementary", {name: "会话列表"})
+      .getByRole("button", {name: message, exact: true}).click();
+    await expect(notice).toHaveAttribute("data-error-tone", "danger");
+    await expect(partial).toHaveCount(scenario === "empty503" ? 0 : 1);
+  });
+}
+
+test("switching conversations and workspaces during a tool stream preserves the ordered reply", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const provider = settings.providers[0];
+  Object.assign(provider, {api_key: "fixture-only", enabled: true, models: [{name: "fixture-chat", enabled: true}]});
+  settings.active = {provider_id: provider.id, model: "fixture-chat"};
+  expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+  const firstTitle = "请整理本轮学习内容";
+  const secondTitle = "流式测试其他会话";
+  const created = await request.post("/api/sessions", {data: {title: firstTitle}});
+  expect(created.ok()).toBe(true);
+  const first = await created.json();
+  expect((await request.post("/api/sessions", {data: {title: secondTitle}})).ok()).toBe(true);
+  await page.route("**/api/chat/stream", route => route.continue({
+    postData: JSON.stringify({...route.request().postDataJSON(), fixture_scenario: "stream_order"}),
+  }));
+  await page.goto("/chat");
+  const sidebar = page.getByRole("complementary", {name: "会话列表"});
+  const title = page.getByTestId("chat-title");
+  const messages = page.getByTestId("chat-messages");
+  const reply = messages.locator("> div").last();
+  const firstButton = sidebar.getByRole("button", {name: firstTitle, exact: true});
+  await firstButton.click();
+  await expect(title).toHaveText(firstTitle);
+  await page.getByRole("textbox").fill(firstTitle);
+  await page.getByTitle("发送", {exact: true}).click();
+  await expect(reply.getByText("先检查学习进度。")).toBeVisible();
+  await expect(reply.getByTestId("tool-card").first()).toContainText("调用中");
+  await sidebar.getByRole("button", {name: secondTitle, exact: true}).click();
+  await expect(title).toHaveText(secondTitle);
+  await firstButton.click();
+  await expect(title).toHaveText(firstTitle);
+  const readSession = async () => (await request.get(`/api/sessions/${first.id}`)).json();
+  expect((await readSession()).streaming).toBe(true);
+  const nav = page.getByRole("navigation", {name: "主导航"});
+  await nav.getByRole("link", {name: "我的课程"}).click();
+  await expect(page).toHaveURL(/\/courses$/);
+  await nav.getByRole("link", {name: "对话", exact: true}).click();
+  await expect(title).toHaveText(firstTitle);
+  await expect(reply.getByText("本轮学习内容已整理完成。")).toBeVisible();
+  await expect.poll(async () => (await readSession()).streaming).toBe(false);
+  const stored = await readSession();
+  expect(stored.messages).toHaveLength(2);
+  expect(stored.messages[1]).toMatchObject({role: "assistant", stream_state: "completed"});
+  expect(stored.messages[1].tools).toHaveLength(2);
+  const expectedParts = ["reasoning", "text", "tool", "text", "tool", "text"];
+  const parts = reply.getByTestId("assistant-parts").locator("[data-part-type]");
+  const readParts = () => parts.evaluateAll(els => els.map(el => el.getAttribute("data-part-type")));
+  await expect.poll(readParts).toEqual(expectedParts);
+  await expect(page.getByTestId("error-notice")).toHaveCount(0);
+  await page.reload();
+  await firstButton.click();
+  await expect(reply.getByText("本轮学习内容已整理完成。")).toBeVisible();
+  await expect.poll(readParts).toEqual(expectedParts);
 });
 
 test("home is visible while the runtime check is still in flight", async ({page}) => {

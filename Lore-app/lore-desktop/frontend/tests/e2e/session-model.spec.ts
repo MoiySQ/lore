@@ -100,10 +100,10 @@ test("switching the model in a new conversation still updates the global default
   await expect(page.getByTitle("切换当前使用的提供商 / 模型")).toContainText(
     "DashScope / qwen-plus",
   );
-  expect(counters.globalWrites, "新对话态切换应写全局默认").toBeGreaterThan(0);
+  await expect.poll(() => counters.globalWrites, "新对话态切换应写全局默认").toBeGreaterThan(0);
   expect(counters.sessionPatches, "新对话态还没有会话可绑").toBe(0);
-  const settings = await (await request.get(`${BACKEND_URL}/api/settings`)).json();
-  expect(settings.active.model).toBe("qwen-plus");
+  const savedModel = async () => (await (await request.get(`${BACKEND_URL}/api/settings`)).json()).active.model;
+  await expect.poll(savedModel).toBe("qwen-plus");
 
   // 收尾：仍是新对话态，把全局默认改回 DeepSeek，避免影响后续用例
   await page.getByTitle("切换当前使用的提供商 / 模型").click();
@@ -111,4 +111,5 @@ test("switching the model in a new conversation still updates the global default
   await expect(page.getByTitle("切换当前使用的提供商 / 模型")).toContainText(
     "DeepSeek / deepseek-chat",
   );
+  await expect.poll(savedModel).toBe("deepseek-chat");
 });

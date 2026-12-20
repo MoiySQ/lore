@@ -5,8 +5,8 @@ import { STREAM_LAST_SEGMENT } from "./constants";
 test("upload a txt attachment and send it with a message", async ({ page }) => {
   await page.goto("/chat");
 
-  // 问候语由客户端 effect 写入，确认水合完成后再输入
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  // 等待兼容运行时就绪，确认水合完成后再输入
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   await page.locator('input[type="file"]').setInputFiles({
     name: "e2e-note.txt",

@@ -71,9 +71,9 @@ function normalizeLineEndings(root: string): void {
 }
 
 function prepareWorkspace(repoRoot: string): void {
-  const studyMateWebDir = path.join(repoRoot, "lore-desktop");
-  const backendDir = path.join(studyMateWebDir, "backend");
-  const dataDir = path.join(studyMateWebDir, "data");
+  const loreDesktopDir = path.join(repoRoot, "lore-desktop");
+  const backendDir = path.join(loreDesktopDir, "backend");
+  const dataDir = path.join(loreDesktopDir, "data");
   const workspaceDir = path.join(dataDir, "e2e-ws");
   const e2eDataDir = path.join(dataDir, "e2e-data");
   const seedDir = path.join(backendDir, "seed");
@@ -110,8 +110,8 @@ function prepareWorkspace(repoRoot: string): void {
   }
   normalizeLineEndings(subjectsDir);
 
-  // 工作区发现走配置文件（STUDYMATE_CONFIG 指到 e2e-data）：PUT /api/workspace 的可观测切换
-  // 才有落点，且不会写进开发者真实的 ~/.dsh
+  // 工作区发现走配置文件（LORE_CONFIG 指到 e2e-data）：PUT /api/workspace 的可观测切换
+  // 才有落点，且不会写进开发者真实的用户配置
   ensureWorkspaceConfig();
 
   fs.writeFileSync(

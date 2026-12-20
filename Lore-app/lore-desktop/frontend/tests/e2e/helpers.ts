@@ -51,11 +51,10 @@ export async function sendChatMessage(page: Page, text: string): Promise<void> {
 
 export async function openNodeDetail(page: Page, slug: string, nodeLabel: string): Promise<void> {
   await page.goto(`/courses?subject=${slug}`);
-  await expect(page.getByText("点击节点查看详情")).toBeVisible();
-  // 大纲与图谱都收进右栏（默认图谱，2026-10-04）：先切到「大纲」段，再按标题点节点行
-  await page.getByTestId("rail-view-outline").click();
+  await expect(page.getByTestId("course-outline")).toBeVisible();
   await page
     .getByTestId("course-outline")
-    .getByRole("button", { name: nodeLabel })
-    .dispatchEvent("click");
+    .getByRole("link", { name: nodeLabel.replace(/^\d+\.\s*/, "") })
+    .click();
+  await expect(page.getByTestId("course-node-detail")).toBeVisible();
 }

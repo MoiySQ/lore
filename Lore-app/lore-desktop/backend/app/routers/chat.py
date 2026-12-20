@@ -24,6 +24,7 @@ from .. import agent as agent_svc
 from .. import audit, errors
 from .. import concurrency
 from .. import curriculum_store as cs
+from .. import course_jobs
 from .. import memory as memory_svc
 from .. import misconceptions as mc
 from .. import prompts
@@ -356,8 +357,6 @@ def _maybe_prompt_interview_close(session_id: str, reply: str) -> None:
     if session is None:
         return
     messages = session.get("messages") or []
-    if any(str(msg.get("kind") or "") == "build_confirm" for msg in messages):
-        return
     if any(INTERVIEW_CLOSE_HINT in str(msg.get("content") or "") for msg in messages):
         return
     storage.add_message(session_id, "assistant", INTERVIEW_CLOSE_HINT, kind="error")
@@ -379,9 +378,9 @@ def _current_session_mode(session_id: str, fallback: str) -> str:
 
 
 def _handle_interview_result(session_id: str, reply: str) -> dict[str, Any] | None:
-    """盘问收口：解析标记 → 建草稿 → 会话里落「确认建课」卡。
+    """盘问收口：解析标记 → 直接创建持久课程任务。
 
-    返回 confirm 事件载荷；解析失败/建冲突返回 None（错误已写成会话消息）。
+    返回创建任务的结果；解析失败或创建冲突时返回 None，并写入会话错误消息。
     多段标记以**最后一段完整**为准（模型可能先吐半成品结论再修正）。
     """
     matches = list(INTERVIEW_RESULT_RE.finditer(reply))
@@ -414,35 +413,32 @@ def _handle_interview_result(session_id: str, reply: str) -> dict[str, Any] | No
             kind="error",
         )
         return None
-    from .. import draft as draft_svc
-
     name = str(result["name"]).strip()
+    goal = str(result.get("purpose") or name).strip()
+    level = str(result.get("level") or "自动判断").strip()
+    if level not in {"自动判断", "零基础", "有基础"}:
+        level = "自动判断"
     try:
-        slug = draft_svc.create_draft(
-            name,
-            slug=result.get("slug"),
-            goal=str(result.get("purpose") or ""),
-            interview=result,
+        job = course_jobs._enqueue(
+            uuid.uuid4(),
+            course_jobs.CourseRequest(
+                goal=goal,
+                level=level,
+                web_search=True,
+                all_lessons=True,
+            ),
         )
-    except FileExistsError:
-        storage.add_message(
-            session_id,
-            "assistant",
-            f"草稿已存在（{name}），请到课程页处理或换一个科目名。",
-            kind="error",
-        )
-        return None
-    except ValueError as exc:
+        course_jobs.wake_workers()
+    except Exception as exc:
         storage.add_message(session_id, "assistant", str(exc), kind="error")
         return None
     storage.add_message(
         session_id,
         "assistant",
-        f"盘问完成，已为「{name}」建好草稿（{slug}）。确认后开始建课编排：大纲与采图并行，过门禁后等你落点确认。",
-        kind="build_confirm",
-        slug=slug,
+        f"已为「{name}」创建课程任务，正在规划课程并生成内容。你可以在课程工作台查看阶段、进度和失败恢复状态。",
+        kind="done",
     )
-    return {"slug": slug, "name": name}
+    return {"job_id": str(job["id"]), "name": name}
 
 
 def _opening_slice(slug: str) -> str | None:
@@ -818,11 +814,11 @@ async def chat_stream(payload: ChatRequest):
 
 async def _chat_stream(payload: ChatRequest):
     """SSE 流式对话。事件：session / delta / reasoning / notice / tool_call / tool_result
-    / usage / confirm / done / error。
+    / usage / done / error。
 
     会话模式（拍板⑧/F）：关联科目的会话注入 local-qa（chat 链路收口）；
     建课会话（mode=interview）注入 learning-system + learning-discovery，
-    盘问收口标记解析后建草稿并落「确认建课」卡。
+    盘问收口标记解析后直接创建课程任务。
     """
     # 技能规范先于一切副作用检查（缺失 503 时不建会话、不留消息）：
     # 模式先于会话定——已有会话看其 mode/科目联动，新会话看 payload.mode
@@ -837,6 +833,8 @@ async def _chat_stream(payload: ChatRequest):
         mode = "chat" if existing.get("subject_slug") else str(existing.get("mode") or "chat")
     else:
         mode = payload.mode or "chat"
+    if mode == "interview" and account_id.get():
+        raise HTTPException(422, "请在 AI 开课中整理课程需求并创建课程。")
     # 旧规则「显式科目强制 chat」由下方绑定语义接管：interview 会话拒绝科目关联（保模式），
     # 其余新建会话 + 显式科目本来就是默认 chat。
     if mode == "interview":
@@ -1062,7 +1060,7 @@ async def _chat_stream(payload: ChatRequest):
                     messages,
                     images,
                     str(provider.get("model") or ""),
-                    str(provider.get("vision") or "auto"),
+                    provider.get("modalities"),
                 )
 
             # K1：工具化 chat（含只读设备信息和学习资料），按工作区能力启用。
@@ -1209,7 +1207,6 @@ async def _chat_stream(payload: ChatRequest):
                     "task_update": "task_update",
                     "usage": "usage",
                     "notice": "notice",
-                    "confirm": "confirm",
                     "error": "error",
                 }
 
@@ -1271,10 +1268,8 @@ async def _chat_stream(payload: ChatRequest):
                         # 收口判定用「此刻」的会话模式：agent 本轮可能刚经工具切进建课模式
                         if not approval_required and not outcome.error:
                             with storage.edit_branch(None):
-                                confirm_event = (_handle_interview_result(session_id, reply)
-                                                 if _current_session_mode(session_id, mode) == "interview" else None)
-                            if confirm_event is not None:
-                                await queue.put({"type": "confirm", **confirm_event})
+                                if _current_session_mode(session_id, mode) == "interview":
+                                    _handle_interview_result(session_id, reply)
                     except asyncio.CancelledError:
                         # 客户端断开（切会话 / 关页 / 点停止）：把已产出内容按同一 turn_id 落成
                         # 中断终态（仍在 running 的工具标为中断），再让取消继续往上抛。
@@ -1429,9 +1424,7 @@ async def _chat_stream(payload: ChatRequest):
                     if mode == "interview" and not approval_required:
                         reply = "".join(partial.get("text") or [])
                         with storage.edit_branch(None):
-                            confirm_event = _handle_interview_result(session_id, reply)
-                        if confirm_event is not None:
-                            yield _sse("confirm", confirm_event)
+                            _handle_interview_result(session_id, reply)
                     yield _sse("done", {"session_id": session_id})
                 except Exception as exc:  # noqa: BLE001 - 统一转成 SSE 错误事件
                     info = errors.from_exception(exc, request_id=turn_id).to_dict()

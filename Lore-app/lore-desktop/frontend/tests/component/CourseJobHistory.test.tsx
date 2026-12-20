@@ -35,3 +35,43 @@ it("shows the failed lesson and recovers that task by ID", async () => {
   fireEvent.click(screen.getByRole("button", {name: "恢复任务"}));
   await waitFor(() => expect(retry).toHaveBeenCalledWith("failed-lesson"));
 });
+
+it("clears records from the previous course while loading a switched course", async () => {
+  const previous = [{
+    id: "cpp-failed",
+    status: "failed",
+    stage: "课件尚未完成",
+    error: "旧课程错误",
+    ready: false,
+    started: false,
+    course: {target: {title: "旧课程课时"}},
+  }];
+  const next = [{
+    id: "python-failed",
+    status: "failed",
+    stage: "课件尚未完成",
+    error: "新课程错误",
+    ready: false,
+    started: false,
+    course: {target: {title: "新课程课时"}},
+  }];
+  let releaseNext!: (rows: typeof next) => void;
+  getHistory.mockImplementation((slug: string) => slug === "cpp"
+    ? Promise.resolve(previous)
+    : new Promise(resolve => { releaseNext = resolve; }));
+
+  const view = render(<CourseJobHistory slug="cpp"/>);
+  const details = screen.getByText("课件生成记录").closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  await screen.findByText("旧课程课时");
+
+  view.rerender(<CourseJobHistory slug="python"/>);
+  await waitFor(() => expect(getHistory).toHaveBeenLastCalledWith("python", expect.any(AbortSignal)));
+  expect(screen.queryByText("旧课程课时")).not.toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取生成记录");
+
+  releaseNext(next);
+  expect(await screen.findByText("新课程课时")).toBeVisible();
+  expect(screen.queryByText("旧课程错误")).not.toBeInTheDocument();
+});

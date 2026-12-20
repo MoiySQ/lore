@@ -95,7 +95,7 @@ def _install_lock(tmp: str, name: str, lock: Path) -> Path:
 
 def verify() -> None:
     """在两个唯一 mkdtemp 新 venv 里分别用 pip --require-hashes 装 runtime / dev 锁并冒烟。"""
-    with tempfile.TemporaryDirectory(prefix="studymate-lock-verify-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="lore-lock-verify-") as tmp:
         dev_py = _install_lock(tmp, "dev", DEV_LOCK)
         _run([str(dev_py), "-c", f"import {SMOKE_IMPORTS}; print('dev imports ok')"])
         runtime_py = _install_lock(tmp, "runtime", RUNTIME_LOCK)

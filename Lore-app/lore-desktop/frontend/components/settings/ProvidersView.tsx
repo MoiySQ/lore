@@ -67,6 +67,8 @@ interface ProviderDraft {
 interface ModelTestState {
   status: "pending" | "ok" | "error";
   latency_ms?: number;
+  family?: string;
+  cached?: boolean;
   message?: string;
 }
 
@@ -677,7 +679,15 @@ export function ProvidersView() {
         provider_id: draft.id,
       }, controller.signal);
       if (controller.signal.aborted) return;
-      setModelTests((s) => ({ ...s, [index]: { status: "ok", latency_ms: res.latency_ms } }));
+      setModelTests((s) => ({
+        ...s,
+        [index]: {
+          status: "ok",
+          latency_ms: res.latency_ms,
+          family: res.profile?.display_name || res.profile?.family,
+          cached: res.cached,
+        },
+      }));
     } catch (err) {
       if (controller.signal.aborted) return;
       setModelTests((s) => ({
@@ -713,11 +723,11 @@ export function ProvidersView() {
   const isActive = (id: string) => settings.active.provider_id === id;
 
   return (
-    <div className="settings-content max-w-6xl">
+    <div className="settings-content">
       <div className="providers-shell">
         <header className="mb-5 flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="settings-title">模型提供商</h1>
+            <h2 className="text-base font-semibold">模型提供商</h2>
             <p className="mt-1 break-words text-sm opacity-75">
               {activeProvider ? `默认模型 · ${activeProvider.name} / ${settings.active.model}` : "AI 尚未启用"}
             </p>
@@ -1123,7 +1133,7 @@ export function ProvidersView() {
                               )}
                             >
                               {state.status === "ok"
-                                ? `连接成功 · ${state.latency_ms} ms`
+                                ? `连接成功 · ${state.latency_ms} ms${state.family ? ` · ${state.family}` : ""}${state.cached ? " · 已缓存" : ""}`
                                 : state.message}
                             </p>
                           )}

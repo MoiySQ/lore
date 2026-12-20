@@ -1,8 +1,4 @@
-"""评估/小结记录：front matter 解析、schema 校验、落盘与扫描。
-
-schema 文件来自引擎包内 `schemas/*.schema.json`（规则单源 = 上游 npm 包，见
-`config.engine_schema_path`）；仓库根那份是回流前要对齐的旧基线，不作判定源。
-"""
+"""评估/小结记录：front matter 解析、schema 校验、落盘与扫描。"""
 from __future__ import annotations
 
 import json
@@ -20,7 +16,6 @@ from jsonschema import Draft7Validator
 
 from . import curriculum_store as cs
 from .yaml_out import dump_yaml
-from .config import engine_schema_path
 
 logger = logging.getLogger(__name__)
 
@@ -35,12 +30,31 @@ _BLOCK_SCALAR_RE = re.compile(r"[:：]\s*[|>][+-]?\s*$")
 
 
 def _load_schema(name: str) -> dict[str, Any]:
-    path = engine_schema_path(f"{name}.schema.json")
-    if not path.is_file():
-        raise HTTPException(
-            503, f"上游 schema 缺失：{path}（先在 engine-node 里跑 `node setup.mjs`）"
-        )
-    return json.loads(path.read_text(encoding="utf-8"))
+    if name == "assessment":
+        return {
+            "type": "object",
+            "required": ["node", "date", "questions", "verdict"],
+            "properties": {
+                "node": {"type": "string"},
+                "date": {"type": "string"},
+                "questions": {"type": "array", "minItems": 1},
+                "verdict": {"enum": ["通过", "部分通过", "不通过"]},
+            },
+        }
+    if name == "session-summary":
+        return {
+            "type": "object",
+            "required": ["date", "subject", "session_goal", "learned", "next_step", "weaknesses"],
+            "properties": {
+                "date": {"type": "string"},
+                "subject": {"type": "string"},
+                "session_goal": {"type": "string"},
+                "learned": {"type": "array", "items": {"type": "string"}},
+                "next_step": {"type": "string"},
+                "weaknesses": {"type": "array", "items": {"type": "string"}},
+            },
+        }
+    raise HTTPException(400, f"未知记录类型：{name}")
 
 
 def schema_problems(name: str, data: Any) -> list[str]:

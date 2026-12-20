@@ -30,7 +30,7 @@ from .sync_changes import describe_changes as describe_changes
 router = APIRouter(prefix="/api/desktop-sync", tags=["desktop sync"])
 SYNC_PATH = "/api/desktop-sync/run"
 # The filename is part of the existing WebDAV snapshot contract.
-SNAPSHOT = "studymate-sync-v1.zip"
+SNAPSHOT = "lore-sync-v1.zip"
 ARCHIVE_LIMIT = 64 * 1024 * 1024
 EXPANDED_LIMIT = 128 * 1024 * 1024
 MAX_FILES = 10000

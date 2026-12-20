@@ -3,7 +3,7 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
-import { Loader2, AlertCircle } from "lucide-react";
+import { Loader2, AlertCircle, CodeXml, Landmark, Languages, Orbit, ChartNoAxesCombined, Shapes } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import Link from "next/link";
 
@@ -11,7 +11,20 @@ export function cn(...values: ClassValue[]) {
   return twMerge(clsx(values));
 }
 
-const action = cva("inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 disabled:cursor-not-allowed disabled:opacity-60", {
+const subjects = [
+  {pattern: /数据|统计|分析|经济|商业|理财/, icon: ChartNoAxesCombined, color: "mint"},
+  {pattern: /语言|英语|语文|日语|口语|法语|写作/, icon: Languages, color: "apricot"},
+  {pattern: /代码|编程|python|java|前端|计算机|网络|开发/i, icon: CodeXml, color: "sky"},
+  {pattern: /历史|艺术|社会|哲学|建筑/, icon: Landmark, color: "lilac"},
+  {pattern: /科学|物理|天文|化学|生物/, icon: Orbit, color: "sky"},
+];
+
+export function CourseCover({course}: {course: {name: string}}) {
+  const {icon: Icon, color} = subjects.find(item => item.pattern.test(course.name)) ?? {icon: Shapes, color: "lilac"};
+  return <span className="course-cover" data-color={color} aria-hidden="true"><Icon strokeWidth={1.7}/></span>;
+}
+
+const action = cva("desk-action inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 disabled:cursor-not-allowed disabled:opacity-60", {
   variants: {tone: {
     primary: "bg-brand text-white hover:brightness-95 active:brightness-90 disabled:filter-none",
     subtle: "border border-[var(--border)] bg-[var(--surface-card)] [&:not(:disabled):hover]:bg-[var(--muted)] [&:not(:disabled):active]:border-brand",

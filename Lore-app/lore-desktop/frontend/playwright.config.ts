@@ -8,7 +8,7 @@ const FRONTEND_PORT = 3810;
 // 同一构建目录，否则同目录两个 next dev 会在启动锁/产物上互相冲突。
 const FRONTEND_DIST_DIR = ".next-e2e";
 
-// 工作区经配置文件发现（STUDYMATE_CONFIG），不再用 STUDYMATE_WORKSPACE 注入：
+// 工作区经配置文件发现（LORE_CONFIG），不再用 LORE_WORKSPACE 注入：
 // env 覆盖优先级最高，会让 PUT /api/workspace 永远看不到效果（settings-workspace 用例要求
 // 改路径后回显即时变化）。配置文件在 config 加载时就写好——Playwright 的 webServer 早于
 // globalSetup 启动，迟到会让后端回落到真实 ~/Lore 并缓存整个轮次。
@@ -31,7 +31,7 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${FRONTEND_PORT}`,
     trace: "retain-on-failure",
-    ...(process.env.STUDYMATE_TEST_CHROME ? { channel: "chrome" } : {}),
+    channel: process.env.LORE_TEST_BROWSER ?? (process.env.LORE_TEST_CHROME ? "chrome" : undefined),
   },
   // 渲染兜底矩阵（P3 的最小落地）：只把「关键浅/暗主题片段」的 toHaveCSS 断言放进
   // rendering.spec.ts，由两个独立项目各跑一次；主 e2e 项目 testIgnore 该文件，
@@ -59,10 +59,10 @@ export default defineConfig({
       command: `${BACKEND_PYTHON} -m uvicorn app.main:app --port 8290`,
       cwd: "../backend",
       env: {
-        STUDYMATE_E2E_FIXTURE: "1",
-        STUDYMATE_CONFIG: E2E_CONFIG_PATH,
+        LORE_E2E_FIXTURE: "1",
+        LORE_CONFIG: E2E_CONFIG_PATH,
         // 缺了它后端会回落到开发 data/（settings/sessions/exports 全读真实数据）
-        STUDYMATE_DATA_DIR: E2E_DATA_DIR,
+        LORE_DATA_DIR: E2E_DATA_DIR,
       },
       url: `http://127.0.0.1:${BACKEND_PORT}/api/health`,
       reuseExistingServer: false,
@@ -72,7 +72,7 @@ export default defineConfig({
       command: "npm run dev:e2e",
       env: {
         BACKEND_PORT: String(BACKEND_PORT),
-        STUDYMATE_NEXT_DIST: FRONTEND_DIST_DIR,
+        LORE_NEXT_DIST: FRONTEND_DIST_DIR,
       },
       url: `http://localhost:${FRONTEND_PORT}`,
       reuseExistingServer: false,

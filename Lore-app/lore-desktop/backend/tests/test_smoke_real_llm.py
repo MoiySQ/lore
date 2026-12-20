@@ -9,7 +9,7 @@ settings 会被 UI 改掉）；方法与坑见 Web_CHANGE 2026-10-03 冒烟条�
     SMOKE_REAL_LLM=1 [SMOKE_MODEL=space-bunny-alpha] [SMOKE_SETTINGS=…] \
         .venv/Scripts/python.exe -m pytest tests/test_smoke_real_llm.py -s -q
 
-注意：conftest 把 `STUDYMATE_E2E_FIXTURE=1` 与隔离 DATA_DIR 都设上了——本测试
+注意：conftest 把 `LORE_E2E_FIXTURE=1` 与隔离 DATA_DIR 都设上了——本测试
 显式关掉 fixture 门（否则 llm.stream_turn 直接吐 canned 文本），并按绝对路径读
 **开发** settings（隔离 DATA_DIR 里没有提供商配置）。
 """
@@ -36,7 +36,7 @@ def real_mode(monkeypatch):
     """关掉 fixture 门，让 llm.stream_turn 真连渠道。"""
     from app import llm
 
-    monkeypatch.delenv("STUDYMATE_E2E_FIXTURE", raising=False)
+    monkeypatch.delenv("LORE_E2E_FIXTURE", raising=False)
     monkeypatch.setattr(llm, "_fixture_at_import", False)
 
 

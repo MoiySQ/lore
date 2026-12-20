@@ -8,7 +8,7 @@ import { BACKEND_URL, E2E_DATA_DIR } from "./constants";
 /**
  * 阅读入口（reading）：按需导出 + 缓存命中 + StaticFiles 伺服。
  *
- * node 引擎下产物是上游 sm-export 的自包含阅读端 SPA；接口契约两边一致：
+ * Lore runtime 生成离线阅读页，接口契约保持稳定：
  * {url, entry, fresh, engine}，前端只认 url。
  */
 const SLUG = "computer-networks";
@@ -18,7 +18,7 @@ test("health 带 engine 字段（模式分派的依据）", async ({ request }) 
   expect(res.ok()).toBe(true);
   const body = (await res.json()) as { status: string; engine: string };
   expect(body.status).toBe("ok");
-  expect(["node", "python"]).toContain(body.engine);
+  expect(body.engine).toBe("lore");
 });
 
 test("reading：首次导出落产物，二次命中缓存，StaticFiles 可读", async ({ request }) => {
@@ -46,5 +46,5 @@ test("强制重导端点仍可用（手动「导出静态工作区」按钮的�
   expect(res.ok()).toBe(true);
   const body = (await res.json()) as { ok: boolean; engine: string; index_file: string };
   expect(body.ok).toBe(true);
-  expect(["node", "python"]).toContain(body.engine);
+  expect(["lore", "cache"]).toContain(body.engine);
 });

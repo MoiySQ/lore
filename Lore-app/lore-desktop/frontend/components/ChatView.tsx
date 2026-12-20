@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { COURSE_CREATE_URL } from "@/lib/courseRoutes";
 import {
   AlertCircle,
   BookOpen,
@@ -30,15 +31,16 @@ import clsx from "clsx";
 import Markdown from "./Markdown";
 import { useRuntime } from "./Runtime";
 import { Composer } from "./Composer";
+import { useStudio } from "./CourseStudio";
 import { DirectoryBrowseDialog } from "./DirectoryBrowseDialog";
 import { ErrorNotice } from "./ErrorNotice";
 import { ProductionTaskCard, lessonHref } from "./ProductionTaskCard";
 import { RightRail } from "./RightRail";
 import { RightSidebar } from "./RightSidebar";
+import { ChatSidebarControls } from "./Sidebar";
 import { activeModelOf, effectiveActiveOf } from "./ModelSelector";
-import { api, buildDraft, normalizeError } from "@/lib/api";
+import { api, normalizeError } from "@/lib/api";
 import { forgetChatRun, getChatRun, recoverChatRun, retryChatSync, startChatRun, stopChatRun, subscribeChatRuns } from "@/lib/chatStream";
-import type { OrchestrationProgress } from "@/lib/api";
 import { contextWindowOf } from "@/lib/contextWindow";
 import { cleanAssistantParts, cleanAssistantText, formatFileSize } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace";
@@ -71,23 +73,27 @@ const GREETINGS: Record<"morning" | "afternoon" | "evening", string[]> = {
 };
 
 const STARTERS = ["讲解一个概念", "出几道练习题", "按我的课程进度继续", "帮我制定学习计划"];
+const studyPrompts = [
+  {title: "讲解概念", prompt: "请先用一个日常例子，再用准确的定义，帮我理解这个概念："},
+  {title: "来一道练习", prompt: "请出一道适合我当前进度的练习题。"},
+  {title: "检查思路", prompt: "请帮我检查下面的推理，指出第一个需要改进的地方："},
+];
 // 方向探索入口（§5.1 F 行）：2026-10-05 拍板③后只负责把这句话填进输入框；发出后由
 // 智能体经 start_course_interview 工具把会话切入建课盘问（普通会话可中途进入建课会话），
 // 前端不再直接以 interview 模式开会话。
 const DISCOVERY_STARTER = "不知道学什么，帮我选方向";
 // 建课完成后的一键开课：不发新端点，走普通聊天把「产出第一课」交给智能体的 produce_lesson 工具
-const FIRST_LESSON_PROMPT = "开始第一课";
 // 新对话关联行「工作区」下拉里的目录浏览入口：选中它打开 DirectoryBrowseDialog（不改绑定本身）
 const WORKSPACE_BROWSE_VALUE = "__browse__";
 
 // 右侧边栏宽度：默认 256px（原 w-64），可拖拽范围 200–480px，键与课程页互不干扰
-const RIGHT_SIDEBAR_WIDTH_KEY = "studymate-chat-right-sidebar-width";
+const RIGHT_SIDEBAR_WIDTH_KEY = "lore-chat-right-sidebar-width";
 const RIGHT_SIDEBAR_DEFAULT_WIDTH = 256;
 const RIGHT_SIDEBAR_MIN_WIDTH = 200;
 const RIGHT_SIDEBAR_MAX_WIDTH = 480;
 
 // 右侧边栏折叠态按会话持久化：新对话始终默认折叠，已有会话各自记住折叠状态
-const rightOpenKey = (id: string) => `studymate-chat-right-sidebar-open:${id}`;
+const rightOpenKey = (id: string) => `lore-chat-right-sidebar-open:${id}`;
 function readRightOpen(id: string): boolean | null {
   try {
     const raw = localStorage.getItem(rightOpenKey(id));
@@ -104,15 +110,6 @@ function writeRightOpen(id: string, open: boolean): void {
   } catch {
     // localStorage 不可用时仅本次会话生效
   }
-}
-
-/**
- * 该草稿是否已有建课产物：会话里存在 slug 相同的 done 卡即视为建过。
- * done 卡由后端在建课收口时落库（production.py），所以刷新后判据仍在，
- * 「确认建课」按钮据此永久禁用，不靠一次性本地状态。
- */
-function hasBuilt(slug: string, messages: ChatMessage[]): boolean {
-  return messages.some((msg) => msg.kind === "done" && msg.slug === slug);
 }
 
 // 挂载时按时段随机定死一组成 state，避免水合抖动
@@ -133,6 +130,7 @@ function userDisplayText(msg: Pick<ChatMessage, "content" | "display_content">):
 
 export function ChatView() {
   const { shared } = useRuntime();
+  const studio = useStudio();
   const {
     sessions,
     subjects,
@@ -148,7 +146,6 @@ export function ChatView() {
     loadedSession,
     clearLoadedSession,
     openSession,
-    setBuildingSessionId,
     refreshSessions,
     refreshSubjects,
     renameSession,
@@ -171,9 +168,6 @@ export function ChatView() {
   const [browseOpen, setBrowseOpen] = useState(false);
   // 右侧边栏折叠态：新对话默认折叠；已有会话按 id 恢复其持久化值
   const [rightOpen, setRightOpen] = useState(false);
-  // 建课编排（confirm 卡 → build 流 → done 卡 → 落点确认）
-  const [building, setBuilding] = useState(false);
-  const [promoting, setPromoting] = useState(false);
   // 顶栏内联重命名（随标题）；Enter 提交，Esc / 失焦取消
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -187,8 +181,6 @@ export function ChatView() {
   const [usage, setUsage] = useState<Usage | null>(null);
   // 会话绑定的模型/档位（null = 跟随全局默认；2026-10-04：模型按会话持久化）
   const [sessionActive, setSessionActive] = useState<SessionActive | null>(null);
-  // 建课编排的实时进度（后端每几秒一份快照）：长时间派工时"在干活"要看得见
-  const [buildProgress, setBuildProgress] = useState<OrchestrationProgress | null>(null);
   // 服务端刚为本轮新建的会话 id（用于让草稿迁移只发生在"真新会话"，手动切历史会话不迁移）。
   // 必须与 setSessionId 同批更新，hook 才能在同一次 render 里看到标记。
   const [adoptedNewDraftId, setAdoptedNewDraftId] = useState<string | null>(null);
@@ -210,7 +202,6 @@ export function ChatView() {
 
   const viewEpochRef = useRef(0);
   const mountedRef = useRef(true);
-  const orchestrationAbortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // 流式自动跟随：仅当用户本来就在底部附近时才贴底；一旦向上翻就停止跟随
   const stickToBottomRef = useRef(true);
@@ -374,8 +365,6 @@ export function ChatView() {
       forgetChatRun(loadedSession.meta.id);
       if (!loadedSession.streaming) live = null;
     }
-    orchestrationAbortRef.current?.abort();
-    setBuilding(false);
     // 换会话是有更新的消息变更：作废在飞的回灌，并清掉同步错误锁
     mutationEpochRef.current += 1;
     setSyncing(false);
@@ -410,8 +399,6 @@ export function ChatView() {
     viewEpochRef.current += 1;
     sessionIdRef.current = null;
     forgetChatRun(null);
-    orchestrationAbortRef.current?.abort();
-    setBuilding(false);
     mutationEpochRef.current += 1;
     setSyncing(false);
     setSyncError(null);
@@ -448,10 +435,6 @@ export function ChatView() {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 32;
     stickToBottomRef.current = atBottom;
     setShowLatest(!atBottom);
-  }, []);
-
-  const appendKindMessage = useCallback((message: Partial<ChatMessage> & Pick<ChatMessage, "role" | "content">) => {
-    setMessages((prev) => [...prev, message as ChatMessage]);
   }, []);
 
   // 编排/对话结束后以服务端消息回灌本地：本地只追加的临时卡（⚙ 开始卡等）会让可编辑/
@@ -557,119 +540,8 @@ export function ChatView() {
     [sessionId, activeSubjectSlug, activeNodeId, activeWorkspace, usage, activeModelLabel, setActiveSessionId, setEditRetry, refreshSessions],
   );
 
-  // 建课 done 卡上的「开始第一课」：不发新端点，复用普通发送路径，让智能体用 produce_lesson 工具产出
-  const startFirstLesson = useCallback(() => {
-    handleSend(FIRST_LESSON_PROMPT);
-  }, [handleSend]);
-
-  // 确认建课：草稿上跑建课编排（大纲+采图并行 → 门禁 → 落盘），进度播报进会话
-  const startBuild = useCallback(
-    (slug: string) => {
-      if (building) return;
-      forgetChatRun(sessionId);
-      setBuilding(true);
-      // 建课编排也算「会话在跑」：侧栏条目转圈（2026-10-05 补充拍板）
-      setBuildingSessionId(sessionId);
-      setBuildProgress(null);
-      setError(null);
-      // 建课开始 = 有更新的消息变更，作废在飞的回灌
-      mutationEpochRef.current += 1;
-      const orchestrationController = new AbortController();
-      orchestrationAbortRef.current = orchestrationController;
-      // 本次编排落到哪个会话（新建会话时由 onSession 补上）：回灌与错误卡的归属判据
-      let activeId: string | null = sessionId;
-      const mark = (content: string, kind: ChatMessage["kind"]) => appendKindMessage({ role: "assistant", content, kind });
-      mark("⚙ 开始建课编排：大纲与采图并行…", "stage");
-      buildDraft(slug, {
-        onSession: (id) => {
-          activeId = id;
-          sessionIdRef.current = id;
-          // 新对话态直接进建课：编排会话在这里才拿到 id，转圈跟着改挂
-          setBuildingSessionId(id);
-          if (!sessionId) {
-            setSessionId(id);
-            setActiveSessionId(id);
-            setAdoptedNewDraftId(id);
-            writeRightOpen(id, rightOpenRef.current);
-          }
-        },
-        onStage: (payload) => {
-          setBuildProgress(null); // 有真事件了，进度快照让位给阶段卡
-          if (payload.status === "done") mark(`✅ ${payload.stage}完成`, "stage");
-          else if (payload.status === "fail") mark(`⚠ ${payload.stage}未过`, "stage");
-        },
-        onProgress: (payload) => setBuildProgress(payload),
-        onRetry: (payload) =>
-            mark(
-                `🔁 第 ${payload.round} 轮打回（${payload.owners.join("、")}）${
-                    payload.reason ? `：${payload.reason}` : ""
-                }`,
-                "stage",
-            ),
-        onDone: (payload) => {
-          // 必须带 slug：落点确认按钮（build-done-card）靠它出现
-          appendKindMessage({
-            role: "assistant",
-            content: payload.message || "建课完成",
-            kind: "done",
-            slug: payload.slug,
-          });
-          void refreshSubjects();
-          void refreshSessions();
-        },
-        onError: (message) => {
-          mark(normalizeError(message)?.summary ?? "建课失败", "error");
-          void refreshSessions();
-        },
-      }, sessionId, orchestrationController.signal)
-        .catch((err: unknown) => {
-          // 中止（切会话/点停止）不算失败，不回写错误卡；网络/协议失败且仍在本会话才提示
-          if ((err as Error)?.name === "AbortError") return;
-          if (sessionIdRef.current !== activeId) return;
-          mark(String(err), "error");
-        })
-        .finally(() => {
-          setBuilding(false);
-          setBuildingSessionId(null);
-          setBuildProgress(null);
-          // 编排结束（成功/失败/取消）都以服务端消息为准回灌：本地临时卡不占可操作下标
-          void resyncMessages(activeId);
-        });
-    },
-    [building, sessionId, appendKindMessage, setBuildingSessionId, setActiveSessionId, refreshSessions, refreshSubjects, resyncMessages],
-  );
-
-  // 落点确认：草稿整体搬进学习工作区；带上会话 id（后端据此写 subject_slug）
-  const promoteDraftToWorkspace = useCallback(
-    async (slug: string) => {
-      setPromoting(true);
-      setError(null);
-      try {
-        const res = await api.promoteDraft(slug, sessionId);
-        setNotice(`已落盘到工作区：${res.subject_dir}`);
-        // 落点确认的可见反馈走 banner + done 卡 promote 按钮翻成「已进入工作区」；
-        // 不再追加本地-only 完成卡（它会占用可操作消息下标与服务端错位）。
-        void refreshSubjects();
-        // 会话的科目关联由后端在 promote 时落库，这里刷新本地列表并选中新科目
-        void refreshSessions();
-        setActiveSubject(slug);
-        // 以服务端消息为准回灌（本地 === 服务端，编辑/删除下标才对得上）
-        await resyncMessages(sessionId);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setPromoting(false);
-      }
-    },
-    [refreshSubjects, refreshSessions, sessionId, setActiveSubject, resyncMessages],
-  );
-
   const handleStop = () => {
-    // 聊天流与建课编排各持一个控制器：停止按钮对两者都要生效（建课中绝不能点了没反应）
     stopChatRun(sessionIdRef.current);
-    orchestrationAbortRef.current?.abort();
-    setBuilding(false);
-    setBuildProgress(null);
     // 纯空占位（一个字都没吐就停）会让本地比服务端多一条，导致后续下标错位：回灌对齐
     const tail = messagesRef.current[messagesRef.current.length - 1];
     if (
@@ -764,9 +636,10 @@ export function ChatView() {
         {/* 顶栏：标题 + 紧随其后的重命名按钮，右侧是右栏折叠开关 */}
         <div
           data-testid="chat-topbar"
-          className="flex items-center justify-between gap-3 border-b px-5 py-3"
+          className="chat-bar flex items-center justify-between gap-3 border-b px-5 py-3"
           style={{ borderColor: "var(--border)" }}
         >
+          <ChatSidebarControls/>
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {renaming ? (
               <input
@@ -807,6 +680,9 @@ export function ChatView() {
               </>
             )}
           </div>
+          {shared && <Link className="chat-create-link" href={COURSE_CREATE_URL} title="打开课程设计助手" aria-label="打开课程设计助手">
+            <Sparkles size={15} aria-hidden="true"/><span>AI 开课</span>
+          </Link>}
           <button
             aria-expanded={rightOpen}
             onClick={toggleRight}
@@ -822,7 +698,7 @@ export function ChatView() {
         </div>
 
         {/* 消息区 + 输入区：外层弹性占位实现两态落底过渡 */}
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className={clsx("flex min-h-0 flex-1 flex-col", shared && !hasMessages && "chat-start")}>
           <div
             ref={scrollRef}
             onScroll={handleScroll}
@@ -834,24 +710,15 @@ export function ChatView() {
           >
             <div className="mx-auto max-w-3xl px-5 py-6">
               {!hasMessages && (
-                <div className={clsx("flex flex-col items-center text-center", shared ? "py-6" : "py-12")}>
-                  {/* 空态大图标：品牌图标（public/icon-192.png），比原来的 48px 放大一档 */}
-                  {shared ? <div className="mb-6 grid h-14 w-14 place-items-center rounded-2xl bg-brand/10 text-[var(--link)]">
-                    <BookOpen size={30} strokeWidth={1.6}/>
-                  </div> : <img
-                    src="/icon-192.png"
-                    alt="Lore"
-                    className="mb-5 h-20 w-20 rounded-2xl shadow-xs"
-                  />}
+                <div className={clsx("flex flex-col items-center text-center", shared ? "chat-welcome" : "py-12")}>
                   <h1 className="mb-2.5 text-balance font-serif text-[clamp(1.5rem,9cqw,2.25rem)] font-medium leading-tight tracking-tight text-[var(--foreground)]">
                     {shared ? "今天想弄懂什么？" : greeting}
                   </h1>
-                  {shared ? <div className="mt-3">
-                    <p className="text-balance text-sm leading-6 text-secondary">问一个具体问题，或先做一道练习。</p>
-                    <button type="button" onClick={() => composerFillRef.current?.fill("请出一道适合我当前进度的练习题。")}
-                      className="mt-4 inline-flex min-h-9 items-center gap-2 rounded-xl border bg-[var(--surface-card)] px-3 text-sm transition-colors hover:bg-[var(--muted)]">
-                      <Brain size={16} className="text-[var(--link)]" aria-hidden="true"/>来一道练习
-                    </button>
+                  {shared ? <div className="chat-prompts">
+                    {studyPrompts.map(({title, prompt}) => <button key={title} type="button"
+                      onClick={() => composerFillRef.current?.fill(prompt)}>
+                      <span>{title}</span>
+                    </button>)}
                   </div> : <>
                   <p className="mb-7 max-w-md text-sm text-muted leading-relaxed">
                     Lore 会陪你讲概念、做练习、跑项目。直接输入问题，或从下面的起点开始。
@@ -891,21 +758,13 @@ export function ChatView() {
 
               <div data-testid="chat-messages" className="flex flex-col gap-6">
                 {messages.map((msg, i) => {
-                  // 编排事件持久化成的消息卡（stage/handoff/done/error/build_confirm）
+                  // 编排事件持久化成的消息卡
                   if (msg.kind === "handoff") return null;
                   if (msg.kind) {
                     return (
                       <KindMessageCard
                         key={i}
                         message={msg}
-                        building={building}
-                        promoting={promoting}
-                        streaming={streaming}
-                        subjectReady={Boolean(msg.slug && subjects.some((s) => s.slug === msg.slug))}
-                        built={Boolean(msg.slug && hasBuilt(msg.slug, messages))}
-                        onConfirmBuild={() => msg.slug && startBuild(msg.slug)}
-                        onPromote={() => msg.slug && void promoteDraftToWorkspace(msg.slug)}
-                        onProduceFirstLesson={startFirstLesson}
                       />
                     );
                   }
@@ -1007,7 +866,7 @@ export function ChatView() {
                                 <IconAction
                                   title="编辑：从这条消息重新生成"
                                   testId="user-message-edit"
-                                  disabled={streaming || building || unsynced}
+                                  disabled={streaming || unsynced}
                                   onClick={() => {
                                     void beginEdit(i);
                                   }}
@@ -1070,7 +929,7 @@ export function ChatView() {
                                 <button
                                   type="button"
                                   data-testid="turn-delete"
-                                  disabled={!sessionId || streaming || building || unsynced}
+                                  disabled={!sessionId || streaming || unsynced}
                                   onClick={() => setConfirmDeleteIndex(i)}
                                   className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted hover:bg-red-500/10 hover:text-danger disabled:cursor-not-allowed disabled:opacity-40"
                                   title="删除本轮（用户提问与这条回复一起删）"
@@ -1097,29 +956,6 @@ export function ChatView() {
                   );
                 })}
               </div>
-
-              {/* 建课编排进行中的实时进度：长时间派工（实测单轮 126s）不再是"一片死寂" */}
-              {buildProgress && (
-                <div
-                  data-testid="build-progress"
-                  className="mt-5 flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs"
-                  style={{ background: "var(--muted)" }}
-                >
-                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-brand" />
-                  <span data-testid="build-progress-text" className="min-w-0 flex-1 truncate">
-                    {buildProgress.stage} · 第 {Math.max(1, buildProgress.round)} 轮 · 已等待{" "}
-                    {Math.round(buildProgress.elapsed_s)}s
-                    {buildProgress.tool_calls > 0
-                      ? ` · 已调用 ${buildProgress.tool_calls} 次工具${
-                          buildProgress.last_tool ? `（最近 ${buildProgress.last_tool}）` : ""
-                        }`
-                      : ""}
-                    {buildProgress.reasoning_chars > 0
-                      ? ` · 已思考 ${Math.max(1, Math.round(buildProgress.reasoning_chars / 1000))}k 字`
-                      : ""}
-                  </span>
-                </div>
-              )}
 
               {notice && (
                 <div
@@ -1250,7 +1086,7 @@ export function ChatView() {
               onClick={() => {setSettingsFailed(false);setSettingsRequest(n => n + 1);}}>重新检查</button>
           </div>}
           <Composer
-            streaming={streaming || building}
+            streaming={streaming}
             disabled={hasKey === false || unsynced}
             sendPending={hasKey === null}
             disabledHint={
@@ -1268,6 +1104,11 @@ export function ChatView() {
             onSessionActiveChange={setSessionActive}
             adoptNewDraftInto={adoptedNewDraftId}
             fillHandle={composerFillRef}
+            onCourseGoal={shared && effectiveActive && studio && !studio.asking && !studio.busy && !studio.draft.goal.trim()
+              ? goal => {
+                void studio.ask(effectiveActive, "", goal);
+                router.push(COURSE_CREATE_URL);
+              } : undefined}
             onSend={handleSend}
             onStop={handleStop}
           />
@@ -1276,7 +1117,7 @@ export function ChatView() {
             aria-hidden="true"
             className="shrink-0"
             style={{
-              flexGrow: hasMessages ? 0 : 1.4,
+              flexGrow: shared || hasMessages ? 0 : 1.4,
             }}
           />
         </div>
@@ -1332,90 +1173,22 @@ export function ChatView() {
   );
 }
 
-/** 编排事件持久化消息的卡片形态（§5.1 C 行拍板⑦④：阶段播报 + 失败卡 + 确认卡）。 */
+/** 编排事件持久化消息的卡片形态。 */
 function KindMessageCard({
   message,
-  building,
-  promoting,
-  streaming,
-  subjectReady,
-  built,
-  onConfirmBuild,
-  onPromote,
-  onProduceFirstLesson,
 }: {
   message: ChatMessage;
-  building: boolean;
-  promoting: boolean;
-  streaming: boolean;
-  /** 该 done 卡的科目是否已落进工作区（落点确认完成后为 true） */
-  subjectReady: boolean;
-  /** 该 confirm 卡的草稿是否已有建课产物（done 卡落库，刷新后仍为 true） */
-  built: boolean;
-  onConfirmBuild: () => void;
-  onPromote: () => void;
-  onProduceFirstLesson: () => void;
 }) {
   const { kind, content } = message;
-  if (kind === "build_confirm") {
-    return (
-      <div
-        data-testid="build-confirm-card"
-        className="flex flex-col gap-2 rounded-xl border px-4 py-3"
-        style={{ borderColor: "rgb(var(--brand-rgb) / 0.5)", background: "rgb(var(--brand-rgb) / 0.06)" }}
-      >
-        <div className="text-sm">{content}</div>
-        <div>
-          <button
-            data-testid="build-confirm-button"
-            onClick={onConfirmBuild}
-            disabled={building || built}
-            className="flex items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-brand-light disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {built ? (
-              <Check className="h-3.5 w-3.5" />
-            ) : building ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            {built ? "已建课" : building ? "建课编排进行中…" : "确认建课"}
-          </button>
-        </div>
-      </div>
-    );
-  }
   if (kind === "done" && message.slug) {
-    // 建课 done：带落点确认动作
     return (
       <div
-        data-testid="build-done-card"
+        data-testid="course-done-card"
         className="flex flex-col gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/10 px-4 py-3"
       >
         <div className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-400">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           {content}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            data-testid="promote-button"
-            onClick={onPromote}
-            disabled={promoting || subjectReady}
-            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {subjectReady ? "已进入工作区" : promoting ? "落盘中…" : "落点确认：搬进学习工作区"}
-          </button>
-          {/* 科目已落进工作区后：一键让智能体走工具产出第一课（只是发一条普通聊天消息） */}
-          {subjectReady && (
-            <button
-              data-testid="produce-first-lesson"
-              onClick={onProduceFirstLesson}
-              disabled={streaming}
-              className="rounded-lg border border-emerald-500/60 px-3 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-400"
-            >
-              开始第一课
-            </button>
-          )}
         </div>
       </div>
     );

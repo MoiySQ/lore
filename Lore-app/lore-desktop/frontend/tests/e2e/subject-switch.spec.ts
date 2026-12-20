@@ -19,7 +19,7 @@ test("switch subjects from the app sidebar and the chat association select", asy
 
   // /chat 关联科目下拉切换（节点下拉已移除）
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   await associateSubject(page, "linear-algebra");
   await expect(page.getByTitle("关联科目", { exact: true })).toHaveValue("linear-algebra");
 });

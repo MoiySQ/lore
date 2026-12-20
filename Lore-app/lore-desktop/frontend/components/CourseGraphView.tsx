@@ -14,6 +14,7 @@ import {SubjectGraphPanel} from "./SubjectGraphPanel";
 import {LessonTabs} from "./CourseNavigation";
 import {CourseOutline, StudyShell} from "./StudyShell";
 import {CourseJobHistory} from "./CourseJobHistory";
+import {ContractDetails, ContractEditor, CourseDesignDetails, DomainDetails} from "./CourseDesignDetails";
 import {Action, ActionLink, cn, LearningError} from "./LearningUI";
 import {useRuntime} from "./Runtime";
 import {useStudio} from "./CourseStudio";
@@ -65,8 +66,8 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
   }, [slug, workspace, revision, summaryVersion, deliveredJob]);
   useEffect(() => {
     const reload = () => refresh(value => value + 1);
-    window.addEventListener("studymate-sync-applied", reload);
-    return () => window.removeEventListener("studymate-sync-applied", reload);
+    window.addEventListener("lore-sync-applied", reload);
+    return () => window.removeEventListener("lore-sync-applied", reload);
   }, []);
 
   const select = useCallback((id: string) => {
@@ -116,14 +117,14 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
   }
 
   return <div className="flex h-full min-w-0 flex-col bg-[var(--surface-canvas)]">
-    <header className="shrink-0 border-b bg-[var(--surface-card)] px-4 py-3 sm:px-6">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <header className="route-header course-route-header shrink-0 border-b bg-[var(--surface-card)]">
+      <div className="course-route-heading">
         <Link href="/courses" className="inline-flex min-h-8 items-center gap-1 text-sm text-[var(--link)] hover:underline">
           <ArrowLeft size={16} aria-hidden="true"/>课程库
         </Link>
-        <h1 className="min-w-0 flex-1 break-words text-lg font-semibold">{course?.subject.name || "课程路线"}</h1>
-        {course && <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span>{completed} / {nodes.length} 课时已完成</span>
+        <h1 className="min-w-0 flex-1 text-lg font-semibold" title={course?.subject.name}>{course?.subject.name || "课程路线"}</h1>
+        {course && <div className="course-route-actions">
+          <span className="course-route-progress">{completed} / {nodes.length} 课时已完成</span>
           <label className="sr-only" htmlFor="course-status">课程状态</label>
           <select id="course-status" data-testid="subject-status" className="rounded-lg border bg-[var(--surface-card)] px-2 py-1"
             value={course.subject.status} disabled={saving} onChange={event => void changeStatus(event.target.value as SubjectStatus)}>
@@ -132,24 +133,26 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
           <Action tone="subtle" busy={exporting} onClick={() => void exportCourse()}><Download size={15}/>导出课程</Action>
         </div>}
       </div>
-      <nav aria-label="课程导航" className="mt-2 flex flex-wrap gap-1">
-        {views.map(item => <Link key={item.id} href={courseURL(slug, workspace, null, item.id)}
-          aria-current={view === item.id ? "page" : undefined} scroll={false}
-          className={cn("inline-flex min-h-9 items-center rounded-lg px-3 text-sm",
-            view === item.id ? "bg-brand/10 font-semibold text-[var(--link)]" : "hover:bg-[var(--muted)]")}>
-          {item.title}
-        </Link>)}
-      </nav>
-      {course && view === "outline" && <button type="button" className="mt-1 inline-flex min-h-9 items-center gap-2 px-2 text-sm text-[var(--link)]"
-        aria-controls="course-outline-sidebar" aria-expanded={!outlineCollapsed} onClick={() => setOutlineCollapsed(value => !value)}>
-        {outlineCollapsed ? <PanelLeftOpen size={16} aria-hidden="true"/> : <PanelLeftClose size={16} aria-hidden="true"/>}
-        {outlineCollapsed ? "展开大纲" : "收起大纲"}
-      </button>}
+      <div className="course-route-controls">
+        <nav aria-label="课程导航" className="flex flex-wrap gap-1">
+          {views.map(item => <Link key={item.id} href={courseURL(slug, workspace, null, item.id)}
+            aria-current={view === item.id ? "page" : undefined} scroll={false}
+            className={cn("inline-flex min-h-9 items-center rounded-lg px-3 text-sm",
+              view === item.id ? "bg-brand/10 font-semibold text-[var(--link)]" : "hover:bg-[var(--muted)]")}>
+            {item.title}
+          </Link>)}
+        </nav>
+        {course && view === "outline" && <button type="button" className="inline-flex min-h-9 items-center gap-2 px-2 text-sm text-[var(--link)]"
+          aria-controls="course-outline-sidebar" aria-expanded={!outlineCollapsed} onClick={() => setOutlineCollapsed(value => !value)}>
+          {outlineCollapsed ? <PanelLeftOpen size={16} aria-hidden="true"/> : <PanelLeftClose size={16} aria-hidden="true"/>}
+          {outlineCollapsed ? "展开大纲" : "收起大纲"}
+        </button>}
+        {shared && course && <CourseJobHistory key={slug} slug={slug}/>}
+      </div>
       {course && nodeId && !selected && <p role="status" className="mt-2 text-sm">原课时已移除，当前显示课程总览。</p>}
       <LearningError text={actionError}/>
       {exportResult && <p role="status" className="mt-2 break-all text-sm">已导出 {exportResult.pages} 个页面 · {exportResult.export_dir}</p>}
     </header>
-    {shared && course && <CourseJobHistory key={slug} slug={slug}/>}
     {loading && <p role="status" className="flex items-center gap-2 p-6 text-sm"><Loader2 size={16} className="animate-spin"/>正在读取课程…</p>}
     {loadError && <div className="flex flex-wrap items-center gap-3 px-5 py-3">
       <LearningError text={loadError}/><Action tone="subtle" onClick={() => refresh(value => value + 1)}>重新读取</Action>
@@ -161,7 +164,12 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
           className="course-learning-route min-h-0 min-w-0 overflow-y-auto border-[var(--border)] bg-[var(--surface-card)]" aria-label={view === "graph" ? "路线图谱" : "课程大纲"}>
           {view === "graph" ? <SubjectGraphPanel slug={slug} workspace={workspace} detail={course}
             selectedNodeId={nodeId} onSelectNode={select} fixedView="graph"/> :
-            <CourseOutline nodes={nodes} target={{slug, workspace, id: selected?.id ?? "", title: ""}}/>}
+            <>
+              <div className="course-outline-heading">
+                <h2>课时目录</h2><span>{completed} / {nodes.length}</span>
+              </div>
+              <CourseOutline nodes={nodes} target={{slug, workspace, id: selected?.id ?? "", title: ""}}/>
+            </>}
         </section>
         {selected ? <section aria-label={selected.title} data-testid="course-node-detail" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
           <header className="shrink-0 border-b bg-[var(--surface-card)] px-4 py-2 sm:px-6">
@@ -171,14 +179,15 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
           </header>
           <div className="min-h-0 flex-1 overflow-hidden">
             <NodeDetail key={selected.id} slug={slug} workspace={workspace} node={selected}
-              nodeTitles={Object.fromEntries(nodes.map(node => [node.id, node.title]))} courseView={learningView}/>
+              nodeTitles={Object.fromEntries(nodes.map(node => [node.id, node.title]))} courseView={learningView}
+              onProgress={recordProgress}/>
           </div>
         </section> : view === "outline" && <section className="course-overview min-h-0 min-w-0 overflow-y-auto px-5 py-6 sm:px-8">
-          <div className="mx-auto max-w-2xl space-y-4">
+          <div className="course-overview-content">
             <h2 className="text-2xl font-semibold">{!nodes.length ? "等待课程大纲" : completed === nodes.length ? "课程路线已完成" : "课程总览"}</h2>
             {nodeId && <p role="status" className="text-sm">该课时已从大纲移除。请选择当前大纲中的课时。</p>}
             {courseGoal && <p className="text-sm leading-6 opacity-80">{courseGoal}</p>}
-            {next && <section className="rounded-2xl border bg-[var(--surface-card)] p-4">
+            {next && <section className="course-continue rounded-2xl border bg-[var(--surface-card)] p-4">
               <h3 className="mb-2 font-semibold">{next.published === false ? "下一课" : "继续学习"} · {next.title}</h3>
               {next.objective && <p className="mb-3 text-sm opacity-80">{next.objective}</p>}
               {course.recommendation?.practice
@@ -186,6 +195,18 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
                 : <LessonAction key={next.id} label="继续学习" target={{slug, id: next.id, title: next.title, workspace}}/>}
             </section>}
             {course.recommendation?.reason && !next && <p className="text-sm opacity-80">{course.recommendation.reason}</p>}
+            {course.design && <section className="course-design-group">
+              <h3 className="text-base font-semibold">课程设计</h3>
+              <ContractDetails contract={course.design.contract}/>
+              {course.design.domain && <DomainDetails domain={course.design.domain}/>}
+              <CourseDesignDetails {...course.design}/>
+              {course.design.revision && <ContractEditor contract={course.design.contract} save={async contract => {
+                const result = await api.updateCourseContract(slug, course.design!.revision!, contract, workspace);
+                refresh(value => value + 1);
+                await refreshSubjects();
+                return result.invalidated.length;
+              }}/>}
+            </section>}
           </div>
         </section>}
       </div>)}
@@ -194,9 +215,10 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
 
 function CourseResources({course}: {course: CourseDetail}) {
   const research = course.research;
-  return <section className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
+  return <section className="course-resources min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
     <div className="mx-auto max-w-3xl space-y-5">
       <h2 className="text-xl font-semibold">实践环境与资料</h2>
+      {research?.research_summary && <p className="text-sm text-secondary">{research.research_summary}</p>}
       {research?.environment && <div className="space-y-2 rounded-2xl border bg-[var(--surface-card)] p-4 text-sm">
         <h3 className="font-semibold">{research.environment.tool}</h3>
         <p>{research.environment.compatibility}</p><p>{research.environment.verification}</p>
@@ -205,8 +227,10 @@ function CourseResources({course}: {course: CourseDetail}) {
         {research.sources.map(source => <li key={source.url} className="p-4">
           <a href={source.url} target="_blank" rel="noreferrer" className="flex items-start gap-2 break-words text-sm text-[var(--link)] hover:underline"
             onClick={event => {event.preventDefault(); openCourseSource(new URL(source.url));}}>
-            <ExternalLink size={15} className="mt-0.5 shrink-0"/>{source.title}
+            <ExternalLink size={15} className="mt-0.5 shrink-0"/><span className="min-w-0">{source.title}</span>
           </a>
+          {research.evidence_chunks?.filter(chunk => chunk.url === source.url).map(chunk =>
+            <p key={chunk.content_hash} className="mt-2 text-xs leading-5 text-secondary">{chunk.text}</p>)}
         </li>)}
       </ul> : <p className="text-sm opacity-75">{research?.status === "disabled" ? "创建课程时未开启联网查找资料。"
         : research?.status === "unavailable" ? "本次搜索暂无可用参考资料。" : "这门课暂无公开参考资料。"}</p>}

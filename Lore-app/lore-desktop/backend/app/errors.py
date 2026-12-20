@@ -46,6 +46,7 @@ CODE_UPSTREAM_TRANSPORT = "upstream_transport"
 CODE_UPSTREAM_TIMEOUT = "upstream_timeout"
 CODE_UPSTREAM_EOF = "upstream_eof"
 CODE_UPSTREAM_EMPTY = "upstream_empty"
+CODE_PROVIDER_PROTOCOL = "provider_protocol_error"
 CODE_BUDGET_EXHAUSTED = "budget_exhausted"
 CODE_NO_API_KEY = "no_api_key"
 CODE_SKILLS_MISSING = "skills_missing"
@@ -61,6 +62,7 @@ CODES = frozenset(
         CODE_UPSTREAM_TIMEOUT,
         CODE_UPSTREAM_EOF,
         CODE_UPSTREAM_EMPTY,
+        CODE_PROVIDER_PROTOCOL,
         CODE_BUDGET_EXHAUSTED,
         CODE_NO_API_KEY,
         CODE_SKILLS_MISSING,
@@ -223,6 +225,8 @@ def _summarize(code: str, status: int | None, upstream_code: str | None) -> str:
         return "上游连接提前中断（响应未正常结束），本轮未完成。"
     if code == CODE_UPSTREAM_EMPTY:
         return "上游返回了空响应，本轮未完成。"
+    if code == CODE_PROVIDER_PROTOCOL:
+        return "模型供应商返回了与当前协议不兼容的响应，本轮未完成。"
     if code == CODE_BUDGET_EXHAUSTED:
         return "本轮已达到单次时长上限，已用现有内容收尾。"
     if code == CODE_SESSION_BUSY:
@@ -286,6 +290,8 @@ def from_exception(
             code = CODE_UPSTREAM_TIMEOUT
         elif name in ("RemoteProtocolError", "IncompleteRead", "UpstreamEOFError", "ProtocolError"):
             code = CODE_UPSTREAM_EOF
+        elif name in ("UnexpectedReasoning", "UnexpectedStructuredOutput"):
+            code = CODE_PROVIDER_PROTOCOL
         elif name in (
             "ConnectError",
             "ConnectTimeout",
@@ -310,6 +316,7 @@ def from_exception(
         CODE_UPSTREAM_TIMEOUT: True,
         CODE_UPSTREAM_EOF: True,
         CODE_UPSTREAM_EMPTY: True,
+        CODE_PROVIDER_PROTOCOL: False,
         CODE_BUDGET_EXHAUSTED: False,
         CODE_USER_STOPPED: False,
     }.get(code, False)
@@ -323,6 +330,7 @@ def from_exception(
         CODE_UPSTREAM_TIMEOUT: "timeout",
         CODE_UPSTREAM_EOF: "eof",
         CODE_UPSTREAM_EMPTY: "empty",
+        CODE_PROVIDER_PROTOCOL: "provider_protocol",
         CODE_USER_STOPPED: "user_stop",
     }.get(code)
     if cancelled and stopped_reason == "transport":

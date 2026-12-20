@@ -6,7 +6,7 @@ import clsx from "clsx";
 import { Check, Laptop, Moon, Sparkles, Sun } from "lucide-react";
 
 export function ThemeView() {
-  const {palette, mode, applyPalette, applyMode} = useTheme();
+  const {palette, mode, applyPalette, applyMode, display, applyDisplay} = useTheme();
   const {shared} = useRuntime();
 
   return (
@@ -42,7 +42,7 @@ export function ThemeView() {
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="h-3 w-3 shrink-0 rounded-full bg-[#2563eb]" />
+                  <span className="h-3 w-3 shrink-0 rounded-full bg-[#245ecb]" />
                   <span className="text-sm font-medium">科技蓝（Oceanic Blue）</span>
                 </div>
                 <span className="rounded-full bg-brand/10 px-2 py-0.5 text-xs font-medium text-brand-dark dark:text-[var(--link)]">
@@ -57,10 +57,10 @@ export function ThemeView() {
             {/* 色板预览胶囊 */}
             <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3">
               <div className="flex min-w-0 items-center gap-1">
-                <span className="h-5 w-5 rounded-md bg-[#2563eb] shadow-xs" title="主色 #2563eb" />
+                <span className="h-5 w-5 rounded-md bg-[#245ecb] shadow-xs" title="主色 #245ecb" />
                 <span className="h-5 w-5 rounded-md bg-[#3b82f6] shadow-xs" title="次亮色 #3b82f6" />
                 <span className="h-5 w-5 rounded-md bg-[#1d4ed8] shadow-xs" title="深色 #1d4ed8" />
-                <span className="h-5 w-5 rounded-md border border-slate-300 bg-[#f8fafc] shadow-xs" title="浅色画布 #f8fafc" />
+                <span className="h-5 w-5 rounded-md border border-slate-300 bg-[#f5f7fb] shadow-xs" title="浅色画布 #f5f7fb" />
                 <span className="h-5 w-5 rounded-md border border-slate-700 bg-[#0b0f19] shadow-xs" title="暗色画布 #0b0f19" />
               </div>
               {palette === "blue" && (
@@ -91,7 +91,7 @@ export function ThemeView() {
                 </div>
               </div>
               <p className="mt-2 text-sm leading-6 opacity-75">
-                墨绿强调，搭配{shared ? "白色" : "米色"}或深绿背景。
+                墨绿强调，搭配{shared ? "浅灰绿" : "米色"}或深绿背景。
               </p>
             </div>
 
@@ -101,7 +101,7 @@ export function ThemeView() {
                 <span className={clsx("h-5 w-5 rounded-md shadow-xs", shared ? "bg-[#156551]" : "bg-[#1c5a40]")} title={shared ? "主色 #156551" : "主色 #1c5a40"} />
                 <span className={clsx("h-5 w-5 rounded-md shadow-xs", shared ? "bg-[#1d7e63]" : "bg-[#2d7a58]")} title={shared ? "次亮色 #1d7e63" : "次亮色 #2d7a58"} />
                 <span className="h-5 w-5 rounded-md bg-[#143f2d] shadow-xs" title="深色 #143f2d" />
-                <span className={clsx("h-5 w-5 rounded-md border shadow-xs", shared ? "bg-white" : "bg-[#f7f3ea]")} title={shared ? "浅色画布 #ffffff" : "纸张画布 #f7f3ea"} />
+                <span className={clsx("h-5 w-5 rounded-md border shadow-xs", shared ? "bg-[#f4f8f6]" : "bg-[#f7f3ea]")} title={shared ? "浅色画布 #f4f8f6" : "纸张画布 #f7f3ea"} />
                 <span className="h-5 w-5 rounded-md border border-[#2c3530] bg-[#161b18] shadow-xs" title="暗夜竹青 #161b18" />
               </div>
               {palette === "green" && (
@@ -191,6 +191,38 @@ export function ThemeView() {
         </div>
       </section>
 
+      <section className="mb-10">
+        <h2 className="text-sm font-semibold">学习界面</h2>
+        <div className="display-preferences mt-4">
+          <div>
+            <div><strong>阅读字号</strong><p>调整课件正文和随堂练习的文字大小。</p></div>
+            <div role="group" aria-label="阅读字号">
+              {([["small", "小"], ["normal", "标准"], ["large", "大"]] as const).map(([value, label]) =>
+                <button key={value} aria-pressed={display.readingSize === value} onClick={() => applyDisplay({readingSize: value})}>{label}</button>)}
+            </div>
+          </div>
+          <div>
+            <div><strong>正文宽度</strong><p>在宽屏上为代码与表格留出更多空间。</p></div>
+            <div role="group" aria-label="正文宽度">
+              {([["normal", "标准"], ["wide", "宽屏"]] as const).map(([value, label]) =>
+                <button key={value} aria-pressed={display.readingWidth === value} onClick={() => applyDisplay({readingWidth: value})}>{label}</button>)}
+            </div>
+          </div>
+          <div>
+            <div><strong>界面密度</strong><p>调整课程列表与目录的行间距。</p></div>
+            <div role="group" aria-label="界面密度">
+              {([["comfortable", "舒适"], ["compact", "紧凑"]] as const).map(([value, label]) =>
+                <button key={value} aria-pressed={display.density === value} onClick={() => applyDisplay({density: value})}>{label}</button>)}
+            </div>
+          </div>
+        </div>
+        <div className="reading-preference-preview mt-3 rounded-xl border bg-[var(--surface-card)] p-4">
+          <span className="text-xs text-secondary">阅读预览</span>
+          <h3 className="my-2 font-semibold">理解一个新概念</h3>
+          <p>先观察一个具体的例子，再试着用自己的语言解释它。</p>
+        </div>
+      </section>
+
       {/* 实时效果预览卡片 */}
       <section>
         <div className="mb-4">
@@ -219,15 +251,17 @@ export function ThemeView() {
           <div className="theme-preview-body grid grid-cols-[140px_minmax(0,1fr)] p-4 text-xs">
             {/* 模拟侧栏 */}
             <div className="theme-preview-nav flex flex-col gap-1.5 border-r pr-3">
-              <div className="flex items-center gap-1.5 rounded-lg bg-brand px-2 py-1.5 font-medium text-white shadow-xs">
-                <Sparkles className="h-3 w-3" />
-                <span>对话伴学</span>
-              </div>
+              {shared && <div className="rounded-lg px-2 py-1.5 opacity-75">首页</div>}
               <div className="rounded-lg px-2 py-1.5 opacity-75">
                 我的课程
               </div>
+              <div className="rounded-lg px-2 py-1.5 opacity-75">AI 开课</div>
               <div className="rounded-lg px-2 py-1.5 opacity-75">
                 概念本
+              </div>
+              <div className="flex items-center gap-1.5 rounded-lg bg-brand/10 px-2 py-1.5 font-medium text-[var(--link)]">
+                <Sparkles className="h-3 w-3" />
+                <span>新对话</span>
               </div>
             </div>
 

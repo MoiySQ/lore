@@ -171,34 +171,23 @@ def test_assistant_message_persists_model_reasoning_tools_and_usage(client):
 
 def test_interview_marker_is_stripped_from_stored_message(client):
     """盘问收口标记是内部记账，不该留在会话正文里（维护者反馈的体验问题）。"""
-    # 收口会真的建草稿（fixture 名字固定 → slug python）：前后各清一次，别污染别的用例
-    # （test_production_flow 的同名用例依赖自己是第一个建它的）
-    client.delete("/api/drafts/python")
-    try:
-        # 不预先建会话：mode 只在"新建会话"时生效（已有会话看它自己的 mode）
-        body = _send(
-            client,
-            None,
-            DISCOVERY_STARTER,
-            mode="interview",
-            fixture_scenario="interview",
-        )
-        session_id = client.get("/api/sessions").json()[0]["id"]
-
-        messages = _messages(client, session_id)
-        # fixture 的 interview 场景会收口 → 应落一张 build_confirm 卡
-        assert any(m.get("kind") == "build_confirm" for m in messages), body
-        plain_assistant = [
-            m for m in messages if m["role"] == "assistant" and not m.get("kind")
-        ]
-        assert plain_assistant, messages
-        for message in plain_assistant:
-            assert "<!--INTERVIEW_RESULT-->" not in message["content"]
-            assert "<!--/INTERVIEW_RESULT-->" not in message["content"]
-            assert not message["content"].startswith("\n")
-            assert message["content"] == message["content"].strip()
-    finally:
-        client.delete("/api/drafts/python")
+    body = _send(
+        client,
+        None,
+        DISCOVERY_STARTER,
+        mode="interview",
+        fixture_scenario="interview",
+    )
+    session_id = client.get("/api/sessions").json()[0]["id"]
+    messages = _messages(client, session_id)
+    assert not any(m.get("kind") == "build_confirm" for m in messages), body
+    plain_assistant = [m for m in messages if m["role"] == "assistant" and not m.get("kind")]
+    assert plain_assistant, messages
+    for message in plain_assistant:
+        assert "<!--INTERVIEW_RESULT-->" not in message["content"]
+        assert "<!--/INTERVIEW_RESULT-->" not in message["content"]
+        assert not message["content"].startswith("\n")
+        assert message["content"] == message["content"].strip()
 
 
 def test_strip_interview_markers_helper():
@@ -210,31 +199,3 @@ def test_strip_interview_markers_helper():
     assert _strip_interview_markers('结论。\n\n<!--INTERVIEW_RESULT-->{"nam') == "结论。"
     # 无标记时只做首尾去空白
     assert _strip_interview_markers("\n\n普通回复。\n") == "普通回复。"
-
-
-def test_build_gate_retry_reports_real_owners(client, monkeypatch):
-    """建课打回卡上的归属要与 problems 一致（此前硬编码「出题」，大纲问题其实归「课设」）。"""
-    import asyncio
-
-    from app import build, draft as draft_svc
-
-    draft_svc.create_draft("归属核对课", slug="owner-probe", goal="核对打回卡归属")
-    events: list[dict] = []
-
-    async def fake_gate(_data):
-        return [{"path": "curriculum.yaml", "line": "", "message": "节点 kind 非法", "owner": "课设"}]
-
-    async def emit(event):
-        events.append(event)
-
-    monkeypatch.setattr(build, "run_curriculum_gate", fake_gate)
-    monkeypatch.setattr(build, "_dispatch_curriculum", _fake_dispatch_with_curriculum)
-
-    asyncio.run(build._curriculum_chain("owner-probe", "派工值", {"model": "m"}, emit))
-    retries = [e for e in events if e.get("event") == "retry"]
-    assert retries and retries[0]["owners"] == ["课设"], retries
-    draft_svc.delete_draft("owner-probe")
-
-
-async def _fake_dispatch_with_curriculum(provider, values, emit):
-    return {"files": [], "data": {"nodes": [{"id": "a.b"}], "edges": []}, "report": {}}

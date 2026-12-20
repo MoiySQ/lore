@@ -6,7 +6,8 @@ from uuid import UUID
 import pytest
 from fastapi import HTTPException
 
-from app import config, course_archive, course_jobs, curriculum_store as cs, learning_activity
+from app import config, course_archive, course_facts, course_jobs, curriculum_store as cs, learning_activity
+from app.course_fixtures import fixture
 from app.scope import account_id
 
 
@@ -52,6 +53,9 @@ def test_archive_retries_windows_sharing_violation_and_can_be_deleted(monkeypatc
     course = tmp_path / "subjects" / "fixture"
     course.mkdir(parents=True)
     (course / "subject.yaml").write_text("name: fixture\n", encoding="utf8")
+    contract = course_facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    facts = course_facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    (course / course_facts.FILE).write_bytes(course_facts.canonical(facts).encode())
     monkeypatch.setattr(cs, "subject_dir", lambda _: course)
     monkeypatch.setattr(course_archive.storage, "list_sessions", lambda: [])
     monkeypatch.setattr(course_archive, "_invalidate_exports", lambda _: None)

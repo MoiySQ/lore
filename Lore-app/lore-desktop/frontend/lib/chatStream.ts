@@ -498,14 +498,6 @@ export function startChatRun(input: {
         tools: applyTaskUpdate(message.tools ?? [], { id, task }),
       }));
     },
-    onConfirm: ({ slug, name }) => {
-      if (run.settled) return;
-      flushText();
-      publish(run, { messages: [...run.snapshot.messages, {
-        role: "assistant", kind: "build_confirm", slug,
-        content: `盘问完成，已为「${name}」建好草稿。确认后开始建课编排。`,
-      }] });
-    },
     onDone: () => finish(),
     onError: (error) => finish(error),
   }, { ...input.options, signal: run.controller.signal }).then(() => {

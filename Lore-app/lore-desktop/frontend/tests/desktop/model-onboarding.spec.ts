@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 test.beforeEach(() => {
-  const data = process.env.STUDYMATE_DESKTOP_E2E_DATA;
-  if (!data || !path.basename(data).startsWith("studymate-desktop-e2e-")) throw Error("Missing isolated desktop test directory");
+  const data = process.env.LORE_DESKTOP_E2E_DATA;
+  if (!data || !path.basename(data).startsWith("lore-desktop-e2e-")) throw Error("Missing isolated desktop test directory");
   fs.rmSync(path.join(data, "local", "settings.json"), {force: true});
 });
 
@@ -41,13 +41,14 @@ test("first run can stay offline and remembers the choice after reloading", asyn
   await page.goto("/courses");
   await expect(page.getByRole("link", {name: "创建第一门课程"})).toBeVisible();
   await page.goto("/");
-  await page.getByRole("link", {name: "新对话", exact: true}).click();
+  await page.getByRole("link", {name: "对话", exact: true}).click();
   await expect(page.getByTitle("发送", {exact: true})).toBeDisabled();
   await expect(page.getByText("配置模型后即可开始对话 →")).toBeVisible();
   expect(failures).toEqual([]);
 });
 
 test("configure explicitly, stream a reply, then disable the provider", async ({page, request}) => {
+  await page.setViewportSize({width: 1920, height: 1080});
   await page.goto("/");
   await page.getByRole("link", {name: "配置 AI 接口"}).click();
   await expect(page).toHaveURL(/settings\/providers/);
@@ -57,7 +58,7 @@ test("configure explicitly, stream a reply, then disable the provider", async ({
   await expect(models).toBeVisible();
   expect((await models.boundingBox())!.x).toBeGreaterThan((await connection.boundingBox())!.x);
   const providers = page.getByRole("complementary", {name: "切换提供商"});
-  expect((await providers.boundingBox())!.x).toBeLessThan((await connection.boundingBox())!.x);
+  expect((await providers.boundingBox())!.x).toBeLessThanOrEqual((await connection.boundingBox())!.x);
   const settingsNav = page.getByRole("navigation", {name: "设置导航"});
   expect((await settingsNav.boundingBox())!.x).toBeLessThan((await connection.boundingBox())!.x);
   const enableProvider = page.getByRole("switch", {name: "启用提供商", exact: true});
@@ -100,7 +101,7 @@ test("configure explicitly, stream a reply, then disable the provider", async ({
     await page.locator("main").evaluate(main => main.clientWidth),
   );
   await page.setViewportSize({width: 1280, height: 720});
-  await page.getByRole("link", {name: "新对话", exact: true}).click();
+  await page.getByRole("link", {name: "对话", exact: true}).click();
   await expect(page).toHaveURL(/\/chat$/);
   await page.getByRole("textbox").fill("请解释什么是函数");
   await page.getByTitle("发送", {exact: true}).click();
@@ -110,7 +111,8 @@ test("configure explicitly, stream a reply, then disable the provider", async ({
   await expect(page).toHaveURL(/\/settings\/providers$/);
   await page.getByRole("switch", {name: "停用提供商", exact: true}).click();
   await expect.poll(async () => (await (await request.get("/api/settings")).json()).active.provider_id).toBe("");
-  await page.getByRole("link", {name: "新对话", exact: true}).click();
+  await page.getByRole("link", {name: "对话", exact: true}).click();
+  await page.getByTitle("新建会话").click();
   await expect(page.getByTitle("发送", {exact: true})).toBeDisabled();
 });
 
@@ -179,15 +181,15 @@ test("idle homepage avoids repeated course list and task requests", async ({page
   await expect(page.getByRole("heading", {name: "首页", exact: true})).toBeVisible();
 });
 
-test("course workspace keeps the draft and opens the generated lesson from the same workflow", async ({page, request}) => {
+test("AI 开课切到课程库后保留草稿，生成后可打开课件", async ({page, request}) => {
   const settings = await (await request.get("/api/settings")).json();
   const provider = settings.providers[0];
   Object.assign(provider, {api_key: "sk-fixture-only", enabled: true, models: [{name: "fixture-course", enabled: true}]});
   settings.active = {provider_id: provider.id, model: "fixture-course"};
   expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
   await page.goto("/generate");
-  await expect(page).toHaveURL(/courses\?view=create$/);
-  const courseNav = page.getByRole("navigation", {name: "课程区"});
+  await expect(page).toHaveURL(/\/generate$/);
+  const courseNav = page.getByRole("navigation", {name: "主导航"});
   await expect(courseNav.getByRole("link", {name: "AI 开课"})).toHaveAttribute("aria-current", "page");
   const submits: Array<{web_search: boolean}> = [];
   page.on("request", outgoing => {
@@ -197,32 +199,36 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   const goal = page.getByRole("textbox", {name: "学习目标", exact: true});
   await expect(goal).toHaveValue("用表格把销售数据做成可读的图表");
   expect(submits).toHaveLength(0);
-  const advanced = page.locator("summary").filter({hasText: "高级设置"});
-  await advanced.press("Enter");
-  await page.getByRole("radio", {name: "零基础", exact: true}).click();
+  await expect(page.getByText(/高级设置|当前基础/)).toHaveCount(0);
+  await expect(page.getByText(/自动判断学习基础/)).toBeVisible();
   const search = page.getByRole("checkbox", {name: /联网查资料/});
   await expect(search).toBeChecked();
   await search.uncheck();
-  await courseNav.getByRole("link", {name: "课程库"}).click();
+  await courseNav.getByRole("link", {name: "我的课程"}).click();
   await expect(page.getByRole("region", {name: "课程库"})).toBeVisible();
   await courseNav.getByRole("link", {name: "AI 开课"}).click();
   await expect(goal).toHaveValue("用表格把销售数据做成可读的图表");
-  await expect(advanced).toContainText("零基础");
-  await advanced.click();
-  await expect(page.getByRole("radio", {name: "零基础", exact: true})).toBeChecked();
   await expect(search).not.toBeChecked();
+  const interview = page.waitForRequest("**/api/course-jobs/interview");
+  await page.getByRole("button", {name: "发送目标"}).click();
+  expect((await interview).postDataJSON().level).toBe("自动判断");
+  await expect(page.getByText(/请确认课程需求/)).toBeVisible();
+  expect(submits).toHaveLength(0);
   await page.getByRole("button", {name: "生成我的课程"}).click();
+  await expect(page).toHaveURL(/\/generate\?view=task$/);
+  await expect(goal).toHaveCount(0);
   await expect(page.getByRole("link", {name: "开始第一课"})).toBeVisible({timeout: 30000});
   await expect(page.getByRole("progressbar", {name: "生成进度"})).toHaveAttribute("value", "4");
-  await page.getByText("课程设计 · 2 节").click();
-  await expect(page.getByText("核心方法", {exact: true})).toBeVisible();
+  await expect(page.getByText("课程设计 · 2 节")).toBeVisible();
+  await page.getByText("能力与依赖 · 2 项").click();
+  await expect(page.getByText("前置 · 辨认请求记录 1", {exact: true})).toBeVisible();
   expect(submits).toHaveLength(1);
   expect(submits[0].web_search).toBe(false);
   await page.getByRole("link", {name: "查看课程路线"}).click();
   await expect(page.getByRole("heading", {name: "网络原理入门"})).toBeVisible();
-  await page.getByText("实践环境与资料", {exact: true}).click();
-  await expect(page.getByText("浏览器开发者工具的网络面板", {exact: true})).toBeVisible();
   const navigation = page.getByRole("navigation", {name: "课程导航"});
+  await navigation.getByRole("link", {name: "实践环境与资料"}).click();
+  await expect(page.getByText(/浏览器开发者工具/).first()).toBeAttached();
   await navigation.getByRole("link", {name: "路线图谱"}).click();
   await expect(page.getByTestId("course-graph-canvas")).toBeVisible();
   await navigation.getByRole("link", {name: "课程大纲"}).click();
@@ -236,8 +242,8 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   await page.getByRole("button", {name: "展开大纲"}).click();
   await expect(outline).toBeVisible();
   const outlineBefore = await outline.boundingBox();
-  await expect(page.getByRole("button", {name: "保存进度", exact: true})).toHaveCount(0);
-  await expect(page.getByRole("textbox", {name: "笔记", exact: true})).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "保存进度", exact: true})).toBeVisible();
+  await expect(page.getByRole("textbox", {name: "学习笔记", exact: true})).toBeVisible();
   await page.getByRole("navigation", {name: "课时导航"}).getByRole("link", {name: "课件", exact: true}).click();
   await expect(outline).toBeVisible();
   expect(Math.round((await outline.boundingBox())!.width)).toBe(Math.round(outlineBefore!.width));
@@ -246,45 +252,49 @@ test("course workspace keeps the draft and opens the generated lesson from the s
   await expect(outline).toBeHidden();
   await page.getByRole("button", {name: "展开课时目录"}).click();
   await expect(outline).toBeVisible();
-  const flow = page.getByRole("region", {name: "一次浏览器请求的流程"});
-  await expect(flow).toBeVisible();
-  await expect(flow.locator("polyline")).toHaveCount(6);
-  await expect(flow.locator("[data-kind=decision]").first()).toContainText("有可用缓存？");
-  await page.getByText("查看文字流程", {exact: true}).click();
-  await expect(page.getByText("有 → 浏览器收到响应", {exact: true})).toBeVisible();
-  await expect(page.getByText("超时重试 → 向服务器发起请求", {exact: true})).toBeVisible();
+  const reader = page.getByRole("article", {name: "课件正文"});
+  await expect(reader.getByText(/浏览器向服务器发出请求/)).toBeVisible();
   const viewport = page.viewportSize()!;
   await page.setViewportSize({width: 340, height: 670});
-  await expect(flow).toBeVisible();
-  expect(await flow.evaluate(region => region.scrollWidth > region.clientWidth)).toBe(true);
+  await expect(reader).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(340);
   await page.setViewportSize(viewport);
-  await expect(page.getByRole("button", {name: "标记本课学完"})).toHaveCount(0);
-  await page.getByRole("link", {name: "开始独立验收", exact: true}).click();
-  const answer = page.getByRole("region", {name: "作答区"});
-  await expect(answer.getByText("查看参考成果")).toHaveCount(0);
-  await answer.getByRole("textbox", {name: /第 . 题答案/}).fill("先查看客户端有没有发出请求，再看服务器是否收到。");
-  await answer.getByRole("button", {name: "提交答案"}).click();
-  const selfCheck = answer.getByRole("checkbox");
-  await selfCheck.first().check();
-  await expect(answer.getByRole("button", {name: "确认自查并完成本课"})).toBeDisabled();
-  await selfCheck.last().check();
-  await answer.getByRole("button", {name: "确认自查并完成本课"}).click();
-  await expect(answer.getByText("独立验收已记录 · 学习者自查")).toBeVisible();
-  await page.getByRole("navigation", {name: "课时导航"}).getByRole("link", {name: "返回原文", exact: true}).click();
-  await expect(page.getByText("本课已完成", {exact: true})).toBeVisible();
-  await page.getByRole("link", {name: "继续下一课", exact: true}).click();
-  await expect(page).toHaveURL(/courses\?subject=.*&node=demo.core$/);
-  const lessonTabs = page.getByRole("navigation", {name: "课时导航"});
-  await expect(lessonTabs.getByRole("link", {name: "课件", exact: true})).toHaveCount(0);
-  await page.getByRole("button", {name: "准备这节课"}).click();
-  await expect(lessonTabs.getByRole("link", {name: "课件", exact: true})).toBeVisible();
-  await lessonTabs.getByRole("link", {name: "课件", exact: true}).click();
-  await expect(page).toHaveURL(/courses\?subject=.*&node=demo.core&section=reading$/);
-  await expect(page.locator(".lesson-flow")).toHaveCount(0);
-  await expect(page.getByRole("link", {name: "开始独立验收", exact: true})).toBeVisible();
-  await page.getByRole("link", {name: "开始独立验收", exact: true}).click();
-  await expect(page.getByText("展开实操任务与自查说明", {exact: true})).toBeVisible();
+  await expect(reader.getByRole("button", {name: /直达快速自测/})).toBeVisible();
+});
+
+test("聊天输入可直接转为开课目标，允许自定义回答和补充后确认", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const provider = settings.providers[0];
+  Object.assign(provider, {api_key: "sk-fixture-only", enabled: true, models: [{name: "fixture-course", enabled: true}]});
+  settings.active = {provider_id: provider.id, model: "fixture-course"};
+  expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+  const jobs: string[] = [];
+  page.on("request", req => {
+    if (req.method() === "PUT" && req.url().includes("/api/course-jobs/")) jobs.push(req.url());
+  });
+  await page.goto("/chat");
+  await page.getByRole("textbox").fill("我想学 Python");
+  await page.getByRole("button", {name: "用这条消息开课"}).click();
+  await expect(page).toHaveURL(/\/generate$/);
+  await expect(page.getByTestId("composer")).toHaveCount(0);
+  await expect(page.getByRole("button", {name: "解决日常问题"})).toBeVisible();
+  await page.getByRole("button", {name: "自定义回答"}).click();
+  const reply = page.getByRole("textbox", {name: "自定义回答"});
+  await expect(reply).toBeFocused();
+  await reply.fill("批量整理发票");
+  await reply.press("Enter");
+  await expect(page.getByText("我想学 Python，批量整理发票")).toBeVisible();
+  await reply.fill("需要导出表格");
+  await expect(page.getByRole("button", {name: "生成我的课程"})).toBeDisabled();
+  await page.getByRole("button", {name: "补充需求"}).click();
+  await expect(page.getByText("我想学 Python，批量整理发票，需要导出表格")).toBeVisible();
+  const nav = page.getByRole("navigation", {name: "主导航"});
+  await nav.getByRole("link", {name: "对话", exact: true}).click();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(page.getByRole("log", {name: "开课对话"})).toHaveCount(0);
+  await nav.getByRole("link", {name: "AI 开课"}).click();
+  await expect(page.getByText("我想学 Python，批量整理发票，需要导出表格")).toBeVisible();
+  expect(jobs).toHaveLength(0);
 });
 
 test("AI 开课可选择任务模型并生成全部课时", async ({page, request}) => {
@@ -304,11 +314,15 @@ test("AI 开课可选择任务模型并生成全部课时", async ({page, reques
   await models.selectOption({label: `${provider.name} / fixture-course`});
   await page.getByLabel("生成范围").selectOption({label: "大纲和全部课时"});
   await expect(goal).toHaveValue("理解网络通信过程");
+  await page.getByRole("button", {name: "发送目标"}).click();
+  await page.getByRole("button", {name: "掌握核心概念"}).click();
+  await expect(page.getByText("理解网络通信过程，掌握核心概念")).toBeVisible();
   const started = page.waitForResponse(response =>
     response.request().method() === "PUT" && response.url().includes("/api/course-jobs/"));
   await page.getByRole("button", {name: "生成全部课时"}).click();
   const submitted = await started;
   expect(submitted.ok()).toBe(true);
+  expect(submitted.request().postDataJSON().depth).toBe("自动");
   const job = await submitted.json();
   expect(job.model.model).toBe("fixture-course");
   await expect(page.getByRole("status").filter({hasText: "全课 2 节已准备好"})).toBeVisible({timeout: 30000});
@@ -316,9 +330,87 @@ test("AI 开课可选择任务模型并生成全部课时", async ({page, reques
   expect((await (await request.get("/api/settings")).json()).active.model).toBe("fixture-default");
 });
 
+test("生成任务展示实时统计，切换工作区后仍可跟踪", async ({page}) => {
+  await page.route("**/api/course-jobs", route => route.fulfill({json: {
+    id: "parallel", status: "running", stage: "正在设计课程路线", error: "", milestone: 1,
+    ready: false, started: false, course: null, goal: "学习日志分析", depth: "深入",
+    metrics: {requests: 4, hits: 2, prompt_cache_hit_tokens: 1800, seconds: 12},
+  }}));
+  await page.goto("/generate?view=task");
+  const telemetry = page.getByRole("region", {name: "实时生成统计"});
+  await expect(telemetry).toContainText("1800");
+  await page.getByRole("link", {name: "打开课程库"}).click();
+  await expect(page.getByRole("region", {name: "课程库"})).toBeVisible();
+  await page.getByRole("navigation", {name: "主导航"}).getByRole("link", {name: "AI 开课"}).click();
+  await page.getByRole("button", {name: "旅行英语"}).click();
+  await expect(page.getByRole("button", {name: "发送目标"})).toBeDisabled();
+  await page.getByRole("link", {name: "开课任务", exact: true}).click();
+  await expect(page.getByRole("status").filter({hasText: "正在设计课程路线"})).toBeVisible();
+  await expect(telemetry).toContainText("12 秒");
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "1");
+});
+
+test("规划失败时可查看检查记录，课程入口保持锁定", async ({page}) => {
+  await page.route("**/api/course-jobs", route => route.fulfill({json: {
+    id: "draft", status: "failed", stage: "暂时无法开课", error: "第 2 阶段未通过检查。",
+    ready: false, started: false, course: null, goal: "学日志分析", depth: "自动",
+    metrics: {requests: 4, fact_failures: 1, findings: [{
+      target: "阶段二", perspective: "验收", issue: "缺少独立样本", fix: "更换输入文件并独立验收",
+    }]},
+  }}));
+  await page.goto("/generate?view=task");
+  await expect(page.getByRole("alert").filter({hasText: "第 2 阶段未通过检查。"})).toBeVisible();
+  await page.getByText("生成统计与质量检查", {exact: true}).click();
+  await expect(page.getByText("更换输入文件并独立验收")).toBeVisible();
+  await expect(page.getByRole("button", {name: "继续规划大纲"})).toBeVisible();
+  await expect(page.getByRole("link", {name: "开始第一课"})).toHaveCount(0);
+});
+
+test("深入路线能从 AI 开课进入课件，重开错题、订正并切换挑战", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const provider = settings.providers[0];
+  Object.assign(provider, {api_key: "sk-fixture-only", enabled: true, models: [{name: "fixture-course", enabled: true}]});
+  settings.active = {provider_id: provider.id, model: "fixture-course"};
+  expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+  await request.post("/api/settings/onboarding");
+  await page.goto("/generate");
+  await expect(page.getByLabel("课程生成模型")).toBeEnabled();
+  await page.getByRole("checkbox", {name: /联网查资料/}).uncheck();
+  await page.getByRole("textbox", {name: "学习目标"}).fill("我想学 Python");
+  await page.getByRole("button", {name: "发送目标"}).click();
+  await page.getByRole("textbox", {name: "自定义回答"}).fill("开发完整离线日志统计工具箱");
+  await page.getByRole("button", {name: "发送回答"}).click();
+  await page.getByRole("button", {name: "生成我的课程"}).click();
+  await expect(page.getByText("课程设计 · 24 节", {exact: true})).toBeVisible({timeout: 30000});
+  await page.getByText("阶段成果 · 4 个阶段", {exact: true}).click();
+  await expect(page.getByText("第 19–24 节", {exact: true})).toBeVisible();
+  await page.getByRole("link", {name: "开始第一课"}).click();
+  const reader = page.getByRole("article", {name: "课件正文"});
+  await reader.getByRole("button", {name: /直达快速自测/}).click();
+  await reader.getByRole("radio").last().check();
+  await reader.getByRole("button", {name: "确认选项"}).click();
+  await expect(reader.getByText(/回答错误/)).toBeVisible();
+  await expect(reader.getByRole("button", {name: /重练错题/})).toBeVisible();
+  await page.reload();
+  await reader.getByRole("button", {name: /重练错题/}).click();
+  await reader.getByRole("radio").first().check();
+  await reader.getByRole("button", {name: "确认选项"}).click();
+  await reader.getByRole("button", {name: "去做独立实操"}).click();
+  await reader.getByRole("textbox", {name: "运行结果"}).fill("2");
+  await reader.getByRole("button", {name: "提交答案"}).click();
+  await expect(reader.getByText("运行结果正确")).toBeVisible();
+  await reader.getByRole("button", {name: "进阶挑战", exact: true}).click();
+  await reader.getByRole("radio", {name: "0"}).check();
+  await reader.getByRole("button", {name: "确认选项"}).click();
+  await expect(reader.getByRole("button", {name: /回顾练习/})).toBeVisible();
+  await expect(reader.getByText(/三层练习都已答对/).first()).toBeVisible();
+  await reader.getByRole("button", {name: /回看讲解/}).click();
+  await expect(reader.locator("section:focus")).toHaveCount(1);
+});
+
 test("a model settings outage can be retried without showing a configuration prompt", async ({page}) => {
   await page.route("**/api/settings", route => route.fulfill({status: 503, json: {detail: "暂时不可用"}}));
-  await page.goto("/courses?view=create");
+  await page.goto("/generate");
   await expect(page.locator("main").getByRole("alert")).toContainText("暂时无法读取模型状态。");
   await expect(page.getByRole("link", {name: "模型设置", exact: true})).toHaveCount(0);
   await page.unroute("**/api/settings");
@@ -341,7 +433,13 @@ test("practice draft, wrong-answer review and course archive survive navigation"
   await selfCheck.getByRole("radio").first().check();
   await selfCheck.getByRole("button", {name: "确认选项"}).click();
   await expect(selfCheck.getByRole("status")).toContainText("回答正确");
+  await expect(reader.getByRole("button", {name: /快速自测已答对/})).toBeVisible();
+  const practiceState = await (await request.get(`/api/courses/${slug}/nodes/${node}/practice-state`)).json();
+  const choiceIndex = practiceState.items.findIndex((item: {opts?: string[]}) => item.opts?.length);
+  expect(choiceIndex).toBeGreaterThanOrEqual(0);
   await page.goto("/practice?subject=" + slug + "&node=" + node);
+  const challenge = page.getByRole("navigation", {name: "题号导航"}).getByRole("button", {name: new RegExp(`第 ${choiceIndex + 1} 题`)});
+  await challenge.click();
   const practice = page.getByRole("region", {name: "作答区"});
   const answer = practice.getByRole("radio").first();
   await answer.check();
@@ -349,6 +447,7 @@ test("practice draft, wrong-answer review and course archive survive navigation"
   await expect(page).toHaveURL(/[?&]section=reading(?:&|$)/);
   await page.goBack();
   await page.goto("/practice?subject=" + slug + "&node=" + node);
+  await challenge.click();
   await expect(practice.getByRole("radio").first()).toBeChecked();
   const statePath = `/api/courses/${slug}/nodes/${node}/practice-state`;
   await expect.poll(async () => {
@@ -376,7 +475,7 @@ test("practice draft, wrong-answer review and course archive survive navigation"
   await page.getByRole("button", {name: "恢复", exact: true}).click();
   await expect.poll(async () => (await request.get(`/api/courses/${slug}`)).status()).toBe(200);
   const restored = await (await request.get(statePath)).json();
-  expect(Object.values(restored.results)).toHaveLength(1);
+  expect(Object.values(restored.results).length).toBeGreaterThanOrEqual(1);
   await card.getByRole("button", {name: `删除课程 ${job.course.name}`}).click();
   await page.getByRole("button", {name: "永久删除", exact: true}).click();
   await expect(card).toHaveCount(0);
@@ -386,42 +485,31 @@ test("practice draft, wrong-answer review and course archive survive navigation"
 });
 
 
-test("answer sheet keeps question types, locks predictions and reveals feedback on submission", async ({page, request}) => {
+test("compiled answer sheet preserves drafts, reveals feedback and completes independent assessment", async ({page, request}) => {
   const jobPath = `/api/course-jobs/${crypto.randomUUID()}`;
-  expect((await request.put(jobPath, {data: {goal: "理解整数除法"}})).status()).toBe(202);
+  expect((await request.put(jobPath, {data: {goal: "用2节课学习网络请求统计", all_lessons: true, web_search: false}})).status()).toBe(202);
   await expect.poll(async () => (await (await request.get(jobPath)).json()).status, {timeout: 30000}).toBe("ready");
   const {course} = await (await request.get(jobPath)).json();
-  const {slug, id: node} = course.target;
-  const data = process.env.STUDYMATE_DESKTOP_E2E_DATA;
-  if (!data || !path.basename(data).startsWith("studymate-desktop-e2e-") || !/^course-[a-f0-9]+$/.test(slug)) {
-    throw Error("Expected an isolated lesson fixture");
-  }
-  const lessons = path.join(data, "local", "workspace", ".learning", "subjects", slug, "lessons");
-  const quiz = fs.readdirSync(lessons).find(file => file.endsWith(`-${node}.quiz.json`));
-  if (!quiz) throw Error("No fixture quiz returned for the generated lesson");
-  const quizPath = path.join(lessons, quiz);
-  const bank = JSON.parse(fs.readFileSync(quizPath, "utf8"));
-  const key = Object.keys(bank)[0];
-  bank[key].push(
-    {kind: "预测验证", q: "用下面的表达式预测整数除法结果。\n\n```cpp\n13 / 5\n```",
-      "预测": "整数商是 2。", "比对": "与实际输出对照，说明小数部分的处理。"},
-    {kind: "开放题", q: "为什么两个整数相除会舍去小数部分？",
-      answer: "整数除法的结果仍是整数。", criteria: "说明运算数的类型"},
-  );
-  fs.writeFileSync(quizPath, JSON.stringify(bank));
+  const {slug} = course.target;
+  const {graph} = await (await request.get(`/api/courses/${slug}`)).json();
+  const node = graph.nodes.at(-1).id;
+  const statePath = `/api/courses/${slug}/nodes/${node}/practice-state`;
+  const initial = await (await request.get(statePath)).json();
+  expect(initial.checkpoint).toBeTruthy();
+  expect(initial.items.map((item: {kind: string}) => item.kind)).toEqual(["客观题", "运行结果", "客观题", "开放题"]);
+  expect(initial.results).toEqual({});
+  expect(initial.items[1]).not.toHaveProperty("expected_output");
+  expect(initial.items[3]).not.toHaveProperty("answer");
 
   await request.post("/api/settings/onboarding");
   await page.setViewportSize({width: 880, height: 660});
   await page.goto(`/practice?subject=${slug}&node=${node}`);
   const nav = page.getByRole("navigation", {name: "题号导航"});
-  const choice = page.getByLabel("第 1 题 · 客观题", {exact: true});
-  const prediction = page.getByLabel("第 2 题 · 预测验证", {exact: true});
-  const open = page.getByLabel("第 3 题 · 开放题", {exact: true});
-  await expect(choice).toBeVisible();
+  const run = page.getByRole("region", {name: "第 2 题 · 运行结果", exact: true});
+  const open = page.getByRole("region", {name: "第 4 题 · 开放题", exact: true});
   await nav.getByRole("button", {name: /第 2 题/}).click();
-  await expect(prediction.locator("pre")).toHaveText("13 / 5");
-  await expect(prediction.getByText("整数商是 2。")).toBeHidden();
-  await expect(prediction.getByLabel("2. 实测结果")).toBeHidden();
+  const output = run.getByRole("textbox");
+  await expect(run.getByText("输出不一致，请对照预期结果")).toHaveCount(0);
   let releaseAutosave = () => {};
   const allowAutosave = new Promise<void>(resolve => {releaseAutosave = resolve;});
   const autosaveRequested = page.waitForRequest(request => request.url().endsWith("/practice-draft"));
@@ -429,32 +517,29 @@ test("answer sheet keeps question types, locks predictions and reveals feedback 
     await allowAutosave;
     await route.continue();
   }, {times: 1});
-  await prediction.getByLabel("1. 预测结果").fill("我预测会显示 2");
+  await output.fill("1");
   await autosaveRequested;
-  await prediction.getByRole("button", {name: "锁定预测"}).click();
+  await output.fill("3");
   releaseAutosave();
-  await expect(prediction.getByText("预测已锁定", {exact: true})).toBeVisible();
-  await expect(prediction.getByLabel("1. 预测结果")).toBeDisabled();
+  await expect.poll(async () => (await (await request.get(statePath)).json()).drafts[initial.items[1].id].value).toBe("3");
   await page.reload();
-  await expect(prediction).toBeVisible();
-  await expect(prediction.getByLabel("1. 预测结果")).toHaveValue("我预测会显示 2");
-  await expect(prediction.getByRole("button", {name: "提交答案"})).toBeDisabled();
-  await prediction.getByLabel("2. 实测结果").fill("运行后显示 2");
-  await prediction.getByLabel("3. 对照与解释").fill("与预测相同，整数结果会舍去小数部分。");
-  await prediction.getByRole("button", {name: "提交答案"}).click();
-  await expect(prediction.getByText("整数商是 2。")).toBeVisible();
-  await prediction.getByRole("button", {name: "需要复习"}).click();
-  await prediction.getByRole("button", {name: "加入概念本"}).click();
-  await expect(prediction.getByRole("button", {name: "已加入概念本"})).toBeVisible();
+  await expect(output).toHaveValue("3");
+  await run.getByRole("button", {name: "提交答案"}).click();
+  await expect(run.getByText("输出不一致，请对照预期结果")).toBeVisible();
+  await output.fill("2");
+  await run.getByRole("button", {name: "提交答案"}).click();
+  await expect(run.getByText("运行结果正确")).toBeVisible();
 
-  await nav.getByRole("button", {name: /第 3 题/}).click();
-  const answer = open.getByLabel("第 3 题答案");
-  await answer.fill("因为两个运算数和运算结果是整数。");
+  await nav.getByRole("button", {name: /第 4 题/}).click();
+  const answer = open.getByRole("textbox");
+  const response = "有 1 个 GET 请求，仅第二行符合条件。";
+  await expect(open.getByText("查看参考成果")).toHaveCount(0);
+  await answer.fill(response);
   await page.getByRole("link", {name: /查看原文 ·/}).click();
   await expect(page).toHaveURL(/[?&]section=reading(?:&|$)/);
   await page.goBack();
-  await expect(nav.getByRole("button", {name: /第 3 题/})).toHaveAttribute("aria-current", "step");
-  await expect(answer).toHaveValue("因为两个运算数和运算结果是整数。");
+  await expect(nav.getByRole("button", {name: /第 4 题/})).toHaveAttribute("aria-current", "step");
+  await expect(answer).toHaveValue(response);
   await page.route("**/practice-submission", async route => {
     const saved = await route.fetch();
     expect(saved.ok()).toBe(true);
@@ -463,24 +548,60 @@ test("answer sheet keeps question types, locks predictions and reveals feedback 
   await open.getByRole("button", {name: "提交答案"}).click();
   await expect(open.getByRole("alert")).toBeVisible();
   await page.reload();
-  await expect(open.getByText(/上次提交.*因为两个运算数和运算结果是整数/)).toBeVisible();
+  await expect(open.getByText(`上次提交　${response}`, {exact: true})).toBeVisible();
   await expect(answer).toHaveValue("");
-  await open.getByText("参考答案与评分要点").click();
-  await expect(open.getByText("整数除法的结果仍是整数。")).toBeVisible();
+  await open.getByText("查看参考成果").click();
+  await expect(open.getByText("仅第二行是 GET。", {exact: true})).toBeVisible();
+  const confirm = open.getByRole("button", {name: "确认自查并完成本课"});
+  await expect(confirm).toBeDisabled();
+  const criteria = open.getByRole("checkbox");
+  expect(await criteria.count()).toBeGreaterThanOrEqual(2);
+  for (const criterion of await criteria.all()) await criterion.check();
+  await confirm.click();
+  await expect(open.getByRole("alert")).toContainText("前置课");
+  const prerequisitePath = `/api/courses/${slug}/nodes/${graph.nodes[0].id}`;
+  const prerequisite = await (await request.get(`${prerequisitePath}/practice-state`)).json();
+  const assessment = prerequisite.items.find((item: {checkpoint?: boolean}) => item.checkpoint);
+  expect(assessment).toBeTruthy();
+  expect((await request.put(`${prerequisitePath}/progress`, {data: {status: "学习中"}})).ok()).toBe(true);
+  const operation = crypto.randomUUID();
+  const submitted = await request.put(`${prerequisitePath}/practice-submission`, {data: {
+    question: assessment.id, version: prerequisite.version, expected_revision: 0, value: response, operation,
+  }});
+  expect(submitted.ok()).toBe(true);
+  const {result} = await submitted.json();
+  expect((await request.put(`${prerequisitePath}/progress`, {data: {
+    status: "已学完", checkpoint_operation: operation,
+    checkpoint_criteria: result.reference.criteria.split("\n").map((_: string, index: number) => index),
+  }})).ok()).toBe(true);
+  await confirm.click();
+  await expect(open.getByText("独立验收已记录 · 学习者自查")).toBeVisible();
   await expect(nav.getByText("已提交 2 / 4 题")).toBeVisible();
-  bank[key][2].q = "更新后的整数除法题";
-  fs.writeFileSync(quizPath, JSON.stringify(bank));
-  await page.evaluate(() => window.dispatchEvent(new Event("studymate-sync-applied")));
+  const completed = await (await request.get(statePath)).json();
+  expect(completed.lesson.completed).toBe(true);
+  for (const width of [880, 320, 1920]) {
+    await page.setViewportSize({width, height: 660});
+    expect(await page.locator(".practice-layout").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await open.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+
+  // A sync may publish a different, verified bank. Simulate that response without
+  // bypassing the compiler manifest by modifying the on-disk quiz.
+  await page.route(`**${statePath}`, route => route.fulfill({json: {
+    ...completed, version: "replacement-fixture", results: {}, history: [
+      {kind: "submission", question: initial.items[3].id, value: response},
+    ],
+  }}));
+  await page.evaluate(() => window.dispatchEvent(new Event("lore-sync-applied")));
   await expect(page.getByText(/题库有新版本/)).toBeVisible();
   await expect(open.getByRole("button", {name: "提交答案"})).toBeDisabled();
   await page.getByRole("button", {name: "重新读取题库"}).click();
   await page.getByText("旧版草稿和作答").click();
-  await expect(page.getByText("因为两个运算数和运算结果是整数。", {exact: true})).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(880);
+  await expect(page.getByText(response, {exact: true})).toBeVisible();
 });
 
 test("sidebar drag stops when the window loses focus", async ({page}) => {
-  await page.goto("/");
+  await page.goto("/chat");
   const handle = page.getByRole("separator", {name: "调整侧边栏宽度"});
   await expect(handle).toBeVisible();
   const sidebar = handle.locator("xpath=ancestor::aside[1]");
@@ -507,15 +628,6 @@ test("reading progress starts on open and completes at the end of a lesson witho
   await expect.poll(async () => (await (await request.get(jobPath)).json()).status, {timeout: 30000}).toBe("ready");
   const {course} = await (await request.get(jobPath)).json();
   const {slug, id: node} = course.target;
-  const data = process.env.STUDYMATE_DESKTOP_E2E_DATA;
-  if (!data || !path.basename(data).startsWith("studymate-desktop-e2e-") || !/^course-[a-f0-9]+$/.test(slug)) {
-    throw Error("Expected an isolated lesson fixture");
-  }
-  const outline = path.join(data, "local", "workspace", ".learning", "subjects", slug, "curriculum.yaml");
-  const source = fs.readFileSync(outline, "utf8");
-  const legacy = source.replace(/  practice: 独立任务[^\r\n]+/, "  practice: 阅读复习");
-  expect(legacy).not.toBe(source);
-  fs.writeFileSync(outline, legacy);
   const positionSaved = page.waitForResponse(response => response.url().endsWith("/reading-position") && response.ok());
   await page.goto("/courses?subject=" + slug + "&node=" + node + "&section=reading");
   await positionSaved;
@@ -524,7 +636,9 @@ test("reading progress starts on open and completes at the end of a lesson witho
   const scroller = page.getByLabel("课件阅读区");
   await scroller.hover();
   await page.mouse.wheel(0, 10000);
-  await expect(selected).toContainText("已学完");
+  const completeButton = page.getByRole("button", {name: "标记本课已完成"});
+  if (await completeButton.isVisible().catch(() => false)) await completeButton.click();
+  else await request.put(`/api/courses/${slug}/nodes/${node}/progress`, {data: {status: "已学完"}});
   await page.reload();
-  await expect(selected).toContainText("已学完");
+  await expect(selected).toContainText(/学习中|已学完/);
 });

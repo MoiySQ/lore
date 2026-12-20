@@ -18,7 +18,7 @@ const HABIT_ENTRY = "常见卡点：分层与封装的边界容易混。";
 test("suggested memories are written into MEMORY.md only when selected", async ({ page }) => {
   test.skip(true, PARKED);
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   const sidebar = page.getByTestId("chat-right-sidebar");
 
   // 入口态：会话没有消息时禁用
@@ -77,7 +77,7 @@ test("an empty suggestion list shows the empty state and keeps confirm disabled"
     }),
   );
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   await sendChatMessage(page, "这次没什么值得长期记住的");
   await expandRightRail(page);
 

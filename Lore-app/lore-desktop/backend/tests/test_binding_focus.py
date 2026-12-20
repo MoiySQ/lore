@@ -19,7 +19,9 @@ def _seed_nodes(cs, slug: str) -> list[dict]:
         {"id": "t1.first", "title": "节点一", "kind": "概念", "objective": "学会第一件事"},
         {"id": "t1.second", "title": "节点二", "kind": "概念", "objective": "学会第二件事"},
     ]
-    cs.save_curriculum(slug, {"nodes": nodes, "edges": []})
+    from conftest import seed_course_facts
+
+    seed_course_facts(cs, slug, nodes)
     return nodes
 
 

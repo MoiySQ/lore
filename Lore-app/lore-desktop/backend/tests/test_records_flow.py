@@ -35,7 +35,9 @@ def _assess(client, cs, slug, node_id):
 
 def test_assess_promotes_experiment_with_prerequisites(client, cs, new_subject):
     slug, subject_dir = new_subject
-    client.put(f"/api/courses/{slug}/curriculum", json=_experiment_curriculum())
+    from conftest import seed_course_facts
+
+    seed_course_facts(cs, slug, _experiment_curriculum()["nodes"])
 
     response = _assess(client, cs, slug, "lab1")
     assert response.status_code == 200

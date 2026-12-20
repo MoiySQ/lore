@@ -31,8 +31,6 @@ Tauri 通过系统 WebView2 显示界面，并管理 Next.js 和 FastAPI 本机�
 ```powershell
 python -m venv backend/.venv
 backend/.venv/Scripts/python.exe -m pip install --require-hashes -r backend/requirements-dev.lock.txt
-npm.cmd ci --prefix engine-node
-node engine-node/setup.mjs
 npm.cmd ci --prefix frontend
 winget install --id JRSoftware.InnoSetup -e
 npm.cmd run pack --prefix desktop
@@ -40,7 +38,7 @@ npm.cmd run pack --prefix desktop
 
 双击 `desktop/release/Lore-Setup.exe` 启动安装向导。可选安装目录和桌面快捷方式，
 默认安装到当前用户的应用目录，并在开始菜单中创建 Lore 入口。学习数据存放在独立的 `%LOCALAPPDATA%/Lore/`，卸载后可继续用于重装。
-发布版自带界面、Python、Node 和课件引擎。安装程序在缺少 WebView2 时通过 Microsoft 引导程序联网安装；免安装版需要系统已有 WebView2。
+发布版自带界面、Python 和 Node runtime。安装程序在缺少 WebView2 时通过 Microsoft 引导程序联网安装；免安装版需要系统已有 WebView2。
 安装版使用 %LOCALAPPDATA%/Lore。可通过 LORE_DATA_DIR 显式指定自定义数据目录。
 安装包以单线程、8 MiB 字典压缩。
 可用 `LORE_ISCC` 指定 Inno Setup 编译器，用 `LORE_CARGO` 指定 cargo，用 `LORE_WEBVIEW2_BOOTSTRAPPER` 提供已下载的 Microsoft 引导程序。
@@ -61,7 +59,6 @@ npm.cmd run pack --prefix desktop
 在 `backend/` 运行 `.venv/Scripts/python.exe -m pytest tests` 和
 `.venv/Scripts/python.exe -m compileall app`。
 在 `frontend/` 运行 `npm.cmd run build` 和 `npm.cmd run test:component`。
-在 `engine-node/` 运行 `npm.cmd test`。
 
 端到端测试在 `frontend/` 运行 `npx.cmd playwright install chromium`，再运行
 `npm.cmd run test:e2e:desktop`。测试使用独立数据目录和确定性回复，无需真实 API Key。
@@ -70,7 +67,7 @@ npm.cmd run pack --prefix desktop
 
 ```powershell
 $env:BACKEND_PORT='18411'
-$env:STUDYMATE_NEXT_DIST='.next-desktop'
+$env:LORE_NEXT_DIST='.next-desktop'
 npm.cmd run build --prefix frontend
 ```
 
@@ -91,7 +88,7 @@ npm.cmd run build --prefix frontend
 搜索服务，默认使用 Bing RSS。开课最多并行发起两次搜索，最多保留六条标题、链接和短摘要。
 搜索没有额外的模型调用。搜索失败时仍会生成课程。
 
-可在启动应用前设置 `STUDYMATE_SEARXNG_SEARCH_URL` 指向可信 SearXNG 实例的
+可在启动应用前设置 `LORE_SEARXNG_SEARCH_URL` 指向可信 SearXNG 实例的
 `/search` 地址，例如 `http://127.0.0.1:8888/search`。该实例应开启 JSON 输出。
 课程路线中的「实践环境与资料」显示开课时选定的工具、环境确认步骤和搜索来源。
 后续课时沿用这份环境和资料。涉及版本、兼容性或规则时，以来源页面为准。
@@ -113,7 +110,7 @@ npm.cmd run build --prefix frontend
 使用提供商名称旁的开关启用连接。首次启用时会选中第一个可用模型，也可以在模型列表里选择「设为默认」。
 
 桌面流程回归在 `frontend/` 运行 `npm.cmd run test:e2e:desktop`，使用独立临时数据和
-固定模型回复。可设置 `$env:STUDYMATE_TEST_EDGE='1'` 使用已安装的 Edge；否则先安装
+固定模型回复。可设置 `$env:LORE_TEST_EDGE='1'` 使用已安装的 Edge；否则先安装
 Playwright Chromium。测试端口为 8291 和 3811，不占用桌面应用端口。
 
 本机与云端同时修改会提示冲突，替换前产生的备份存于 `data/sync-backups/`。

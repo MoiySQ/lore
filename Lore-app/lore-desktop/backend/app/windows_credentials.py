@@ -7,7 +7,7 @@ import re
 import uuid
 
 # Keep the original target names so upgrades can read saved model credentials.
-_PREFIX = "StudyMate/model/"
+_PREFIX = "Lore/model/"
 _GENERIC = 1
 _LOCAL_MACHINE = 2
 _NOT_FOUND = 1168

@@ -67,7 +67,7 @@ user-invocable: false
 
 ## 五、校验（交付前必做）
 
-用 `studymate_validate_curriculum` 校验（schema + id 重复 + 引用完整性 + 实验课必须有 prerequisites + **环检测** + 孤儿节点提示）；它放行才算交付，它列的问题逐条改到没有。
+用 `lore_validate_curriculum` 校验（schema + id 重复 + 引用完整性 + 实验课必须有 prerequisites + **环检测** + 孤儿节点提示）；它放行才算交付，它列的问题逐条改到没有。
 
 **YAML 一条硬规则**：列表项**以 `&` 或 `*` 开头必须加引号**——`["& 取地址", "* 解引用"]`。裸写会被当成锚点/别名，**flow 与 block 列表都会解析失败**。
 
@@ -76,7 +76,7 @@ user-invocable: false
 - **大纲**：写成总控指定的暂存目录里的 `deliver/curriculum.yaml`（暂存布局见 `<root>/docs/规范/Agent交接协议.md`）
 - **报告**：一段简短变更说明（改了什么、为什么、影响哪些节点 + **实验课怎么插、各验收哪些节点** + 三条线索怎么落）；顺带报告发现的元数据问题与**还缺哪些依据（要总控补收集）**——**报告即可，改动由总控做**
 - **交付时报出规模**：节点数、`kind` 分布、边数，以及校验器 PASS 的原文输出——总控据此复算后才会写盘（只给一个文件路径、不说规模，盘上内容被换掉了也看不出来）
-- **机器交接**：最后在同一暂存根写 `handoff.json`（唯一口径见 `<root>/docs/规范/Agent交接协议.md`）：`outputs` 声明 `curriculum.yaml`，`checks` 记录本轮真实跑的 `studymate_validate_curriculum` 结果；只有检查通过才写 `status: succeeded`
+- **机器交接**：最后在同一暂存根写 `handoff.json`（唯一口径见 `<root>/docs/规范/Agent交接协议.md`）：`outputs` 声明 `curriculum.yaml`，`checks` 记录本轮真实跑的 `lore_validate_curriculum` 结果；只有检查通过才写 `status: succeeded`
 
 ## 边界
 

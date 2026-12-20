@@ -162,7 +162,7 @@
 
 ## 08　技术栈与工程边界
 
-工程约定见 Lore-app/AGENTS.md 与桌面工程 AGENTS.md。保留 Electron、本机回环 FastAPI、Next.js，沿用 engine-node 锁定依赖、preset/skills 与 templates。前端声明 Next 16、React 19、TypeScript、Tailwind 3，已有 KaTeX、Cytoscape、Lucide、Vitest 与 Playwright。这里比较项目迁移代价，未进行框架性能跑分。
+工程约定见 Lore-app/AGENTS.md 与桌面工程 AGENTS.md。保留 Tauri、本机回环 FastAPI、Next.js，使用 Lore Python runtime、preset/skills 与 templates。前端声明 Next 16、React 19、TypeScript、Tailwind 3，已有 KaTeX、Cytoscape、Lucide、Vitest 与 Playwright。这里比较项目迁移代价，未进行框架性能跑分。
 
 |路线|可解决的问题|代价与判断|
 |---|---|---|

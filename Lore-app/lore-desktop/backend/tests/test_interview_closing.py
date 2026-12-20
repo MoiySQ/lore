@@ -6,7 +6,7 @@
 - 进入收口阶段：本轮 schemas=[]、预算=INTERVIEW_FINALIZE_BUDGET、墙钟=收口专用、
   系统提示带收口口径、阶段状态 notice 落库一次；
 - 一般盘问轮（非收口）仍保留只读工具；
-- 收口阶段 plain 流输出完整标记 ⇒ 正常建草稿、落确认卡。
+- 收口阶段 plain 流输出完整标记 ⇒ 直接创建课程任务。
 """
 from __future__ import annotations
 
@@ -187,7 +187,7 @@ def test_interview_question_does_not_disable_tools_or_build_draft(client, monkey
 # ---------- 集成：收口阶段 plain 流输出标记 ----------
 
 
-def test_finalize_plain_stream_builds_draft_and_confirm(client):
+def test_finalize_plain_stream_creates_course_job(client):
     session_id = storage.create_session("盘问", mode="interview")["id"]
     response = client.post(
         "/api/chat/stream",
@@ -196,14 +196,11 @@ def test_finalize_plain_stream_builds_draft_and_confirm(client):
     assert response.status_code == 200
     session = storage.require_session(session_id)
     kinds = [msg.get("kind") for msg in session["messages"]]
-    assert "build_confirm" in kinds
+    assert "build_confirm" not in kinds
     # 收口标记从正文与 parts 剥掉，阶段 notice 仍在
     assistant = _assistant(session_id)
     assert "<!--INTERVIEW_RESULT-->" not in assistant["content"]
     assert finalize_notice() in (assistant.get("notices") or [])
-    # 确认卡载荷可用（草稿 slug 已建立）
-    confirm = next(msg for msg in session["messages"] if msg.get("kind") == "build_confirm")
-    assert confirm.get("slug")
 
 
 # ---------- 收口字段机械校验 ----------

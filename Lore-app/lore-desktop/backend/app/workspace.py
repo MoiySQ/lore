@@ -1,54 +1,44 @@
-"""工作区发现：唯一入口，发现规则走上游 npm 包（sm-workspace CLI，node 引擎）。
+"""工作区发现：唯一入口，规则在 Lore Python runtime 内部实现。
 
-优先级（与冻结期 gen_home.py::learn_workspace() 一致）：显式 `STUDYMATE_WORKSPACE` >
-`LEARN_WORKSPACE` > `STUDYMATE_CONFIG`/`$DSH_HOME/studymate-config.yaml` 的 workspace
-字段 > 插件默认 `~/Lore`。中间两级在 engine-node CLI 内实现（Web 不写第二份
-发现规则）；node 未就绪或解析不到时兜底插件默认值。
+优先级为显式 `LORE_WORKSPACE`，其次是 `LORE_CONFIG` 或
+`$LORE_HOME/lore-config.yaml` 的 workspace 字段，最后使用 Lore 默认工作区
+`~/Lore`。配置读取与路径优先级由同一份 Python 实现维护。
 """
 from __future__ import annotations
 
-import logging
 import os
 import re
 from pathlib import Path
 
-from . import engine_node
 from .scope import account_workspace
-
-logger = logging.getLogger(__name__)
+import yaml
 
 _LORE_WORKSPACE = Path.home() / "Lore"
-_LEGACY_WORKSPACE = Path.home() / "StudyMate"
-DEFAULT_WORKSPACE = (
-    _LEGACY_WORKSPACE
-    if not _LORE_WORKSPACE.exists() and _LEGACY_WORKSPACE.is_dir()
-    else _LORE_WORKSPACE
-)
+DEFAULT_WORKSPACE = _LORE_WORKSPACE
 _source: str | None = None
 _fallback: Path | None = None
 
 
 def config_file_path() -> Path:
-    override = os.getenv("STUDYMATE_CONFIG")
+    override = os.getenv("LORE_CONFIG")
     if override:
         return Path(override).expanduser()
-    return Path(os.getenv("DSH_HOME") or Path.home() / ".dsh").expanduser() / "studymate-config.yaml"
+    return Path(os.getenv("LORE_HOME") or Path.home() / ".lore").expanduser() / "lore-config.yaml"
 
 
 
-def _discover_via_engine() -> tuple[Path, str] | None:
-    """node 模式：工作区发现走上游 lib/workspace 语义（sm-workspace CLI）。"""
-    if not engine_node.available():
-        logger.warning("node 引擎未就绪，工作区发现走默认 %s", DEFAULT_WORKSPACE)
+def _discover_from_config() -> tuple[Path, str] | None:
+    path = config_file_path()
+    if not path.is_file():
         return None
     try:
-        found = engine_node.discover_workspace()
-    except engine_node.EngineNodeError as exc:
-        logger.warning("node 工作区发现失败：%s", exc)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError):
         return None
-    if found is None:
+    value = data.get("workspace") if isinstance(data, dict) else None
+    if not isinstance(value, str) or not value.strip():
         return None
-    return found, "node 引擎发现（LEARN_WORKSPACE / studymate-config.yaml）"
+    return Path(value).expanduser(), f"Lore 配置（{path}）"
 
 
 def discover() -> tuple[Path, str]:
@@ -56,11 +46,11 @@ def discover() -> tuple[Path, str]:
     global _source, _fallback
     if (root := account_workspace()) is not None:
         return root, "账号学习空间"
-    override = os.getenv("STUDYMATE_WORKSPACE")
+    override = os.getenv("LORE_WORKSPACE")
     if override:
-        return Path(override).expanduser(), "环境变量 STUDYMATE_WORKSPACE"
+        return Path(override).expanduser(), "环境变量 LORE_WORKSPACE"
     if _fallback is None:
-        outcome = _discover_via_engine()
+        outcome = _discover_from_config()
         if outcome is not None:
             _fallback, _source = outcome
         else:
@@ -78,7 +68,7 @@ def candidates() -> list[str]:
     if (root := account_workspace()) is not None:
         return [str(root)]
     out: list[str] = []
-    raw = [str(discover()[0]), str(DEFAULT_WORKSPACE), os.getenv("STUDYMATE_WORKSPACE") or ""]
+    raw = [str(discover()[0]), str(DEFAULT_WORKSPACE), os.getenv("LORE_WORKSPACE") or ""]
     for item in raw:
         value = str(Path(item).expanduser()) if item.strip() else ""
         if value and value not in out:
@@ -97,7 +87,7 @@ def _yaml_scalar(value: str) -> str:
 
 
 def set_configured_workspace(raw: str) -> Path:
-    """把 workspace 写进 studymate-config.yaml（行级替换，保留注释与顺序）。"""
+    """把 workspace 写进 lore-config.yaml（行级替换，保留注释与顺序）。"""
     cleaned = (raw or "").strip()
     if not cleaned:
         raise ValueError("工作区路径不能为空")

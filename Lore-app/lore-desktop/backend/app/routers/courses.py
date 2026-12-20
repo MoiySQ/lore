@@ -5,18 +5,19 @@ from contextlib import contextmanager
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+import os
+from tempfile import TemporaryDirectory
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ValidationError
 
-from .. import course_jobs, course_progress, course_research, curriculum_store as cs, learning_overview, produce
-from .. import workspace_ctx
+from .. import concurrency, course_jobs, course_progress, course_research, curriculum_store as cs, learning_overview, produce
+from .. import course_facts, workspace_ctx
 from ..scope import account_id
 from ..common import optional_workspace, require_subject
 from ..models import (
     CreateSubjectRequest,
     PatchSubjectRequest,
-    SaveCurriculumRequest,
     UpdateProgressRequest,
 )
 
@@ -57,7 +58,44 @@ def create_course(payload: CreateSubjectRequest, workspace: str | None = None) -
             raise HTTPException(422, "科目名称不能为空")
         if payload.slug is not None and not cs.is_valid_slug(payload.slug):
             raise HTTPException(422, "slug 格式非法：只允许小写字母、数字，用连字符分隔")
-        summary = cs.create_subject(name, payload.slug, (payload.goal or "").strip())
+        goal = (payload.goal or "").strip() or "完成课程目标"
+        facts = course_facts.CourseFacts(
+            contract=course_facts.LearningContract(
+                subject=name,
+                level="自动规划",
+                environment="待课程生成任务确定",
+                deliverable=goal,
+                must_have=[goal],
+                acceptance=["完成课程练习", "提交可复核结果"],
+                lessons=1,
+            ),
+            plan={
+                "project": {"files": [], "interfaces": [], "formats": []},
+                "capabilities": [{
+                    "id": "orientation",
+                    "name": "课程导览",
+                    "requires": [],
+                    "evidence": "能说明本课程的学习路径",
+                    "transfer": "能将学习路径应用到后续课程任务",
+                    "covers": [1],
+                    "kind": "concept",
+                    "verification": "rubric",
+                }],
+                "milestones": [{
+                    "id": "stage.orientation",
+                    "deliverable": goal,
+                    "evidence": ["完成课程练习", "提交可复核结果"],
+                    "variant": "更换学习材料后复述路径",
+                    "lessons": [{
+                        "title": "课程导览",
+                        "teaches": ["orientation"],
+                        "goal": "理解课程目标与学习路径",
+                    }],
+                }],
+                "final_checks": [1],
+            },
+        )
+        summary = cs.create_subject(name, payload.slug, goal, facts=facts)
         if summary is None:
             if payload.slug:
                 raise HTTPException(409, f"slug 已存在：{payload.slug}")
@@ -70,6 +108,7 @@ def get_course(slug: str, workspace: str | None = None, current: str | None = No
     with bound_workspace(workspace):
         subject = require_subject(slug)
         research = course_research.load(cs.subject_dir(slug))
+        facts = course_facts.load(cs.subject_dir(slug))
         curriculum = cs.get_curriculum(slug) or {}
         entries = cs.get_progress(slug).get("nodes") or {}
         nodes = _effective_views(curriculum, entries)
@@ -96,9 +135,60 @@ def get_course(slug: str, workspace: str | None = None, current: str | None = No
                 "status": subject.get("status", ""),
             },
             "graph": {"nodes": nodes, "edges": edges},
+            "design": {"contract": facts.contract, "domain": facts.domain, **facts.plan.model_dump(),
+                       "revision": course_facts.digest(facts)} if facts else None,
             "recommendation": learning_overview.recommend(slug, current, snapshot=(curriculum, entries)),
             "research": research.model_dump(mode="json", exclude={"sources": {"__all__": {"snippet"}}}) if research else None,
         }
+
+
+class ContractUpdate(BaseModel):
+    revision: str
+    contract: course_facts.LearningContract
+
+
+@router.patch("/courses/{slug}/design/contract")
+def update_contract(slug: str, payload: ContractUpdate, workspace: str | None = None) -> dict:
+    with bound_workspace(workspace), course_jobs.database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        require_subject(slug)
+        base = cs.subject_dir(slug)
+        latest = course_jobs.latest(db, account_id.get())
+        if latest and latest["status"] in course_jobs.ACTIVE and course_jobs.target_slug(latest) == slug:
+            raise HTTPException(409, "请先停止或完成正在运行的课程生成任务。")
+        facts = course_facts.load(base)
+        if not facts or course_facts.digest(facts) != payload.revision:
+            raise HTTPException(409, "课程设计已更新，请重新读取。")
+        for field in ("subject", "deliverable", "must_have", "lessons", "route", "level"):
+            if getattr(facts.contract, field) != getattr(payload.contract, field):
+                raise HTTPException(422, "学习方向、必须完成的成果、起点或课程跨度改变时，需要重新设计能力图。")
+        try:
+            revised = course_facts.CourseFacts(contract=payload.contract, plan=facts.plan,
+                                               domain=facts.domain, research_hash=facts.research_hash)
+        except ValidationError as exc:
+            raise HTTPException(422, "修改后的学习契约与课程能力图不一致。") from exc
+        invalidated = [row["id"] for row in facts.outlines()
+                       if course_facts.digest(facts.scope(row["sequence"])) != course_facts.digest(revised.scope(row["sequence"]))]
+        if not invalidated:
+            return {"revision": course_facts.digest(facts), "invalidated": []}
+        try:
+            lease = concurrency.acquire_many([
+                (concurrency.produce_key(base, node), "课程正在生成，请稍后修改。") for node in invalidated
+            ])
+        except concurrency.ConflictError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        try:
+            # The manifest gate reads each scope's hash. Unchanged scopes stay published.
+            # Replace the complete facts document only after validating the new graph.
+            with cs.progress_transaction(slug) as progress, TemporaryDirectory(dir=base) as temporary:
+                path = Path(temporary) / course_facts.FILE
+                path.write_bytes(course_facts.canonical(revised).encode())
+                os.replace(path, base / course_facts.FILE)
+                for node in invalidated:
+                    progress.get("nodes", {}).pop(node, None)
+            return {"revision": course_facts.digest(revised), "invalidated": invalidated}
+        finally:
+            lease.release()
 
 
 @router.get("/courses/{slug}/recommendation")
@@ -106,21 +196,6 @@ def get_recommendation(slug: str, current: str, workspace: str | None = None) ->
     with bound_workspace(workspace):
         require_subject(slug)
         return learning_overview.recommend(slug, current)
-
-
-@router.put("/courses/{slug}/curriculum")
-def save_curriculum(slug: str, payload: SaveCurriculumRequest, workspace: str | None = None) -> Any:
-    with bound_workspace(workspace):
-        require_subject(slug)
-        data = {"nodes": payload.nodes, "edges": payload.edges}
-        problems = cs.validate_curriculum(data)
-        if problems:
-            return JSONResponse(
-                status_code=422,
-                content={"detail": "课程数据校验失败", "problems": problems},
-            )
-        cs.save_curriculum(slug, data)
-        return {"ok": True}
 
 
 @router.patch("/courses/{slug}")

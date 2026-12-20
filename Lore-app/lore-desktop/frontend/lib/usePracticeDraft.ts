@@ -16,7 +16,7 @@ function readRecovery(key: string): RecoveryDraft | undefined {
 }
 
 export function olderLocalDrafts(slug: string, node: string, workspace: string | null, version: string) {
-  const prefix = workspace ? ["studymate-practice", workspace, slug, node] : ["studymate-practice", slug, node];
+  const prefix = workspace ? ["lore-practice", workspace, slug, node] : ["lore-practice", slug, node];
   const drafts: {version: string; question: string; value: string}[] = [];
   try {
     const start = JSON.stringify(prefix).slice(0, -1) + ",";
@@ -50,8 +50,8 @@ export function usePracticeDraft({
   slug: string; nodeId: string; workspace: string | null; version: string; question: string;
   remoteDraft: PracticeDraft; remoteResult?: PracticeResult; outdated: boolean;
 }) {
-  const legacyKey = JSON.stringify(["studymate-practice", slug, nodeId, version, question]);
-  const recoveryKey = workspace ? JSON.stringify(["studymate-practice", workspace, slug, nodeId, version, question]) : legacyKey;
+  const legacyKey = JSON.stringify(["lore-practice", slug, nodeId, version, question]);
+  const recoveryKey = workspace ? JSON.stringify(["lore-practice", workspace, slug, nodeId, version, question]) : legacyKey;
   const [recovery] = useState(() => readRecovery(recoveryKey));
   const [draft, setDraft] = useState(remoteDraft);
   const recovered = recovery?.operation && recovery.operation === remoteResult?.operation ? undefined : recovery;
@@ -126,7 +126,7 @@ export function usePracticeDraft({
     operation.current = null;
   }
 
-  async function save(submit: boolean, baseline = draft, nextValue = value) {
+  async function save(submit: boolean, baseline = draft, nextValue = value, assisted = false) {
     if (saving.current || busy || outdated || (!submit && operation.current)) return;
     saving.current = true;
     setWritingDraft(!submit && nextValue === value);
@@ -140,7 +140,7 @@ export function usePracticeDraft({
         operation.current ??= crypto.randomUUID();
         written = {value: nextValue, revision: baseline.revision, operation: operation.current};
         writeRecovery(recoveryKey, written);
-        const response = await api.submitPractice(slug, nodeId, {...payload, operation: operation.current});
+        const response = await api.submitPractice(slug, nodeId, {...payload, operation: operation.current, ...(assisted && {assisted})});
         if (response.conflict) {
           operation.current = null;
           writeRecovery(recoveryKey, {value: nextValue, revision: baseline.revision});
@@ -194,9 +194,9 @@ export function usePracticeDraft({
   }, [value, dirty, conflict, outdated, busy, error]);
   useEffect(() => {
     const applied = () => {flushRef.current = null;};
-    window.addEventListener("studymate-sync-applied", applied);
+    window.addEventListener("lore-sync-applied", applied);
     return () => {
-      window.removeEventListener("studymate-sync-applied", applied);
+      window.removeEventListener("lore-sync-applied", applied);
       flushRef.current?.();
     };
   }, []);

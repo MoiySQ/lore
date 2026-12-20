@@ -55,6 +55,9 @@ def dav():
             self.wfile.write(state["data"])
 
         def do_PUT(self):
+            # Drain even a rejected upload before closing the connection. On Windows
+            # unread bytes can reset the socket before the client receives the 412.
+            payload = self.rfile.read(int(self.headers["Content-Length"]))
             matches = (
                 self.headers.get("If-Match") == self.etag() if state["data"] is not None
                 else self.headers.get("If-None-Match") == "*"
@@ -62,7 +65,7 @@ def dav():
             if not matches or state["fail_write"]:
                 self.send_response(412)
             else:
-                state["data"] = self.rfile.read(int(self.headers["Content-Length"]))
+                state["data"] = payload
                 self.send_response(201)
             self.end_headers()
 

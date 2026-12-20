@@ -90,18 +90,18 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
     }
     const sync = () => { void load(); };
     void load();
-    window.addEventListener("studymate-sync", sync);
+    window.addEventListener("lore-sync", sync);
     return () => {
       active = false;
       controller.abort();
-      window.removeEventListener("studymate-sync", sync);
+      window.removeEventListener("lore-sync", sync);
     };
   }, [slug, nodeId, request, syncEpoch, refreshed]);
 
   useEffect(() => {
     const applied = () => setSyncEpoch(previous => previous + 1);
-    window.addEventListener("studymate-sync-applied", applied);
-    return () => window.removeEventListener("studymate-sync-applied", applied);
+    window.addEventListener("lore-sync-applied", applied);
+    return () => window.removeEventListener("lore-sync-applied", applied);
   }, []);
 
   useEffect(() => {
@@ -153,6 +153,7 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
       <div className="practice-layout mx-auto grid max-w-[1450px] gap-4 px-4 py-5 sm:px-7">
         {items.length > 0 && <nav aria-label="题号导航" className="min-w-0 self-start rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-4">
           <p className="mb-3 text-sm font-semibold">已提交 {completed} / {items.length} 题</p>
+          <progress aria-label="答题进度" className="course-progress mb-3" max={items.length} value={completed}/>
           <div className="flex flex-wrap gap-2">
             {items.map((item, i) => {
               const state = progress[item.id];

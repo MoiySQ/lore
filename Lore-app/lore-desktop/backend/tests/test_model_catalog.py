@@ -10,7 +10,7 @@ from app.routers import settings_router
 
 
 def test_catalog_uses_protocol_paths_and_paginates(monkeypatch):
-    monkeypatch.delenv("STUDYMATE_ORIGIN", raising=False)
+    monkeypatch.delenv("LORE_ORIGIN", raising=False)
     assert catalog.endpoint("https://example.org/proxy/v1/chat/completions", "openai_chat") == "https://example.org/proxy/v1/models"
     assert catalog.endpoint("https://example.org", "openai_responses") == "https://example.org/v1/models"
     url = catalog.endpoint("https://example.org", "anthropic")

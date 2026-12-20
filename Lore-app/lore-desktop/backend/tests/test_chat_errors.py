@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from app import errors, storage
+from app import errors, llm, storage
 
 
 @pytest.mark.parametrize("scenario,code", [
@@ -71,3 +71,10 @@ def test_sdk_error_metadata_survives_normalization():
     info = errors.from_exception(SDKError("Error code: 503 - {'error': {'code': 'system_memory_overloaded'}}"))
     assert info.status == 503
     assert info.upstream_code == "system_memory_overloaded"
+
+
+def test_unexpected_reasoning_is_a_non_retryable_provider_protocol_error():
+    info = errors.from_exception(llm.UnexpectedReasoning())
+    assert info.code == errors.CODE_PROVIDER_PROTOCOL
+    assert info.retryable is False
+    assert info.stopped_reason == "provider_protocol"

@@ -184,8 +184,10 @@ test("leave /chat mid-stream and return: the run is restored", async ({ page, re
   await expect(lastAssistantMessage(page).getByText(FIRST_TEXT)).toBeVisible();
 
   // SPA 离开 /chat（侧栏 Link 路由，非整页刷新）再经会话行回来
-  await sidebar.getByText("我的课程").click();
+  const navigation = page.getByRole("navigation", { name: "主导航" });
+  await navigation.getByRole("link", { name: "我的课程" }).click();
   await expect(page).toHaveURL(/\/courses/);
+  await navigation.getByRole("link", { name: "对话" }).click();
   await sidebar.getByText(aTitle).click();
   await expect(page.getByTestId("chat-title")).toHaveText(aTitle);
 

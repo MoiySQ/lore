@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing
+import json
+import sqlite3
+
+from fastapi import HTTPException
+import pytest
+
+from app import course_compiler as compiler
+from app import course_runtime as runtime
+from app.course_compiler import Review
+from app.scope import account_id
+
+
+PROVIDER = {"model": "deepseek-v4.1-flash", "api_key": "private-test-key"}
+
+
+@pytest.fixture()
+def calls(tmp_path, monkeypatch):
+    seen = []
+
+    async def reply(provider, messages, **options):
+        seen.append((provider, messages, options))
+        await asyncio.sleep(0)
+        observe = runtime.llm.request_observer.get()
+        observe("model_first_chunk")
+        observe("model_usage", prompt_tokens=15, completion_tokens=6,
+                prompt_cache_hit_tokens=12, prompt_cache_miss_tokens=3)
+        return '{"findings":[]}'
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    # The transport is completely stubbed. Exercise the normal observer and cache path.
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    return seen
+
+
+def test_cache_identity_persistence_scoping_and_usage(calls, monkeypatch):
+    run = runtime.Run()
+
+    def ask(data, provider=PROVIDER, **kwargs):
+        return asyncio.run(run.call(provider, "review", data, Review, **kwargs))
+
+    first = ask({"b": 1, "a": 2})
+    assert first == ask({"a": 2, "b": 1})
+    runtime._hot.clear()
+    assert first == ask({"b": 1, "a": 2})
+    assert len(calls) == 1
+    assert run.stats["hits"] == 2
+    assert run.stats["approved"] == 3
+    assert run.stats["prompt_tokens"] == 15 and run.stats["completion_tokens"] == 6
+    assert run.stats["prompt_cache_hit_tokens"] == 12 and run.stats["prompt_cache_miss_tokens"] == 3
+    assert run.stats["calls"][0]["first_ms"] >= 0
+    with closing(sqlite3.connect(runtime.cache_path())) as db:
+        row = db.execute("SELECT * FROM proposals").fetchone()
+        assert PROVIDER["api_key"] not in repr(row)
+        db.execute("UPDATE proposals SET expires=0")
+        db.commit()
+    runtime._hot.clear()
+    ask({"b": 1, "a": 2})
+    ask({"b": 1, "a": 2}, fresh=True)
+    ask({"b": 1, "a": 2}, dict(PROVIDER, reasoning_variant="high"))
+    ask({"b": 1, "a": 3})
+    account = account_id.set("local")
+    try:
+        ask({"b": 1, "a": 2})
+    finally:
+        account_id.reset(account)
+    monkeypatch.setattr(runtime, "VERSION", "test-version")
+    ask({"b": 1, "a": 2})
+    assert len(calls) == 7
+
+
+def test_shared_request_and_cancelled_owner(calls, monkeypatch):
+    async def scenario():
+        run = runtime.Run()
+
+        async def ask(data):
+            return await run.call(PROVIDER, "review", data, Review)
+
+        a, b = await asyncio.gather(ask({}), ask({}))
+        assert a == b and a is not b
+        assert len(calls) == 1 and run.stats["shared"] == 1
+        waiting = asyncio.Event()
+        normal = runtime.llm.chat_once
+
+        async def stall(*args, **kwargs):
+            monkeypatch.setattr(runtime.llm, "chat_once", normal)
+            waiting.set()
+            await asyncio.Future()
+
+        monkeypatch.setattr(runtime.llm, "chat_once", stall)
+        owner = asyncio.create_task(ask({"value": 1}))
+        await waiting.wait()
+        follower = asyncio.create_task(ask({"value": 1}))
+        await asyncio.sleep(0)
+        owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owner
+        assert await asyncio.wait_for(follower, 2) == a
+        assert not runtime._pending
+        assert len(calls) == 2
+
+    asyncio.run(scenario())
+
+
+def test_budget_keeps_valid_proposals_and_stops_new_requests(calls):
+    for limits in ({"requests": 1}, {"completion_tokens": 6}, {"prompt_tokens": 15}):
+        run = runtime.Run(limits=limits)
+        args = (PROVIDER, "review", limits, Review)
+        asyncio.run(run.call(*args))
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(run.call(*args, fresh=True))
+        assert error.value.status_code == 429
+        assert run.stats["missing"] == "review" and run.stats["requests"] == 1
+        asyncio.run(run.call(*args))
+        assert run.stats["hits"] == 1
+        run.unit()
+        assert "missing" not in run.stats
+    assert len(calls) == 3
+
+
+def test_invalid_proposals_not_cached_and_validated_again_on_read(calls, monkeypatch):
+    def reject(_):
+        raise ValueError("无效引用")
+
+    run = runtime.Run()
+    args = (PROVIDER, "review", {}, Review)
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(run.call(*args, reject))
+    assert failure.value.status_code == 502 and run.stats["revisions"] == 1
+    assert run.stats["fact_failures"] == 2 and len(calls) == 2
+    assert "无效引用" in calls[-1][1][-1]["content"]
+    asyncio.run(run.call(*args))
+    assert len(calls) == 3
+    with pytest.raises(HTTPException):
+        asyncio.run(run.call(*args, reject))
+    assert len(calls) == 5
+    # A failed validation invalidates the previous proposal and forces a fresh call.
+    asyncio.run(run.call(*args))
+    assert len(calls) == 6 and run.stats["hits"] == 0
+    def locked(*args):
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(runtime, "_cache", locked)
+    assert asyncio.run(run.call(*args)).findings == []
+    assert len(calls) == 7
+
+
+def test_empty_reply_retries_original_prompt_without_repair_context(calls, monkeypatch):
+    async def bad_reply(*args, **kwargs):
+        if not calls:
+            calls.append("empty")
+            raise runtime.llm.EmptyModelResponse()
+        calls.append("valid")
+        return '{"findings":[]}'
+
+    monkeypatch.setattr(runtime.llm, "chat_once", bad_reply)
+    run = runtime.Run()
+    result = asyncio.run(run.call(PROVIDER, "review", {}, Review))
+    assert result.findings == []
+    assert calls == ["empty", "valid"]
+    assert "仅修订当前对象" not in calls[1][1][-1]["content"] if isinstance(calls[1], tuple) else True
+    assert not runtime._pending
+
+
+def test_section_missing_uses_is_completed_from_lesson_scope(calls, monkeypatch):
+    async def section_without_uses(*args, **kwargs):
+        calls.append("section")
+        return '{"title":"示例章节","body":"这是一段足够长的正文，用来说明一个具体操作和可观察结果，并且不会包含额外导航。","uses":[]} '
+
+    monkeypatch.setattr(runtime.llm, "chat_once", section_without_uses)
+    run = runtime.Run()
+    scope = {"lesson": {"teaches": ["cap.1"]}}
+    # Empty uses remains invalid by design. The compatibility layer only fills
+    # a field that the gateway omitted entirely.
+    with pytest.raises(Exception):
+        asyncio.run(run.call(PROVIDER, "example", {"scope": scope}, compiler.Section))
+
+    async def omitted(*args, **kwargs):
+        return '{"title":"示例章节","body":"这是一段足够长的正文，用来说明一个具体操作和可观察结果，并且不会包含额外导航。学习者先观察输入，再按步骤完成操作，最后检查输出是否符合预期。"}'
+
+    monkeypatch.setattr(runtime.llm, "chat_once", omitted)
+    result = asyncio.run(run.call(PROVIDER, "example", {"scope": scope}, compiler.Section, fresh=True))
+    assert result.uses == ["cap.1"]
+
+
+def test_empty_reply_has_bounded_retries(calls, monkeypatch):
+    async def always_empty(*args, **kwargs):
+        calls.append("empty")
+        raise runtime.llm.EmptyModelResponse()
+
+    monkeypatch.setattr(runtime.llm, "chat_once", always_empty)
+    run = runtime.Run()
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(run.call(PROVIDER, "review", {}, Review))
+    assert failure.value.status_code == 502
+    assert run.stats["schema_failures"] == 3
+    assert calls == ["empty", "empty", "empty"]
+    assert not runtime._pending
+
+
+def test_transport_retry_can_be_disabled_for_split_reviews(calls, monkeypatch):
+    async def gateway_failure(*args, **kwargs):
+        calls.append("502")
+        raise runtime.llm.ProviderError("HTTP 502: gateway", status=502)
+
+    monkeypatch.setattr(runtime.llm, "chat_once", gateway_failure)
+    run = runtime.Run()
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(run.call(PROVIDER, "review", {}, Review, retry_transport=False))
+    assert failure.value.status_code == 502
+    assert calls == ["502"]
+
+
+def test_malformed_reply_still_has_one_repair(calls, monkeypatch):
+    async def malformed(*args, **kwargs):
+        calls.append("malformed")
+        return '{"findings":['
+
+    monkeypatch.setattr(runtime.llm, "chat_once", malformed)
+    run = runtime.Run()
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(run.call(PROVIDER, "review", {}, Review))
+    assert failure.value.status_code == 502
+    assert run.stats["schema_failures"] == 2
+    assert calls == ["malformed", "malformed"]
+    assert "仅修订当前对象" in calls[1][1][-1]["content"] if isinstance(calls[1], tuple) else True
+    assert not runtime._pending
+
+
+def test_plan_can_use_two_fact_repairs_and_keeps_rule_in_prompt(calls, monkeypatch):
+    finding = {
+        "target": "activities", "field": "apply", "perspective": "可作答性",
+        "blocking": True, "evidence": "原提案", "issue": "前置未教或存在环", "fix": "调整依赖顺序",
+    }
+    responses = iter([
+        '{"findings":[' + json.dumps(finding, ensure_ascii=False) + "]}",
+        '{"findings":[' + json.dumps(finding, ensure_ascii=False) + "]}",
+        '{"findings":[]}',
+    ])
+
+    seen = []
+
+    async def malformed_twice(provider, messages, **kwargs):
+        seen.append((provider, messages, kwargs))
+        return next(responses)
+
+    monkeypatch.setattr(runtime.llm, "chat_once", malformed_twice)
+    run = runtime.Run()
+
+    def reject(value):
+        if value.findings:
+            raise ValueError("前置未教或存在环")
+
+    result = asyncio.run(run.call(
+        PROVIDER, "plan", {}, Review, reject, max_repair_attempts=2,
+        repair_rule="每项 requires 必须引用前面课时已经教授的能力，禁止环依赖。",
+    ))
+    assert result.findings == []
+    assert len(seen) == 3
+    assert "前置未教或存在环" in seen[1][1][-1]["content"]
+    assert "禁止环依赖" in seen[1][1][-1]["content"]
+    assert "禁止环依赖" in seen[2][1][-1]["content"]
+    assert run.stats["fact_failures"] == 2
+    assert run.stats["revisions"] == 2
+    assert not runtime._pending

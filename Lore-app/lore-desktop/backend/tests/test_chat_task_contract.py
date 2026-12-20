@@ -396,34 +396,11 @@ def _seed_single_node_subject(client, cs, node_id: str) -> tuple[str, str]:
         "status": "未开始",
         "mastery": 0,
     }
-    response = client.put(
-        f"/api/courses/{slug}/curriculum", json={"nodes": [node], "edges": []}
-    )
-    assert response.status_code == 200, response.text
+    from conftest import seed_course_facts
+    seed_course_facts(cs, slug, [node])
     session_id = storage.create_session("集成会话")["id"]
     storage.update_session(session_id, subject_slug=slug)
     return slug, session_id
-
-
-def test_production_task_fixture_persists_done_task_and_lesson(client, cs):
-    slug, session_id = _seed_single_node_subject(client, cs, "net.layers")
-    response = client.post(
-        "/api/chat/stream",
-        json={
-            "message": "产出这一课",
-            "session_id": session_id,
-            "fixture_scenario": "production_task",
-        },
-    )
-    assert response.status_code == 200
-    assert "event: task_update" in response.text
-    saved = _assistants(session_id)[-1]
-    produce_tools = [tool for tool in (saved.get("tools") or []) if tool["name"] == "produce_lesson"]
-    assert produce_tools, saved.get("tools")
-    task = produce_tools[0].get("task")
-    assert task is not None and task["status"] == "done"
-    assert task["subject_slug"] == slug and task["node_id"] == "net.layers"
-    assert produce_tools[0].get("lesson", {}).get("node_id") == "net.layers"
 
 
 def test_assessment_failure_fixture_persists_failed_metadata(client, cs):

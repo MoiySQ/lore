@@ -18,7 +18,7 @@ test("subject-associated session shows the graph section and jumps to the course
   await sendChatMessage(page, "看下这门课的图谱");
 
   // 从会话列表重新打开：关联从落库的会话元数据恢复
-  await page.getByTitle("新对话").click();
+  await page.getByTitle("新建会话").click();
   await page.locator("aside").first().getByText("看下这门课的图谱").click();
   await expect(page.getByTestId("chat-title")).toHaveText("看下这门课的图谱");
   // 该会话落盘过「右栏展开」态，重开通常已展开；折叠时才手动展开（等加载完再判，避免标签翻转竞态）

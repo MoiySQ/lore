@@ -7,13 +7,13 @@ const {setTimeout: delay} = require("node:timers/promises");
 
 if (process.platform !== "win32") throw Error("The installer smoke test requires Windows.");
 
-const uninstallKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\StudyMate.Desktop_is1";
+const uninstallKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lore.Desktop_is1";
 const registry = spawnSync("reg.exe", ["query", uninstallKey, "/reg:64"], {windowsHide: true});
 if (registry.error) throw registry.error;
-assert.notEqual(registry.status, 0, "Run installer smoke under a Windows user without a registered Lore or Lore installation.");
+assert.notEqual(registry.status, 0, "Run installer smoke under a Windows user without a registered Lore installation.");
 
-const release = process.env.LORE_RELEASE_DIR || process.env.STUDYMATE_RELEASE_DIR || path.resolve(__dirname, "../release");
-const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "studymate-installer-test-"));
+const release = process.env.LORE_RELEASE_DIR || path.resolve(__dirname, "../release");
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lore-installer-test-"));
 const installed = path.join(scratch, "离线 Lore");
 const uninstall = path.join(installed, "unins000.exe");
 let succeeded = false;
@@ -42,7 +42,7 @@ async function smoke() {
     assert.ok(fs.existsSync(path.join(installed, "Lore.exe")));
     assert.ok(fs.existsSync(uninstall));
     run(process.execPath, [path.join(__dirname, "packaged-smoke.cjs")], {
-      env: {...process.env, STUDYMATE_TEST_INSTALL_DIR: installed},
+      env: {...process.env, LORE_TEST_INSTALL_DIR: installed},
     });
     await removeInstallation();
     assert.ok(!fs.existsSync(path.join(installed, "Lore.exe")));

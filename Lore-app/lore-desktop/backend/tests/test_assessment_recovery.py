@@ -1,6 +1,6 @@
 """评估输出诊断与受限格式修复：区分解析阶段、最多一次修复、绝不改判。
 
-全部 mock chat_once，不连真实 LLM；数据落在隔离工作区（conftest）。
+全部 mock generate_text，不连真实 LLM；数据落在隔离工作区（conftest）。
 """
 from __future__ import annotations
 
@@ -47,16 +47,11 @@ NO_DELIMITERS = (
 
 def _setup(client, cs, slug, node_id="n1"):
     from app import storage
+    from conftest import seed_course_facts
 
-    client.put(
-        f"/api/courses/{slug}/curriculum",
-        json={
-            "nodes": [
-                {"id": node_id, "title": "节点一", "kind": "概念", "objective": "x", "prerequisites": []}
-            ],
-            "edges": [],
-        },
-    )
+    seed_course_facts(cs, slug, [
+        {"id": node_id, "title": "节点一", "kind": "概念", "objective": "x"},
+    ])
     session_id = client.post("/api/sessions", json={"title": "评估会话"}).json()["id"]
     storage.update_session(session_id, subject_slug=slug, node_id=node_id)
     storage.add_message(session_id, "user", "我的作答原文")
@@ -122,7 +117,7 @@ def test_first_pass_valid_calls_once_and_reports_not_repaired(client, cs, new_su
     slug, subject_dir = new_subject
     session_id = _setup(client, cs, slug)
     fake, calls = _scripted([VALID])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 200
@@ -141,7 +136,7 @@ def test_local_repair_appends_missing_delimiter_without_llm(client, cs, new_subj
     session_id = _setup(client, cs, slug)
     broken = VALID[: -len("---\n")]  # 有起始 ---，缺结束 ---
     fake, calls = _scripted([broken])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 200
@@ -155,7 +150,7 @@ def test_llm_repair_runs_at_most_once_and_succeeds(client, cs, new_subject, monk
     slug, _ = new_subject
     session_id = _setup(client, cs, slug)
     fake, calls = _scripted([NO_DELIMITERS, VALID])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 200
@@ -171,7 +166,7 @@ def test_repair_still_unparseable_writes_nothing(client, cs, new_subject, monkey
     slug, subject_dir = new_subject
     session_id = _setup(client, cs, slug)
     fake, calls = _scripted([NO_DELIMITERS, "还是没有任何字段的一段自由文本"])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -191,7 +186,7 @@ def test_no_semantic_anchor_refuses_llm_repair(client, cs, new_subject, monkeypa
     slug, subject_dir = new_subject
     session_id = _setup(client, cs, slug)
     fake, calls = _scripted(["自由发挥的一段话，没有任何字段"])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -209,7 +204,7 @@ def test_schema_failure_does_not_trigger_repair(client, cs, new_subject, monkeyp
     session_id = _setup(client, cs, slug)
     missing_date = VALID.replace('date: "2026-01-01"\n', "")
     fake, calls = _scripted([missing_date])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -232,7 +227,7 @@ def test_repair_changing_verdict_or_mastery_is_rejected(client, cs, new_subject,
         "mastery: 0.8", "mastery: 0.2"
     )
     fake, calls = _scripted([NO_DELIMITERS, flipped])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -251,7 +246,7 @@ def test_repair_changing_student_answer_is_rejected(client, cs, new_subject, mon
     session_id = _setup(client, cs, slug)
     tampered = VALID.replace("学生的作答原文", "模型重新编写的作答")
     fake, calls = _scripted([NO_DELIMITERS, tampered])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -270,7 +265,7 @@ def test_repair_adding_question_is_rejected(client, cs, new_subject, monkeypatch
         "    note: 命中了要点\n  - q: 额外题\n    answer: 额外作答\n    verdict: 通过\n",
     )
     fake, _calls = _scripted([NO_DELIMITERS, extra_question])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -286,7 +281,7 @@ def test_repair_adding_new_field_is_rejected(client, cs, new_subject, monkeypatc
     session_id = _setup(client, cs, slug)
     with_layer = VALID.replace("node: n1\n", "node: n1\nlayer: L2\n")
     fake, _calls = _scripted([NO_DELIMITERS, with_layer])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -301,7 +296,7 @@ def test_repair_changing_node_is_rejected(client, cs, new_subject, monkeypatch):
     session_id = _setup(client, cs, slug)
     rehomed = VALID.replace("node: n1\n", "node: other-node\n")
     fake, _calls = _scripted([NO_DELIMITERS, rehomed])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -320,7 +315,7 @@ def test_repair_changing_topic_or_note_is_rejected(client, cs, new_subject, monk
         session_id = _setup(client, cs, slug)
         tampered = VALID.replace(old, new)
         fake, _calls = _scripted([NO_DELIMITERS, tampered])
-        monkeypatch.setattr(records_router, "chat_once", fake)
+        monkeypatch.setattr(records_router, "generate_text", fake)
 
         response = client.post(
             f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id}
@@ -338,7 +333,7 @@ def test_unreliable_snapshot_refuses_llm_repair(client, cs, new_subject, monkeyp
     session_id = _setup(client, cs, slug)
     broken = "verdict: 通过\nquestions:\n  - q: 题面\n\tverdict: 通过\n"
     fake, calls = _scripted([broken])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -398,7 +393,7 @@ def test_repair_bool_number_conversion_is_rejected(
     raw_bool = NO_DELIMITERS.replace("mastery: 0.8", f"mastery: {raw_value}")
     repaired_num = VALID.replace("mastery: 0.8", f"mastery: {repaired_value}")
     fake, _calls = _scripted([raw_bool, repaired_num])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 502
@@ -415,7 +410,7 @@ def test_failure_detail_does_not_dump_raw_output(client, cs, new_subject, monkey
     session_id = _setup(client, cs, slug)
     secret = "SECRET-学生隐私-原文"
     fake, _calls = _scripted([f"{secret}，没有任何可解析字段的自由文本"])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     with caplog.at_level("WARNING"):
         response = client.post(
@@ -453,7 +448,7 @@ def test_misconception_mapping_keeps_per_question_topic(client, cs, new_subject,
         "---\n"
     )
     fake, calls = _scripted([failing])
-    monkeypatch.setattr(records_router, "chat_once", fake)
+    monkeypatch.setattr(records_router, "generate_text", fake)
 
     response = client.post(f"/api/courses/{slug}/nodes/n1/assess", json={"session_id": session_id})
     assert response.status_code == 200
@@ -479,7 +474,7 @@ def test_cancellation_propagates_not_swallowed(client, cs, new_subject, monkeypa
     async def cancelled(provider, messages, **kwargs):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(records_router, "chat_once", cancelled)
+    monkeypatch.setattr(records_router, "generate_text", cancelled)
 
     # 取消必须原样抛出，不得被吞成 502
     with pytest.raises((asyncio.CancelledError, concurrent.futures.CancelledError)):
@@ -493,7 +488,7 @@ def test_repair_call_cancellation_propagates(monkeypatch):
     async def cancelled(provider, messages, **kwargs):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(records_router, "chat_once", cancelled)
+    monkeypatch.setattr(records_router, "generate_text", cancelled)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(
             records_router._parse_assessment_with_repair(

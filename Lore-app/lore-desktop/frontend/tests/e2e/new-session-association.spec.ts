@@ -10,7 +10,7 @@ test("a new conversation can bind a workspace and the session remembers it", asy
   request,
 }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   const row = page.getByTestId("new-session-association");
   await expect(row).toBeVisible();

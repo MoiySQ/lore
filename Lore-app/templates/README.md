@@ -10,4 +10,4 @@
 | RESOURCES.md | .learning/subjects/<slug>/RESOURCES.md |
 | GLOSSARY.md | .learning/subjects/<slug>/GLOSSARY.md |
 
-模板占位内容由建课流程填写。数据校验使用 engine-node 安装的引擎包内 schema。
+模板占位内容由建课流程填写。数据校验使用 Lore 后端内置的课程事实 schema。

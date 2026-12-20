@@ -15,9 +15,9 @@ export const metadata: Metadata = {
 // 首帧前写入 data-theme 与 data-palette：localStorage 优先，默认蓝色调色板
 const themeInit =
   "(function(){try{" +
-  "var p=localStorage.getItem('studymate-palette')||'blue';" +
+  "var p=localStorage.getItem('lore-palette')||'blue';" +
   "document.documentElement.dataset.palette=p;" +
-  "var t=localStorage.getItem('studymate-theme');" +
+  "var t=localStorage.getItem('lore-theme');" +
   "if(t!=='light'&&t!=='dark'){t=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}" +
   "document.documentElement.dataset.theme=t;" +
   "}catch(e){}})()";

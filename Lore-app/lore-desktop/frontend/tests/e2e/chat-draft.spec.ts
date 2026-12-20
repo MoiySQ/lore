@@ -4,8 +4,8 @@ import { sendChatMessage } from "./helpers";
 
 test("composer drafts are cached per session and survive session switches", async ({ page }) => {
   await page.goto("/chat");
-  // 问候语由客户端 effect 写入，确认水合完成
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  // 等待兼容运行时就绪，确认水合完成
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   const textbox = page.getByRole("textbox");
   const openSession = (title: string) =>
@@ -16,7 +16,7 @@ test("composer drafts are cached per session and survive session switches", asyn
   await sendChatMessage(page, title);
 
   // 切到新对话（固定槽），写一份草稿
-  await page.getByTitle("新对话").click();
+  await page.getByTitle("新建会话").click();
   await expect(page.getByTestId("chat-title")).toHaveText("新的对话");
   const newDraft = "新对话里写了一半的草稿";
   await textbox.fill(newDraft);
@@ -32,7 +32,7 @@ test("composer drafts are cached per session and survive session switches", asyn
   await textbox.fill(sessionDraft);
 
   // 切回新对话：之前的草稿还在
-  await page.getByTitle("新对话").click();
+  await page.getByTitle("新建会话").click();
   await expect(textbox).toHaveValue(newDraft);
 
   // 再切回历史会话：这份草稿也还在
@@ -42,7 +42,7 @@ test("composer drafts are cached per session and survive session switches", asyn
 
 test("sending a message clears that session's draft only", async ({ page }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   const textbox = page.getByRole("textbox");
   const openSession = (title: string) =>
@@ -52,7 +52,7 @@ test("sending a message clears that session's draft only", async ({ page }) => {
   await sendChatMessage(page, title);
 
   // 新对话槽位先存一份草稿，用于和历史会话的草稿区分
-  await page.getByTitle("新对话").click();
+  await page.getByTitle("新建会话").click();
   const newDraft = "新对话槽里的草稿";
   await textbox.fill(newDraft);
 
@@ -67,7 +67,7 @@ test("sending a message clears that session's draft only", async ({ page }) => {
   await expect(textbox).toHaveValue("");
 
   // 新对话槽的草稿不受影响；切回该会话，已发送的草稿不会复活
-  await page.getByTitle("新对话").click();
+  await page.getByTitle("新建会话").click();
   await expect(textbox).toHaveValue(newDraft);
   await openSession(title);
   await expect(textbox).toHaveValue("");

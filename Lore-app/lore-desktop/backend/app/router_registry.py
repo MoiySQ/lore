@@ -5,13 +5,13 @@ from fastapi import FastAPI
 
 from .routers import (
     chat, courses, export, generate, home, lessons, memory, misconceptions,
-    practice, production, records, settings_router, uploads, workspace, workspace_files,
+    practice, records, settings_router, uploads, workspace, workspace_files,
 )
 
 
 def register_learning_routes(app: FastAPI) -> None:
     for module in (
         chat, settings_router, workspace, uploads, courses, misconceptions, memory, lessons,
-        workspace_files, home, practice, records, export, generate, production,
+        workspace_files, home, practice, records, export, generate,
     ):
         app.include_router(module.router)

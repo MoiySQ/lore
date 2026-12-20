@@ -13,7 +13,7 @@
 #endif
 
 [Setup]
-AppId=StudyMate.Desktop
+AppId=Lore.Desktop
 AppName=Lore
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
@@ -49,8 +49,8 @@ Source: "{#WebView2Bootstrapper}"; Flags: dontcopy
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [InstallDelete]
-Type: files; Name: "{app}\StudyMate.exe"
-Type: files; Name: "{app}\LICENSE-StudyMate.txt"
+Type: files; Name: "{app}\Lore.exe"
+Type: files; Name: "{app}\LICENSE-Lore.txt"
 Type: files; Name: "{app}\chrome_100_percent.pak"
 Type: files; Name: "{app}\chrome_200_percent.pak"
 Type: files; Name: "{app}\d3dcompiler_47.dll"
@@ -71,11 +71,11 @@ Type: files; Name: "{app}\LICENSE"
 Type: files; Name: "{app}\LICENSES.chromium.html"
 Type: files; Name: "{app}\version"
 Type: files; Name: "{app}\resources\default_app.asar"
-Type: files; Name: "{app}\resources\studymate-release.json"
+Type: files; Name: "{app}\resources\lore-release.json"
 Type: filesandordirs; Name: "{app}\resources\app"
 Type: filesandordirs; Name: "{app}\locales"
-Type: files; Name: "{userprograms}\StudyMate.lnk"
-Type: files; Name: "{userdesktop}\StudyMate.lnk"
+Type: files; Name: "{userprograms}\Lore.lnk"
+Type: files; Name: "{userdesktop}\Lore.lnk"
 
 [Icons]
 Name: "{userprograms}\Lore"; Filename: "{app}\Lore.exe"; WorkingDir: "{app}"

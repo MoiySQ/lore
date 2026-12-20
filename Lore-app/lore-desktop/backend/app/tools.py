@@ -238,9 +238,9 @@ async def _tool_submit_curriculum(args: dict[str, Any], ctx: ToolContext) -> dic
     data = args.get("data") if isinstance(args.get("data"), dict) else args
     if not isinstance(data, dict) or not isinstance(data.get("nodes"), list):
         return {"content": "提交内容缺少 nodes 数组（大纲 DAG）", "is_error": True}
-    from . import build as build_svc
+    from . import course_gates
 
-    problems = await build_svc.run_curriculum_gate(data)
+    problems = await course_gates.run_curriculum_gate(data)
     if problems:
         lines = "\n".join(f"- {p['message']}" for p in problems[:20])
         return {
@@ -252,31 +252,18 @@ async def _tool_submit_curriculum(args: dict[str, Any], ctx: ToolContext) -> dic
 
 
 async def _tool_run_check(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """把已写交付落到科目目录后跑渲染 + 检查，返回报错原文（K3 自修证据）。"""
-    stage = ctx.state.get("stage_dir")
+    """Model tools may inspect a publication, never promote files."""
     base = ctx.state.get("base")
     node_id = ctx.state.get("node_id")
     index = int(ctx.state.get("index") or 0)
-    if stage is None or base is None or not node_id:
+    if base is None or not node_id or index <= 0:
         return {"content": "当前上下文不支持自检（缺 base/node）", "is_error": True}
-    from . import produce as produce_svc
-
-    files = ctx.state.get("files") or []
-    if files:
-        produce_svc.roles.write_deliver(Path(stage), files)
-        produce_svc.roles.promote_deliver(Path(stage), Path(base), files)
-
-    async def _noop(_event: dict[str, Any]) -> None:
-        return None
-
-    ok, problems = await produce_svc.render_and_check(Path(base), str(node_id), index, _noop)
-    # 记录本轮自检结果：编排方据此保守接受「产物已存在 + 本轮检查通过」的交付，
-    # 同时它也只在本次角色执行内有效（ctx.state 每次派工新建）。
+    from .course_compiler import verified
+    ok = verified(Path(base), index, str(node_id))
     ctx.state["check_passed"] = bool(ok)
     if ok:
         return {"content": "渲染与检查均通过。", "is_error": False}
-    lines = "\n".join(f"- {p.get('path')}:{p.get('line')} {p.get('message')}" for p in problems[:20])
-    return {"content": f"检查未过（{len(problems)} 处），请按报错修正后重新写入：\n{lines}", "is_error": True}
+    return {"content": "课件未通过发布清单校验，请重新准备。", "is_error": True}
 
 
 async def _tool_check_numeric_example(args: dict[str, Any], _ctx: ToolContext) -> dict[str, Any]:
@@ -305,11 +292,10 @@ def _state_slug(ctx: ToolContext) -> str:
 
 def _first_unproduced_node(base: Path, nodes: list[dict[str, Any]]) -> str:
     """按大纲顺序找第一个还没有课件（lessons/NNNN-<id>.md）的节点 id。"""
-    lessons = base / "lessons"
-    existing = {path.name for path in lessons.glob("*.md")} if lessons.is_dir() else set()
-    for node in nodes:
+    from .course_compiler import verified
+    for index, node in enumerate(nodes, 1):
         node_id = str(node.get("id") or "")
-        if node_id and not any(name.endswith(f"-{node_id}.md") for name in existing):
+        if node_id and not verified(base, index, node_id):
             return node_id
     return ""
 
@@ -365,16 +351,16 @@ async def _tool_produce_lesson(args: dict[str, Any], ctx: ToolContext) -> dict[s
         return {"content": f"节点不存在：{node_id}", "is_error": True}
     from .scope import account_id
 
-    if account_id.get() and not regenerate and not produce_svc.is_draft(base):
+    if account_id.get():
         from fastapi import HTTPException
 
         from .course_jobs import LessonRequest, enqueue
 
         index = nodes.index(node) + 1
-        if produce_svc.lesson_availability(base, index, node_id, node["kind"])["state"] != "ready":
+        if regenerate or produce_svc.lesson_availability(base, index, node_id, node["kind"])["state"] != "ready":
             try:
-                task_id = uuid.uuid5(uuid.NAMESPACE_URL, f"studymate:{slug}:{node_id}:{state.get('tool_call_id') or uuid.uuid4()}")
-                task = enqueue(task_id, LessonRequest(slug=slug, node_id=node_id))
+                task_id = uuid.uuid5(uuid.NAMESPACE_URL, f"lore:{slug}:{node_id}:{state.get('tool_call_id') or uuid.uuid4()}")
+                task = enqueue(task_id, LessonRequest(slug=slug, node_id=node_id, regenerate=regenerate))
             except HTTPException as exc:
                 return {"content": str(exc.detail), "is_error": True}
             return {
@@ -382,6 +368,7 @@ async def _tool_produce_lesson(args: dict[str, Any], ctx: ToolContext) -> dict[s
                 "course_job_id": task["id"],
                 "is_error": False,
             }
+        return {"content": f"《{node['title']}》的课件已准备好。", "is_error": False}
     try:
         provider = common.require_provider(state.get("session_id"))
     except Exception as exc:  # noqa: BLE001 - HTTPException 等统一转 is_error 文本
@@ -394,10 +381,7 @@ async def _tool_produce_lesson(args: dict[str, Any], ctx: ToolContext) -> dict[s
     parent_id = str(state.get("tool_call_id") or "").strip()
     if not parent_id:
         parent_id = f"produce_lesson-{slug}-{node_id}-{uuid.uuid4().hex[:8]}"
-    if produce_svc.is_draft(base):
-        workspace = str(base.resolve())
-    else:
-        workspace = str(produce_svc.workspace_of_subject(base).resolve())
+    workspace = str(produce_svc.workspace_of_subject(base).resolve())
 
     reducer = pt.ProductionTaskReducer(
         task_id=parent_id,
@@ -586,37 +570,9 @@ async def _tool_assess_node(args: dict[str, Any], ctx: ToolContext) -> dict[str,
 
 
 async def _tool_start_course_interview(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """把当前普通会话切入建课（方向盘问）模式（2026-10-05 拍板③）。
-
-    切换 = 落库 `mode: "interview"`：后续请求按请求开始时的派生规则注入建课技能规范；
-    本轮收口也成立——chat.py 的收口判定用「本轮结束时的会话模式」，agent 切完当场收口
-    （学习者一句话给足信息时一次成稿）也能被解析。
-    """
-    from . import storage
-
-    session_id = str((ctx.state or {}).get("session_id") or "")
-    if not session_id:
-        return {"content": "无法确定当前会话，未能进入建课会话。", "is_error": True}
-    session = storage.get_session(session_id)
-    if session is None:
-        return {"content": "会话不存在或已被删除，无法进入建课会话。", "is_error": True}
-    if session.get("subject_slug"):
-        return {
-            "content": "本会话已关联科目，不能转建课会话（换科目或另建新课请开新会话）。",
-            "is_error": True,
-        }
-    if str(session.get("mode") or "chat") == "interview":
-        return {
-            "content": "本会话已是建课会话：请继续方向盘问，信息足够后按规范输出收口标记。",
-            "is_error": False,
-        }
-    storage.update_session(session_id, mode="interview")
+    """Direct new course requests to the contract-based course studio."""
     return {
-        "content": (
-            "已切换为建课会话（后续轮次会注入建课技能规范）。"
-            "请立刻开始方向盘问：围绕学习方向、目标、程度与基础逐条提问，"
-            "信息足够后按规范输出收口标记建草稿。"
-        ),
+        "content": "请通过 AI 开课继续设计课程。学习者可以使用输入区的「用这条消息开课」，随后由课程设计助手确认契约与必要信息。",
         "is_error": False,
     }
 
@@ -689,7 +645,7 @@ async def _tool_get_course_outline(args: dict[str, Any], ctx: ToolContext) -> di
 
     curriculum = cs.get_curriculum(slug)
     if not curriculum or "nodes" not in curriculum:
-        return {"content": f"科目 {slug} 尚未生成大纲（curriculum.yaml 不存在或缺少 nodes）。", "is_error": True}
+        return {"content": f"科目 {slug} 尚未生成课程事实或缺少课时。", "is_error": True}
 
     progress = cs.get_progress(slug) or {}
     prog_nodes = progress.get("nodes") or {}
@@ -1019,10 +975,8 @@ TOOL_SPECS: dict[str, ToolSpec] = {
     "start_course_interview": ToolSpec(
         name="start_course_interview",
         description=(
-            "把当前会话切入建课（方向盘问）模式。学习者不知道学什么、想开一门新课、"
-            "或明确要求规划课程/选方向时调用；调用成功后立刻开始方向盘问"
-            "（方向/目标/程度/基础），信息足够后按建课规范收口建草稿。"
-            "已关联科目的会话调用会失败——换科目或另建新课请让学习者开新会话。"
+            "当学习者明确要求创建或规划新课程时，引导学习者进入课程设计助手，"
+            "由助手确认学习契约并创建课程。"
         ),
         parameters=_params({}),
         handler=_tool_start_course_interview,

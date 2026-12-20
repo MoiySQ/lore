@@ -25,10 +25,10 @@ export function PracticeReviews() {
       });
     }
     load();
-    window.addEventListener("studymate-sync-applied", load);
+    window.addEventListener("lore-sync-applied", load);
     return () => {
       controller?.abort();
-      window.removeEventListener("studymate-sync-applied", load);
+      window.removeEventListener("lore-sync-applied", load);
     };
   }, [open]);
 

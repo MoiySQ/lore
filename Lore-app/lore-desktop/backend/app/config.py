@@ -1,17 +1,8 @@
-"""运行时配置：多 Provider 设置从 <study-mate-web>/data/settings.json 读取，环境变量可覆盖。
+"""运行时配置：当前多 Provider 设置从 settings.json 读取，环境变量可覆盖。
 
-settings v3 结构：providers[]（id/name/kind/preset_key/base_url/api_key/
-api_format/models/created_at/enabled）+ active{provider_id, model,
-reasoning_variant} + 顶层 system_prompt。models 项为 name/display_name/
-modalities{text,image,video,pdf}|None/context_window/max_output_tokens/
-reasoning{enabled,variants[],default_variant}|None/capabilities{tool_call,
-json_schema_output,native_web_search}|None/enabled：
-- modalities 为 None 表示未配置，视觉判定回落内置前缀表；
-- reasoning.enabled 为 False 或 variants 为空时不发思考参数；
-- 工具调用默认对所有配置的模型开启（2026-10-04），`capabilities.tool_call` 不再参与门控；
-旧模型字段（vision 三态 / thinking 四档）在读取时迁移为上述结构，
-active.thinking 迁移为 reasoning_variant；迁移对行为无感。
-旧单 provider 结构在读取时自动迁移，迁移立即写回且不丢 key。
+持久化结构只有当前协议：providers[]、active、system_prompt。
+模型能力统一放在 modalities、reasoning、capabilities 中。旧格式不再进入
+运行时，非法或过期设置会被隔离并重置为当前默认结构。
 """
 from __future__ import annotations
 
@@ -34,60 +25,15 @@ from typing import Any
 BASE_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = BASE_DIR.parent.parent
 WEB_ROOT = BASE_DIR.parent
-DATA_DIR = Path(os.getenv("STUDYMATE_DATA_DIR") or (WEB_ROOT / "data"))
+DATA_DIR = Path(os.getenv("LORE_DATA_DIR") or (WEB_ROOT / "data"))
 SETTINGS_PATH = DATA_DIR / "settings.json"
 SESSIONS_DIR = DATA_DIR / "sessions"
 UPLOADS_DIR = DATA_DIR / "uploads"
 PENDING_UPLOADS_DIR = UPLOADS_DIR / "pending"
-# node 侧引擎消费层（见 engine-node/README.md）：校验 / 导出 / 工作区发现全部从上游
-# 校验与导出规则由锁定的 Node 引擎依赖提供
-# （STUDYMATE_ENGINE 与 python 渲染链已随 2026-10-10 批 5 退役）。
-# engine/ 只剩冻结的 check_pool.py（图片库对账，唯一调用方 image_scout）。
-ENGINE_DIR = WEB_ROOT / "engine"
-SCRIPTS_DIR = ENGINE_DIR / "scripts"
-ENGINE_NODE_DIR = WEB_ROOT / "engine-node"
-SM_EXPORT_MJS = ENGINE_NODE_DIR / "sm-export.mjs"
-SM_VALIDATE_MJS = ENGINE_NODE_DIR / "sm-validate.mjs"
-SM_WORKSPACE_MJS = ENGINE_NODE_DIR / "sm-workspace.mjs"
-
-
-def engine_schema_path(name: str) -> Path:
-    """引擎 schema 定位：规则单源 = 上游 npm 包内的 `schemas/*.json`（AGENTS.md 规矩 3）。
-
-    优先 setup.mjs 整形出的 `vendor/studymate`，其次 `node_modules` 里的原包——两者
-    内容一致，前者是 node 能直接 strip `.ts` 的布局。都没有说明 engine-node 还没装，
-    调用方按「引擎未就绪」报错并指引 `node setup.mjs`，**不回落到仓库根那份**：根
-    `schemas/` 是回流前要对齐的旧基线，拿它当判定源会和门禁（包内 schema）各说各话。
-    """
-    for candidate in (
-        ENGINE_NODE_DIR / "vendor" / "studymate" / "schemas",
-        ENGINE_NODE_DIR / "node_modules" / "@yunmiao" / "studymate" / "schemas",
-    ):
-        if (candidate / name).is_file():
-            return candidate / name
-    return ENGINE_NODE_DIR / "vendor" / "studymate" / "schemas" / name
-
-
-def engine_doc_path(rel: str) -> Path:
-    """引擎包内文档定位：与 `engine_schema_path` 同一条解析顺序（vendor 优先，其次 node_modules）。
-
-    给「要内联进派工值的规范摘录」用：读包内那份才与门禁实际执行的解析器同版本；
-    仓库根的同步副本不作判定源（与 schema 同一理由，AGENTS.md 规矩 3）。
-    """
-    for candidate in (
-        ENGINE_NODE_DIR / "vendor" / "studymate",
-        ENGINE_NODE_DIR / "node_modules" / "@yunmiao" / "studymate",
-    ):
-        if (candidate / rel).is_file():
-            return candidate / rel
-    return ENGINE_NODE_DIR / "vendor" / "studymate" / rel
-
-
 def _skills_dir() -> Path:
-    """角色规格目录：上游已把 `.dsh/skills/**` 迁到 `preset/skills/**`。
+    """角色规格目录。Lore 只从仓库根的 `preset/skills/**` 读取。
 
-    只认 `preset/skills`——2026-10-11 已随上游同步把 `.dsh/` 删掉，回落分支是历史遗留。
-    内容一律现场读仓库根（回流条件①的单源项），不拷副本。目录不存在时返回该路径，
+    内容一律现场读仓库根，不拷副本。目录不存在时仍返回该路径，
     让缺文件的报错指向唯一正确位置。
     """
     candidate = REPO_ROOT / "preset" / "skills"
@@ -100,9 +46,6 @@ SKILLS_DIR = _skills_dir()
 
 API_FORMATS = ("openai_chat", "openai_responses", "anthropic")
 INPUT_MODALITIES = ("text", "image", "video", "pdf")
-LEGACY_VISION_MODES = ("auto", "on", "off")
-LEGACY_REASONING_VARIANTS = ("off", "low", "medium", "high")
-
 # settings.json 的整文件读改写与 storage 同源问题（并发半写 / 崩溃截断会解析失败，
 # 而 load_settings 几乎每个请求都调）：读、写、读-改-写都走这把可重入锁，写用
 # 临时文件 + os.replace 原子替换。
@@ -115,7 +58,7 @@ class CredentialUnavailable(OSError):
 
 
 def _use_windows_vault() -> bool:
-    return os.name == "nt" and account_id.get() == "local" and os.getenv("STUDYMATE_E2E_FIXTURE") != "1"
+    return os.name == "nt" and account_id.get() == "local" and os.getenv("LORE_E2E_FIXTURE") != "1"
 
 
 def _load_provider_keys(settings: dict) -> None:
@@ -163,11 +106,6 @@ PERSONA_PROMPT = (
     "每轮回复的最后一行都按「**下一步**：<谁做什么> —— <怎么触发>」的格式给出下一步，别让学生停在那儿等。"
 )
 DEFAULT_SYSTEM_PROMPT = PERSONA_PROMPT
-_LEGACY_DEFAULT_SYSTEM_PROMPT = (
-    "你是 Lore，一个陪伴式学习助手。你的原则是 learn with doing："
-    "讲清概念后引导学习者动手练习，用通俗的语言和具体的例子解释知识。"
-)
-
 
 def new_provider_id() -> str:
     return uuid.uuid4().hex[:12]
@@ -202,72 +140,6 @@ def _default_model(name: str) -> dict[str, Any]:
     }
 
 
-def _upgrade_model(model: dict[str, Any]) -> dict[str, Any]:
-    """旧模型字段 → v3：vision 的 on/off → modalities，"auto"/缺省 → None；
-    thinking 的 low/medium/high → 启用态 reasoning（默认档位即旧值），"off"/缺省 → None。
-    新字段缺省时补齐默认值，返回新字典（调用方据返回值判断是否发生变化）。"""
-    upgraded = dict(model)
-    vision = str(upgraded.pop("vision", "") or "")
-    thinking = str(upgraded.pop("thinking", "") or "")
-    if upgraded.get("modalities") is None and vision in ("on", "off"):
-        upgraded["modalities"] = {
-            "text": True,
-            "image": vision == "on",
-            "video": False,
-            "pdf": False,
-        }
-    if (
-        upgraded.get("reasoning") is None
-        and thinking in LEGACY_REASONING_VARIANTS
-        and thinking != "off"
-    ):
-        upgraded["reasoning"] = {
-            "enabled": True,
-            "variants": list(LEGACY_REASONING_VARIANTS),
-            "default_variant": thinking,
-        }
-    upgraded.setdefault("display_name", "")
-    upgraded.setdefault("modalities", None)
-    upgraded.setdefault("context_window", None)
-    upgraded.setdefault("max_output_tokens", None)
-    upgraded.setdefault("reasoning", None)
-    upgraded.setdefault("capabilities", None)
-    upgraded.setdefault("enabled", True)
-    return upgraded
-
-
-def _upgrade_active(active: dict[str, Any]) -> dict[str, Any]:
-    """旧 active.thinking → reasoning_variant；"off"/缺省 → None（回落模型默认档位）。"""
-    upgraded = dict(active)
-    thinking = str(upgraded.pop("thinking", "") or "")
-    if not upgraded.get("reasoning_variant"):
-        upgraded["reasoning_variant"] = thinking or None
-    return upgraded
-
-
-def _upgrade_settings(settings: dict[str, Any]) -> bool:
-    """模型与 active 升级到 v3；有变化返回 True（调用方负责写回）。"""
-    changed = False
-    active = settings.get("active")
-    if isinstance(active, dict) and ("thinking" in active or "reasoning_variant" not in active):
-        settings["active"] = _upgrade_active(active)
-        changed = True
-    providers = settings.get("providers")
-    if not isinstance(providers, list):
-        return changed
-    for provider in providers:
-        if not isinstance(provider, dict):
-            continue
-        models = provider.get("models")
-        if not isinstance(models, list):
-            continue
-        upgraded = [_upgrade_model(model) for model in models if isinstance(model, dict)]
-        if upgraded != models:
-            provider["models"] = upgraded
-            changed = True
-    return changed
-
-
 def default_settings() -> dict[str, Any]:
     return {
         "providers": [_preset_entry(key) for key in PRESET_PROVIDERS],
@@ -282,54 +154,13 @@ def default_settings() -> dict[str, Any]:
     }
 
 
-def _migrate_v1(settings: dict[str, Any]) -> dict[str, Any]:
-    """旧单 provider 结构 → 多 provider 结构：base_url 与预设精确一致记为该
-    preset，否则 custom「原有配置」；旧 model 成为 models[0]（vision=auto）；
-    active 指向它；key 原样保留。"""
-    old = settings.get("provider") or {}
-    base_url = str(old.get("base_url") or "")
-    model = str(old.get("model") or "")
-    api_key = str(old.get("api_key") or "")
-    preset_key = next(
-        (key for key, preset in PRESET_PROVIDERS.items() if preset["base_url"] == base_url),
-        "",
-    )
-    if preset_key:
-        entry = _preset_entry(preset_key)
-    else:
-        entry = {
-            "id": new_provider_id(),
-            "name": "原有配置",
-            "kind": "custom",
-            "preset_key": "",
-            "base_url": base_url,
-            "api_key": "",
-            "api_format": "openai_chat",
-            "models": [],
-            "created_at": time.time(),
-            "enabled": True,
-        }
-    entry["api_key"] = api_key
-    entry["models"] = [_default_model(model)]
-    entry["enabled"] = True
-    return {
-        "providers": [entry],
-        "active": {
-            "provider_id": entry["id"],
-            "model": model,
-            "reasoning_variant": None,
-        },
-        "system_prompt": settings.get("system_prompt") or DEFAULT_SYSTEM_PROMPT,
-    }
-
-
 def ensure_dirs() -> None:
     scoped(DATA_DIR).mkdir(parents=True, exist_ok=True)
     scoped(SESSIONS_DIR).mkdir(parents=True, exist_ok=True)
 
 
 def load_settings() -> dict[str, Any]:
-    """读取设置；文件缺失写入默认值，旧结构原地迁移写回，坏文件隔离后回落默认。"""
+    """读取当前设置；过期或损坏结构隔离后回落当前默认值。"""
     ensure_dirs()
     with _SETTINGS_LOCK:
         return _load_settings_locked()
@@ -349,9 +180,6 @@ def _load_settings_locked() -> dict[str, Any]:
     if not isinstance(raw, dict):
         return _reset_settings_to_defaults()
 
-    migrated = "providers" not in raw and isinstance(raw.get("provider"), dict)
-    if migrated:
-        raw = _migrate_v1(raw)
     settings, shape_changed = _normalize_settings_shape(raw)
     if settings is None:
         # providers 等顶层字段形状不可用：隔离原文后回落默认
@@ -361,15 +189,11 @@ def _load_settings_locked() -> dict[str, Any]:
         _backup_settings_file()
     pending_keys = _use_windows_vault() and any(p.get("api_key") for p in settings["providers"])
     _load_provider_keys(settings)
-    changed = migrated or shape_changed or pending_keys
+    changed = shape_changed or pending_keys
 
     settings.setdefault("providers", [])
     settings.setdefault("active", {})
     settings.setdefault("system_prompt", DEFAULT_SYSTEM_PROMPT)
-    if settings.get("system_prompt") == _LEGACY_DEFAULT_SYSTEM_PROMPT:
-        settings["system_prompt"] = DEFAULT_SYSTEM_PROMPT
-        changed = True
-    changed = _upgrade_settings(settings) or changed
     if "ai_setup_completed" not in settings:
         # Older installations could have an active preset with no explicit opt-in.
         untouched = all(_untouched_preset(provider) for provider in settings["providers"])
@@ -394,10 +218,9 @@ def _load_settings_locked() -> dict[str, Any]:
         try:
             save_settings(settings)
         except CredentialUnavailable:
-            logger.warning("Windows Credential Manager is unavailable. Legacy settings were preserved.")
+            logger.warning("Windows Credential Manager is unavailable. Settings were not persisted.")
             for provider in settings["providers"]:
-                if pending_keys and not provider.get("credential_ref") and provider.get("api_key"):
-                    provider["_legacy_key"] = provider.pop("api_key")
+                if pending_keys and provider.get("api_key"):
                     provider["api_key"] = ""
                     provider["credential_unavailable"] = True
     return settings
@@ -409,7 +232,7 @@ def _untouched_preset(provider: dict[str, Any]) -> bool:
         return False
     if any(provider.get(key) != preset[key] for key in ("name", "base_url", "api_format")):
         return False
-    if any(provider.get(key) for key in ("api_key", "credential_ref", "credential_unavailable", "_legacy_key")):
+    if any(provider.get(key) for key in ("api_key", "credential_ref", "credential_unavailable")):
         return False
     models = provider.get("models") or []
     if not models:
@@ -428,10 +251,10 @@ def _normalize_settings_shape(
     保留**——不因单个坏项丢掉整份可恢复配置。返回 (settings|None, 是否有改动)。
     """
     changed = False
+    if "providers" not in settings:
+        return None, False
     providers = settings.get("providers")
-    if providers is None:
-        providers = []
-    elif not isinstance(providers, list):
+    if not isinstance(providers, list):
         return None, False
     clean_providers: list[dict[str, Any]] = []
     for provider in providers:
@@ -442,6 +265,11 @@ def _normalize_settings_shape(
         if models is not None and not isinstance(models, list):
             provider = {**provider, "models": []}
             changed = True
+        if any(
+            isinstance(model, dict) and ("vision" in model or "thinking" in model)
+            for model in (models or [])
+        ):
+            return None, False
         clean_providers.append(provider)
     if len(clean_providers) != len(providers):
         changed = True
@@ -451,6 +279,8 @@ def _normalize_settings_shape(
     elif not isinstance(active, dict):
         active = {}
         changed = True
+    if "thinking" in active:
+        return None, False
     prompt = settings.get("system_prompt")
     if prompt is None:
         prompt = DEFAULT_SYSTEM_PROMPT
@@ -543,7 +373,7 @@ def save_settings(settings: dict[str, Any]) -> None:
                 provider.pop("credential_unavailable", None)
                 if not use_vault:
                     continue
-                key = provider.pop("api_key", "") or provider.pop("_legacy_key", "")
+                key = provider.pop("api_key", "")
                 provider.pop("_legacy_key", None)
                 reference = provider.get("credential_ref")
                 if key:
@@ -611,14 +441,6 @@ def _compose_provider(provider: dict[str, Any], model: str, variant: str) -> dic
         "reasoning_variant": variant,
         # 工具调用默认对所有模型开启（2026-10-04）；capabilities 保留落盘/展示
         "capabilities": _model_field(entries, model, "capabilities", None),
-        # 兼容 chat.py 既有的 provider["vision"] 读取方式：由 modalities 派生三态
-        "vision": (
-            "on"
-            if isinstance(modalities, dict) and modalities.get("image")
-            else "off"
-            if isinstance(modalities, dict)
-            else "auto"
-        ),
         "base_url": str(provider.get("base_url") or "") if account_id.get() else os.getenv("LLM_BASE_URL", str(provider.get("base_url") or "")),
         "api_key": str(provider.get("api_key") or "") if account_id.get() else os.getenv("LLM_API_KEY", str(provider.get("api_key") or "")),
     }

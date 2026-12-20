@@ -1,6 +1,7 @@
 import type {PracticeResume} from "./types";
 
-export const COURSE_CREATE_URL = "/courses?view=create";
+export const COURSE_CREATE_URL = "/generate";
+export const COURSE_TASK_URL = `${COURSE_CREATE_URL}?view=task`;
 export type CourseView = "outline" | "graph" | "resources";
 export type LessonSection = "overview" | "reading" | "practice";
 export type LessonTarget = {slug: string; id: string; title: string; workspace: string | null; courseView?: "outline" | "graph"};

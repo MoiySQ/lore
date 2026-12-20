@@ -1,6 +1,6 @@
-"""课程仓储层：<workspace>/.learning/subjects/<slug>/{subject,curriculum,progress}.yaml。
+"""课程仓储层：<workspace>/.learning/subjects/<slug>/{subject,course-facts,progress}。
 
-工作区与插件 `.learning` 布局同构，发现规则见 app/workspace.py（复用上游 learn_workspace()）。
+工作区与 Lore `.learning` 布局同构，发现规则见 app/workspace.py。
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from typing import Any
 
 import yaml
 
-from . import course_research, workspace_ctx
+from . import course_facts, course_research, workspace_ctx
 from .yaml_out import dump_yaml
 
 logger = logging.getLogger(__name__)
@@ -33,17 +33,6 @@ NODE_STATUSES = [
     "学习中",
     "已学完",
 ]
-# 旧六档 → 三档的读侧映射（规格 §5.2 明文；与包内 lib/core/rules.ts 的 LEGACY_TIER_MAP
-# 逐条一致——回流条件①：状态机不再有我们的第二份口径）。旧 progress.yaml 不强制改写，
-# 读侧归一展示、写盘时自然收敛（save_progress 统一映射）。
-LEGACY_STATUS_MAP = {
-    "未开始": "未开始",
-    "学习中": "学习中",
-    "初步理解": "学习中",
-    "能独立应用": "已学完",
-    "需要复习": "已学完",
-    "已通过项目验证": "已学完",
-}
 KINDS = ["概念", "实操", "实验"]
 SUBJECT_STATUSES = ["进行中", "暂停", "已完成"]
 IMPORTANCES = ["low", "medium", "high"]
@@ -66,7 +55,7 @@ def normalize_status(raw: Any) -> str:
     「没学过」被显示成「学完了」，那比显示成没开始坏得多（上游 toTier 同口径）。"""
     if isinstance(raw, str) and raw in NODE_STATUSES:
         return raw
-    return LEGACY_STATUS_MAP.get(raw if isinstance(raw, str) else "", "未开始")
+    return "未开始"
 
 # 课程 YAML 是"整文件读改写"：并发读者撞上非原子写会解析到半个文件，并发写者会
 # 各读一份旧内容、后写覆盖先写（丢更新）。所有文件 IO 走这把可重入锁；写侧再配
@@ -172,8 +161,6 @@ def effective_node(
 
     entry = progress_entry or {}
     checkpoint = checkpoint_for(curriculum_node)
-    # 读侧归一：旧六档值（旧工作区 progress.yaml）映射成三档再展示与算流转，
-    # next_statuses 才不会因为字典里没有旧词表的键而算成空。
     status = normalize_status(entry.get("status") or curriculum_node.get("status") or "未开始")
     notes = entry.get("notes")
     if notes is None:
@@ -189,6 +176,9 @@ def effective_node(
         "resources": list(curriculum_node.get("resources") or []),
         "practice": curriculum_node.get("practice", ""),
         "checkpoint_required": checkpoint is not None,
+        "checkpoint": checkpoint,
+        "teaches": curriculum_node.get("teaches", []),
+        "requires": curriculum_node.get("requires", []),
         "pitfalls": list(curriculum_node.get("pitfalls") or []),
         "realworld": curriculum_node.get("realworld", ""),
         "status": status,
@@ -212,7 +202,9 @@ def save_subject(slug: str, data: dict[str, Any]) -> None:
 
 
 def get_curriculum(slug: str) -> dict[str, Any] | None:
-    return _read_yaml(_yaml_path(slug, "curriculum.yaml"))
+    if facts := course_facts.load(subject_dir(slug)):
+        return facts.curriculum(enriched=True)
+    return None
 
 
 def get_progress(slug: str) -> dict[str, Any]:
@@ -224,13 +216,6 @@ def get_progress(slug: str) -> dict[str, Any]:
     data.setdefault("misconceptions", [])
     data.setdefault("project", {"current": ""})
     return data
-
-
-def save_curriculum(slug: str, data: dict[str, Any]) -> None:
-    problems = validate_curriculum(data)
-    if problems:
-        raise ValueError(problems)
-    _write_yaml(_yaml_path(slug, "curriculum.yaml"), data)
 
 
 def save_progress(slug: str, data: dict[str, Any]) -> None:
@@ -283,10 +268,7 @@ def validate_curriculum(data: dict[str, Any]) -> list[str]:
         kind = node.get("kind")
         if kind is not None and kind not in KINDS:
             problems.append(f"节点 {node_id} 的 kind 非法：{kind!r}")
-        # 注意：status / mastery 的合法性不在这里查——权威 enum 在引擎包内 schema
-        # （三档 status；schema additionalProperties:false 连 mastery 键都拒）。
-        # 本地旧六档口径会单方面打回上游认可的合法值，这两条检查已删（2026-10-11），
-        # 上游门禁（build.run_curriculum_gate → sm-validate）才是权威判定。
+        # status / mastery 的合法性由 Lore 课程事实校验统一处理。
 
     for i, node in enumerate(nodes):
         if not isinstance(node, dict):
@@ -364,15 +346,11 @@ def create_subject(
     slug: str | None = None,
     goal: str = "",
     *,
-    curriculum: dict[str, Any] | None = None,
     research: course_research.CourseResearch | None = None,
+    facts: course_facts.CourseFacts,
 ) -> dict[str, Any] | None:
     resolved = slug or _generate_slug(name)
     target = subject_dir(resolved)
-    outline = curriculum if curriculum is not None else {"nodes": [], "edges": []}
-    problems = validate_curriculum(outline)
-    if problems:
-        raise ValueError(problems)
     with _data_lock:
         if target.exists():
             return None
@@ -386,7 +364,7 @@ def create_subject(
                 "created_at": date.today().isoformat(),
                 "status": "进行中",
             })
-            _write_yaml(pending / "curriculum.yaml", outline)
+            (pending / course_facts.FILE).write_bytes(course_facts.canonical(facts).encode())
             if research is not None:
                 (pending / course_research.CONTEXT_FILE).write_text(research.model_dump_json(), encoding="utf-8")
             _write_yaml(pending / "progress.yaml", _progress_payload({

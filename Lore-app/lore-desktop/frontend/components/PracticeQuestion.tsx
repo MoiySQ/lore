@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { BookOpenCheck, CheckCircle2, FlaskConical, LockKeyhole } from "lucide-react";
 import { usePracticeDraft } from "@/lib/usePracticeDraft";
+import { usePracticeHelp } from "@/lib/usePracticeHelp";
 import { api, ApiError } from "@/lib/api";
 import { friendlyError, type PracticeDraft, type PracticeResult, type PracticeQuestionData } from "@/lib/learning";
 import { Action, LearningError } from "./LearningUI";
-import Markdown from "./Markdown";
+import Markdown, { questionMarkdown } from "./Markdown";
 
 type Prediction = {kind: "prediction"; prediction: string; observation: string; comparison: string; locked: boolean};
 
@@ -40,6 +41,7 @@ export function PracticeQuestion({
   onComplete?: (operation: string, checked: number[]) => Promise<void>;
   completed?: boolean;
 }) {
+  const {markHelp, usedHelp} = usePracticeHelp(slug, nodeId, workspace, version, item.id);
   const {value, result, conflict, dirty, writingDraft, busy, status, error, saving, awaitingSubmission,
     change, save, pendingLock, lockPrediction, adoptRemote, overwriteRemote, setBusy, setError, setResult} = usePracticeDraft({
     slug, nodeId, workspace, version, question: item.id, remoteDraft, remoteResult, outdated,
@@ -116,9 +118,11 @@ export function PracticeQuestion({
     }}>
       <legend className="mb-4 flex items-center gap-2 text-sm font-semibold text-[var(--link)]">
         {prediction ? <FlaskConical size={17} aria-hidden="true"/> : <BookOpenCheck size={17} aria-hidden="true"/>}
-        第 {number} 题 · {item.kind}
+        第 {number} 题 · {item.kind}{item.tier && ` · ${item.tier}`}
       </legend>
-      <div className="mb-5 break-words border-b border-[var(--border)] pb-4"><Markdown content={item.q}/></div>
+      <div className="mb-5 break-words border-b border-[var(--border)] pb-4 [&_p]:whitespace-pre-wrap">
+        <Markdown content={questionMarkdown(item.q)}/>
+      </div>
       {choice ? <div className="grid gap-2">
         {item.opts?.map((option, i) => <label key={i} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-4 py-2 text-sm ${value === String(i) ? "border-brand bg-brand/5" : "border-[var(--border)]"}`}>
           <input type="radio" name={item.id} checked={value === String(i)} onChange={() => change(String(i))}/>
@@ -142,13 +146,21 @@ export function PracticeQuestion({
           <LockKeyhole size={16} aria-hidden="true"/>锁定预测
         </Action>}
       </div> : <label className="grid gap-2 text-sm font-medium">
-        {item.kind === "交付物" ? "提交记录" : `第 ${number} 题答案`}
+        {item.kind === "运行结果" ? "只粘贴程序运行结果，保留空格和大小写" : item.kind === "交付物" ? "提交记录" : `第 ${number} 题答案`}
         <textarea value={value} maxLength={20000} onChange={e => change(e.target.value)}
           className="min-h-36 w-full rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-base font-normal leading-7" rows={5}/>
       </label>}
     </fieldset>
+    {item.hint && <details className="mt-3 text-sm" onToggle={event => {if (event.currentTarget.open) markHelp();}}>
+      <summary className="cursor-pointer text-[var(--link)]">查看提示</summary>
+      <Markdown content={item.hint}/>
+    </details>}
+    {item.sample_code && <details className="mt-3 text-sm" onToggle={event => {if (event.currentTarget.open) markHelp();}}>
+      <summary className="cursor-pointer text-[var(--link)]">查看示例代码</summary>
+      <pre className="mt-2 overflow-auto rounded-lg bg-[var(--surface-subtle)] p-3"><code>{item.sample_code}</code></pre>
+    </details>}
     <div className="mt-3 flex flex-wrap gap-2" data-practice-command>
-      <Action busy={busy} disabled={(!complete && !awaitingSubmission) || !!conflict || outdated} onClick={() => void save(true)}>
+      <Action busy={busy} disabled={(!complete && !awaitingSubmission) || !!conflict || outdated} onClick={() => void save(true, undefined, undefined, usedHelp())}>
         {awaitingSubmission && !busy ? "重试提交" : "提交答案"}
       </Action>
       <Action tone="subtle" disabled={!dirty || busy || !!conflict || outdated || awaitingSubmission} onClick={() => void save(false)}>保存草稿</Action>
@@ -170,7 +182,9 @@ export function PracticeQuestion({
     {result && <div className="mt-3 space-y-2 rounded-lg bg-[var(--muted)] p-3 text-sm">
       <p className="whitespace-pre-wrap break-words">上次提交　{displayAnswer(result.answer)}</p>
       {review && "correct" in review && <div role="status">
-        <p>{review.correct ? "回答正确" : "再试一次"} · 正确答案　{item.opts?.[review.option]}</p>
+        {"expected_output" in review
+          ? review.correct ? <p>运行结果正确</p> : <><p>输出不一致，请对照预期结果</p><pre className="overflow-auto">{review.expected_output}</pre></>
+          : <p>{review.correct ? "回答正确" : "再试一次"} · 正确答案　{item.opts?.[review.option]}</p>}
         {review.explanation && <p className="mt-2">{review.explanation}</p>}
       </div>}
       {review && "kind" in review && <div className="space-y-3" aria-label="预测验证反馈">

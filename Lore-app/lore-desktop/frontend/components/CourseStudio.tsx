@@ -4,16 +4,18 @@ import { createContext, useContext, useRef, useState, type Dispatch, type ReactN
 import { api } from "@/lib/api";
 import { activeCourseJob as active, useCourseJobPolling } from "@/lib/useCourseJobPolling";
 import { useWorkspace } from "@/lib/workspace";
-import { friendlyError, prepareLesson, type CourseJob, type CourseJobCourse } from "@/lib/learning";
+import { friendlyError, prepareLesson, type CourseBrief, type CourseTurn, type CourseJob, type CourseJobCourse } from "@/lib/learning";
 import type { ActiveProvider } from "@/lib/types";
 import { useRuntime } from "./Runtime";
 
 type Job = Pick<CourseJob, "stage" | "error"> & Partial<Omit<CourseJob, "stage" | "error">>;
-type CourseDraft = {goal: string; level: string; webSearch: boolean; allLessons: boolean; model?: ActiveProvider};
+type CourseDraft = {goal: string; webSearch: boolean; allLessons: boolean; model?: ActiveProvider;
+  turns: CourseTurn[]; brief?: CourseBrief; answer: string; interviewError?: string};
 type Studio = {
   draft: CourseDraft; setDraft: Dispatch<SetStateAction<CourseDraft>>;
   job: Job | null; busy: boolean; reset: () => void;
   persistentJobs: boolean;
+  asking: boolean; ask: (model: ActiveProvider, answer?: string, initialGoal?: string) => Promise<void>;
   start: (model: ActiveProvider, resume?: CourseJobCourse) => Promise<void>;
   retry: (id?: string, model?: ActiveProvider) => Promise<void>;
   cancel: () => Promise<void>;
@@ -26,7 +28,8 @@ export function CourseStudio({children}: {children: ReactNode}) {
   const {activeWorkspace, refreshSubjects, refreshSessions} = useWorkspace();
   const {shared, capabilities} = useRuntime();
   const persistentJobs = capabilities?.courseJobs ?? shared;
-  const [draft, setDraft] = useState<CourseDraft>({goal: "", level: "自动判断", webSearch: true, allLessons: false});
+  const [draft, setDraft] = useState<CourseDraft>({goal: "", webSearch: true, allLessons: false, turns: [], answer: ""});
+  const [asking, setAsking] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
   const [networkError, setNetworkError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -51,14 +54,20 @@ export function CourseStudio({children}: {children: ReactNode}) {
       return;
     }
     if (result.ready && result.started) {
-      setJob(current => current?.id === result.id ? null : current);
+      // The service returns the job that was opened in the learning runtime.
+      // That job may have a different ID from the stale card currently shown
+      // in the studio, so the opened result is an acknowledgement to clear
+      // the whole task view. Polling guards revision changes before reaching
+      // this handler, which prevents an old response from hiding a new job.
+      setJob(null);
       return;
     }
     if (dismissed.current === result.id && !active(result.status)) return;
     if (active(result.status)) dismissed.current = undefined;
     if (previous?.id !== result.id || previous.status !== result.status || previous.stage !== result.stage ||
         previous.course?.target.slug !== result.course?.target.slug || previous.error !== result.error ||
-        previous.milestone !== result.milestone || previous.completed_lessons !== result.completed_lessons) {
+        previous.milestone !== result.milestone || previous.completed_lessons !== result.completed_lessons ||
+        JSON.stringify(previous.metrics) !== JSON.stringify(result.metrics)) {
       setJob(result);
       if ((result.ready && (!previous?.ready || previous.id !== result.id)) ||
           (result.completed_lessons && result.completed_lessons !== previous?.completed_lessons)) void refreshSubjects();
@@ -78,7 +87,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
       latest.current = null;
       receive(result);
       // Restart polling promptly after a local submission, even after a long idle period.
-      window.dispatchEvent(new Event("studymate-course-job"));
+      window.dispatchEvent(new Event("lore-course-job"));
     } catch (err) {
       if (!showError) throw err;
       setNetworkError(friendlyError(err));
@@ -94,19 +103,47 @@ export function CourseStudio({children}: {children: ReactNode}) {
     else if (job?.course) await start(undefined, job.course);
   }
 
+  async function ask(model: ActiveProvider, answer = draft.answer, initialGoal?: string) {
+    const goal = initialGoal ?? draft.goal.trim();
+    if (asking || busy || !goal || (draft.brief && !answer.trim())) return;
+    const turns = draft.brief ? [...draft.turns, {question: draft.brief.question, answer: answer.trim()}] : [];
+    setAsking(true);
+    setDraft(current => ({...current, goal, model, answer, interviewError: undefined}));
+    try {
+      // Keep a rolling summary as the canonical context once the server-side turn
+      // limit is reached. Sending only the newest answer would drop earlier
+      // constraints after a long correction chain.
+      const interviewGoal = draft.brief?.summary ?? goal;
+      // Once the brief is ready, its summary already contains all earlier
+      // answers. Send only the new supplement so the next summary does not
+      // duplicate the completed interview history.
+      const interviewTurns = draft.brief && !draft.brief.question
+        ? [{question: "", answer: answer.trim()}]
+        : turns.length > 12 ? turns.slice(-12) : turns;
+      const brief = await api.interviewCourse(interviewGoal, "自动判断", interviewTurns, model);
+      setDraft(current => ({...current, turns, brief, answer: ""}));
+    } catch (err) {
+      setDraft(current => ({...current, interviewError: friendlyError(err)}));
+    } finally {
+      setAsking(false);
+    }
+  }
+
   async function start(model?: ActiveProvider, resume?: CourseJobCourse) {
-    const {goal, level, webSearch, allLessons} = draft;
-    const input = goal.trim();
+    const {goal, webSearch, allLessons, brief} = draft;
+    const level = brief?.level ?? "自动判断";
+    const input = (brief?.summary ?? goal).trim();
     if (lock.current || (!resume && !input)) return;
     if (persistentJobs) {
-      const key = JSON.stringify([input, level, webSearch, allLessons, model]);
+      const key = JSON.stringify([input, level, webSearch, allLessons, model, brief?.contract]);
       if (request.current?.input !== key) {
         request.current = {id: crypto.randomUUID(), input: key};
       }
       const id = request.current.id;
       await submitRemote(async () => {
-        const result = await api.createCourseJob(id, input, level, webSearch, allLessons, model);
+        const result = await api.createCourseJob(id, input, level, webSearch, allLessons, model, "自动", brief?.contract);
         request.current = null;
+        setDraft(current => ({...current, goal: "", turns: [], brief: undefined, answer: ""}));
         return result;
       });
       return;
@@ -117,7 +154,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
     try {
       if (!course) {
         update(webSearch ? "搜索资料并规划课程路线" : "规划课程路线");
-        const {summary, curriculum} = await api.learn(goal.trim(), level, activeWorkspace, webSearch);
+        const {summary, curriculum} = await api.learn(input, level, activeWorkspace, webSearch, "自动", brief?.contract);
         const first = curriculum.nodes[0];
         course = {name: summary.name, lessons: curriculum.nodes.map(n => n.title),
           target: {slug: summary.slug, id: first.id, title: first.title, workspace: activeWorkspace}};
@@ -154,7 +191,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
     : networkError
     ? {...job, stage: job?.stage || "暂时无法开课", error: networkError}
     : pollUnavailable && job ? {...job, error: "暂时连不上学习服务，生成可能仍在进行。"} : job;
-  return <Context.Provider value={{job: visible, busy, reset, start, retry, cancel, prepare, draft, setDraft, persistentJobs}}>
+  return <Context.Provider value={{job: visible, busy, reset, start, retry, cancel, prepare, draft, setDraft, persistentJobs, ask, asking}}>
     {children}
   </Context.Provider>;
 }

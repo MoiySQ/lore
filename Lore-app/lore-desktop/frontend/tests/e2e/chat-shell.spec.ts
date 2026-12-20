@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { associateSubject, expandRightRail, sendChatMessage } from "./helpers";
 
 // 与 ChatView 中的常量保持一致
-const RIGHT_WIDTH_KEY = "studymate-chat-right-sidebar-width";
+const RIGHT_WIDTH_KEY = "lore-chat-right-sidebar-width";
 const RIGHT_HANDLE_NAME = "调整右侧边栏宽度";
 const RIGHT_DEFAULT_WIDTH = 256;
 const RIGHT_MIN_WIDTH = 200;
@@ -20,22 +20,21 @@ async function dragRightHandleBy(page: Page, dx: number): Promise<void> {
   await page.mouse.up();
 }
 
-test("chat shell: top bar keeps only the title plus a right-sidebar toggle", async ({ page }) => {
+test("chat shell: top bar groups conversation and sidebar controls", async ({ page }) => {
   await page.goto("/chat");
-  // 问候语由客户端 effect 写入，确认水合完成
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  // 等待兼容运行时就绪，确认水合完成
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   const topBar = page.getByTestId("chat-topbar");
   await expect(topBar.getByTestId("chat-title")).toHaveText("新的对话");
 
-  // 顶栏上的新对话按钮、科目/节点下拉、模型选择器都已移走
-  await expect(page.getByRole("button", { name: "+ 新对话" })).toHaveCount(0);
+  // 会话操作集中在顶栏，其余关联选项和模型选择器留在输入区
+  await expect(topBar.getByRole("button", { name: "新建会话" })).toBeVisible();
   await expect(topBar.getByTitle("关联科目", { exact: true })).toHaveCount(0);
   await expect(topBar.getByTitle("关联节点", { exact: true })).toHaveCount(0);
   await expect(topBar.getByTitle("切换当前使用的提供商 / 模型")).toHaveCount(0);
 
-  // 侧边栏里的「新对话」入口保留
-  await expect(page.getByTitle("新对话")).toBeVisible();
+  await expect(page.getByRole("navigation", {name: "主导航"}).getByRole("link", {name: "对话", exact: true})).toBeVisible();
 
   // 新对话态：输入区上方出现关联行（科目 + 工作区并排）
   const association = page.getByTestId("new-session-association");
@@ -46,7 +45,7 @@ test("chat shell: top bar keeps only the title plus a right-sidebar toggle", asy
 
 test("chat shell: right sidebar carries association controls and session meta", async ({ page }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   // 新对话默认折叠右侧边栏：先展开再做内容断言
   await expandRightRail(page);
@@ -83,7 +82,7 @@ test("chat shell: right sidebar carries association controls and session meta", 
 
 test("chat shell: right sidebar can be resized by dragging and persists the width", async ({ page }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   // 新对话默认折叠：展开后再验宽度
   await expandRightRail(page);
@@ -101,7 +100,7 @@ test("chat shell: right sidebar can be resized by dragging and persists the widt
 
   // 刷新后保留宽度（宽度全局持久化；折叠态只在已有会话上持久化，新对话刷新后回默认折叠）
   await page.reload();
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   await expandRightRail(page);
   await expect
     .poll(async () => Math.round((await sidebar.boundingBox())!.width))
@@ -116,11 +115,12 @@ test("chat shell: right sidebar can be resized by dragging and persists the widt
 
 test("chat shell: right sidebar reflects course association and session meta", async ({ page }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   const sidebar = page.getByTestId("chat-right-sidebar");
   await associateSubject(page, "computer-networks");
   await sendChatMessage(page, "元信息面板下的会话");
+  await expandRightRail(page);
 
   // 元信息随会话更新：消息数、创建时间、关联科目
   await expect(sidebar.getByTestId("session-message-count")).toHaveText("2 条");

@@ -103,7 +103,7 @@ export default function SyncSettingsPage() {
         setConflict(undefined);
         setSaved(current => current ? {...current, last_sync: result.last_sync} : current);
         setMessage(outcomes[result.result] + (result.backup ? ` 备份位置 ${result.backup}` : ""));
-        if (result.result === "downloaded") window.dispatchEvent(new Event("studymate-sync-applied"));
+        if (result.result === "downloaded") window.dispatchEvent(new Event("lore-sync-applied"));
       }
     });
   }
@@ -126,7 +126,7 @@ export default function SyncSettingsPage() {
     <form onSubmit={save} className="grid gap-4 rounded-xl border border-[var(--border)] p-4">
       <label className="text-sm">WebDAV 目录地址
         <input className={field} type="url" required value={url} onChange={e => setUrl(e.target.value)}
-          disabled={busy || !saved} placeholder="https://example.com/dav/studymate/" />
+          disabled={busy || !saved} placeholder="https://example.com/dav/lore/" />
       </label>
       <label className="text-sm">WebDAV 用户名
         <input className={field} autoComplete="off" value={username} onChange={e => setUsername(e.target.value)} disabled={busy || !saved}/>

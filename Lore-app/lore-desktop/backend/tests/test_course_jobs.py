@@ -1,133 +1,423 @@
 from __future__ import annotations
 
-import secrets
+import asyncio
+import json
+import sqlite3
+import threading
 import time
 from uuid import uuid4
 
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import course_jobs, learning_activity
+from app import course_compiler, course_facts, course_fixtures, course_jobs, course_planning, course_runtime
+from app import learning_activity
 from app.desktop_app import app
 from app.tools import ToolContext, _tool_check_numeric_example
 
 
-def register(client):
-    assert client.get("/api/runtime").is_success
-    return {}
+@pytest.fixture(autouse=True)
+def isolated_jobs(monkeypatch, tmp_path):
+    monkeypatch.setattr(course_jobs, "database_path", lambda: tmp_path / "jobs.sqlite3")
+    monkeypatch.setattr(course_runtime, "cache_path", lambda: tmp_path / "cache.sqlite3")
 
 
-def wait_for_job(client, status):
-    deadline = time.monotonic() + 12
+def wait_for_job(client, status, timeout=12):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         job = client.get("/api/course-jobs").json()
         if job and job["status"] == status:
             return job
+        if job and job["status"] in {"cancelled", "failed", "ready"}:
+            raise AssertionError(f"Expected {status}, got {job['status']}: {job['error']}")
         time.sleep(0.05)
     raise AssertionError(f"Expected {status}, last job was {job}")
 
 
-def legacy_retry_first_lesson_keeps_outline_and_account_isolation(monkeypatch):
-    monkeypatch.delenv("STUDYMATE_ORIGIN", raising=False)
-    real_produce = course_jobs.produce.run_produce
-    attempts = []
-
-    async def fail_once(base, slug, node_id, provider, emit):
-        attempts.append(slug)
-        if len(attempts) == 1:
-            await emit({"event": "error", "message": "Simulated upstream failure"})
-            return
-        await real_produce(base, slug, node_id, provider, emit)
-
-    monkeypatch.setattr(course_jobs.produce, "run_produce", fail_once)
-    with TestClient(app) as web:
-        credentials = register(web)
-        desktop, stranger = TestClient(app), TestClient(app)
-        assert desktop.post("/api/account/login", json=credentials).is_success
-        register(stranger)
-        key = str(uuid4())
-        url = "/api/course-jobs/" + key
-        intent = {"goal": "学会解释网络是如何通信的"}
-        assert web.put(url, json=intent).status_code == 202
-        assert desktop.put(url, json=intent).json()["id"] == key
-        assert stranger.get("/api/course-jobs").json() is None
-        assert stranger.post(url + "/retry").status_code == 404
-        failed = wait_for_job(desktop, "failed")
-        slug = failed["course"]["target"]["slug"]
-        assert desktop.post(url + "/retry").status_code == 202
-        assert desktop.post(url + "/retry").status_code == 202
-        ready = wait_for_job(web, "ready")
-        assert ready["course"]["target"]["slug"] == slug
-        assert attempts == [slug, slug]
-        assert len(desktop.get("/api/courses").json()) == 1
+def enqueue(client, goal="学习网络原理，共2课", **options):
+    path = f"/api/course-jobs/{uuid4()}"
+    result = client.put(path, json={"goal": goal, "web_search": False, **options})
+    assert result.status_code == 202, result.text
+    return path
 
 
-def test_failed_plan_preserves_upstream_reason_without_exposing_response(monkeypatch):
-    from app import course_planning
-    from app.llm import ProviderError
+def course_dir(slug):
+    return course_jobs.config.DATA_DIR / "local" / "workspace" / ".learning" / "subjects" / slug
 
-    async def reject(*args, **kwargs):
-        raise ProviderError("Private upstream response", status=429)
 
-    monkeypatch.setattr(course_planning.roles, "dispatch_role", reject)
+def test_initialize_adds_missing_columns_to_existing_jobs_database(monkeypatch, tmp_path):
+    current = tmp_path / "course-jobs.sqlite3"
+    monkeypatch.setattr(course_jobs, "database_path", lambda: current)
+    with sqlite3.connect(current) as db:
+        db.execute(
+            """CREATE TABLE course_jobs (
+                uid TEXT NOT NULL, id TEXT NOT NULL,
+                goal TEXT NOT NULL, level TEXT NOT NULL, created REAL NOT NULL,
+                status TEXT NOT NULL, stage TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (uid, id)
+            )"""
+        )
+        db.commit()
+
+    course_jobs.initialize()
+
+    with sqlite3.connect(current) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(course_jobs)")}
+    assert {"slug", "node_id", "model_ref", "retry_model_ref", "web_search",
+            "milestone", "all_lessons", "completed_lessons", "depth", "contract",
+            "metrics", "regenerate"} <= columns
+
+
+def test_course_job_status_transitions_have_explicit_boundaries():
+    assert course_jobs.validate_status_transition("queued", "running")
+    assert course_jobs.validate_status_transition("running", "cancelling")
+    assert course_jobs.validate_status_transition("failed", "queued")
+    assert course_jobs.validate_status_transition("cancelled", "queued")
+    assert not course_jobs.validate_status_transition("ready", "running")
+    assert not course_jobs.validate_status_transition("ready", "queued")
+    with pytest.raises(ValueError, match="非法课程任务状态转换"):
+        course_jobs.require_status_transition("ready", "running")
+
+
+def test_completed_lesson_prefix_stops_at_first_invalid_lesson():
+    nodes = [{"id": "lesson.001"}, {"id": "lesson.002"}, {"id": "lesson.003"}]
+
+    assert course_jobs.completed_lesson_prefix(
+        nodes, 3, lambda index, node: index != 2
+    ) == 1
+    assert course_jobs.completed_lesson_prefix(
+        nodes, 2, lambda index, node: True
+    ) == 2
+
+
+def test_distinct_course_domains_publish_and_grade_independently():
+    paths = []
     with TestClient(app) as client:
-        url = "/api/course-jobs/" + str(uuid4())
-        assert client.put(url, json={"goal": "理解整数除法"}).status_code == 202
-        assert wait_for_job(client, "failed")["error"] == "模型接口暂时限流。请稍后重试。"
+        for domain, scenario in course_fixtures.SCENARIOS.items():
+            enqueue(client, scenario["goal"], all_lessons=True)
+            ready = wait_for_job(client, "ready")
+            course = ready["course"]
+            slug = course["target"]["slug"]
+            facts = course_facts.load(course_dir(slug))
+            assert facts.domain.domain_id == domain
+            assert facts.contract.subject == scenario["subject"]
+            outlines = facts.outlines()
+            assert len(outlines) == 2
+            for index, (row, lesson) in enumerate(zip(outlines, scenario["lessons"]), 1):
+                title, _, sample, answer = lesson
+                assert row["title"] == title
+                assert course_compiler.verified(course_dir(slug), index, row["id"], facts, outlines=outlines)
+                path = f"/api/courses/{slug}/nodes/{row['id']}"
+                reading = client.get(path + "/reading").json()
+                assert scenario["examples"][index - 1] in reading["markdown"]
+                practice = client.get(path + "/practice-state").json()
+                assert [item["kind"] for item in practice["items"]][:3] == ["客观题", "运行结果", "客观题"]
+                assert bool(practice["checkpoint"]) == (index == 2)
+                item = practice["items"][1]
+                assert sample in item["q"]
+                assert "expected_output" not in item
+                result = client.put(path + "/practice-submission", json={
+                    "operation": str(uuid4()), "version": practice["version"], "question": item["id"],
+                    "value": answer, "expected_revision": practice["drafts"][item["id"]]["revision"],
+                })
+                assert result.is_success, result.text
+                assert result.json()["result"]["feedback"]["correct"]
+                paths.append((path, practice["version"], item["id"], answer))
+        for path, version, item, answer in paths:
+            state = client.get(path + "/practice-state").json()
+            assert state["version"] == version
+            assert state["results"][item]["answer"] == answer
 
 
-def test_empty_outline_retries_once_with_compact_prompt(monkeypatch):
-    from app import course_planning
-    from app.llm import EmptyModelResponse
-
-    actual_dispatch = course_planning.roles.dispatch_role
-    attempts = []
-
-    async def dispatch(provider, route, values, **kwargs):
-        attempts.append((values, kwargs["course_budget"]))
-        if len(attempts) == 1:
-            raise EmptyModelResponse("No text")
-        return await actual_dispatch(provider, route, values, **kwargs)
-
-    monkeypatch.setattr(course_planning.roles, "dispatch_role", dispatch)
+def test_interview_clarifies_without_creating_a_job():
     with TestClient(app) as client:
-        url = "/api/course-jobs/" + str(uuid4())
-        assert client.put(url, json={"goal": "理解整数除法", "web_search": False}).is_success
-        wait_for_job(client, "ready")
-    assert len(attempts) == 2 and all(use_budget for _, use_budget in attempts)
-    assert len(attempts[1][0]) < len(attempts[0][0])
-    assert "理解整数除法" in attempts[1][0]
+        url = "/api/course-jobs/interview"
+        question = client.post(url, json={"goal": "学 Python"}).json()
+        assert question["question"] and len(set(question["choices"])) >= 2
+        assert question["contract"] is None
+        for answer in (question["choices"][0], "独立交付可测试的日志工具"):
+            result = client.post(url, json={"goal": "学 Python", "level": "零基础",
+                "turns": [{"question": question["question"], "answer": answer}]}).json()
+            assert answer in result["summary"] and result["level"] == "零基础"
+            assert not result["question"] and not result["choices"]
+            assert result["contract"]["level"] == "零基础"
+        assert client.get("/api/course-jobs").json() is None
 
 
-def test_python_beginner_course_publishes_installation_as_first_lesson():
-    from app.course_planning import LearningIntent, learner_entry
+def test_interview_ends_repeated_question_and_rejects_empty_choices(monkeypatch):
+    async def repeat(*args, **kwargs):
+        return '{"summary":"学做报表","question":"要做什么？","choices":["图表"," 图表 "],"level":"自动判断"}'
 
-    assert learner_entry(LearningIntent(goal="使用 Python 整理文件", level="零基础"))[1]
-    assert not learner_entry(LearningIntent(goal="使用 Python 整理文件", level="有基础"))[1]
-    assert not learner_entry(LearningIntent(goal="已安装 Python，想学习编程", level="零基础"))[1]
-    assert learner_entry(LearningIntent(goal="我已经会 Python 基本语法，想学文件处理"))[1:] == (False, True)
-    assert learner_entry(LearningIntent(goal="我想从安装 Python 开始学习", level="有基础"))[1:] == (True, False)
+    monkeypatch.setattr(course_jobs.llm, "chat_once", repeat)
     with TestClient(app) as client:
-        path = "/api/course-jobs/" + str(uuid4())
-        assert client.put(path, json={"goal": "用 Python 整理文件", "level": "零基础", "web_search": False}).is_success
+        url = "/api/course-jobs/interview"
+        assert client.post(url, json={"goal": "学报表"}).status_code == 502
+        reply = client.post(url, json={"goal": "学报表", "turns": [
+            {"question": "要做什么？", "answer": "统计"}]}).json()
+        assert not reply["question"] and not reply["choices"] and reply["contract"]
+
+
+def test_confirmed_contract_is_saved_and_part_of_request_identity():
+    with TestClient(app) as client:
+        reply = client.post("/api/course-jobs/interview", json={"goal": "学习网络原理", "turns": [
+            {"question": "希望达成什么目标？", "answer": "诊断请求"}]}).json()
+        contract = dict(reply["contract"], environment="仅限离线浏览器", subject="自定义请求诊断", lessons=3)
+        path = enqueue(client, reply["summary"], contract=contract)
         ready = wait_for_job(client, "ready")
-        assert ready["level"] == "零基础" and ready["milestone"] == 4
-        assert ready["course"]["outline"][0]["title"] == "安装 Python 并运行首个脚本"
-        slug = ready["course"]["target"]["slug"]
-        assert any(course["slug"] == slug for course in client.get("/api/courses").json())
-        lesson = client.get(f"/api/courses/{slug}/lessons").json()["lessons"][0]
-        assert "python --version" in client.get(f"/api/courses/{slug}/files/{lesson['file']}").text
-        reading = client.get(f"/api/courses/{slug}/nodes/{lesson['node_id']}/reading")
-        assert reading.is_success
-        assert "python --version" in reading.json()["markdown"]
-        assert reading.json()["exercises"]
-        assert all(item["anchor"] != lesson["checkpoint_anchor"] for item in reading.json()["exercises"])
+        course = ready["course"]
+        assert course["name"] == contract["subject"]
+        assert course["contract"]["environment"] == contract["environment"]
+        assert ready["metrics"]["planning_requests"] == 1
+        assert ready["metrics"]["planning_strategy"] == "direct"
+        assert len(course["outline"]) == 3
+        assert course["capabilities"] and course["milestones"] and course["final_checks"] == [1]
+        assert course["outline"][1]["requires"] == course["outline"][0]["teaches"]
+        assert course["outline"][-1]["checkpoint"]["evidence"]
+        saved = course_facts.load(course_dir(course["target"]["slug"]))
+        assert saved.contract.model_dump() == course["contract"]
+        payload = {"goal": reply["summary"], "contract": contract, "web_search": False}
+        assert client.put(path, json=payload).json()["id"] == ready["id"]
+        contract["subject"] = "不同的交付"
+        assert client.put(path, json=payload).status_code == 409
+
+
+def test_contract_update_invalidates_only_the_affected_lesson():
+    with TestClient(app) as client:
+        enqueue(client, all_lessons=True)
+        job = wait_for_job(client, "ready")
+        slug = job["course"]["target"]["slug"]
+        path = f"/api/courses/{slug}"
+        design = client.get(path).json()["design"]
+        contract = {**design["contract"], "acceptance": ["使用另一组请求核对统计结果"]}
+        payload = {"revision": design["revision"], "contract": contract}
+        update = client.patch(path + "/design/contract", json=payload)
+        assert update.is_success, update.text
+        assert update.json()["invalidated"] == ["request.2"]
+        assert client.patch(path + "/design/contract", json=payload).status_code == 409
+        base = course_dir(slug)
+        assert course_compiler.verified(base, 1, "request.1")
+        assert not course_compiler.verified(base, 2, "request.2")
+        assert client.get(path).json()["design"]["contract"]["acceptance"] == contract["acceptance"]
+
+
+def test_project_depth_respects_explicit_budgets_but_not_sample_windows():
+    goal = "学 Python 开发离线日志工具箱"
+    assert course_planning.project_track(goal + "，每天1小时，统计最近7天")
+    assert course_planning.project_track("独立完成一个数据分析应用")
+    assert not course_planning.project_track(goal + "，只要6节课")
+    assert not course_planning.project_track(goal + "，3小时内完成")
+    assert not course_planning.project_track("理解 Python 字符串")
+
+
+def test_planning_depth_and_constraints():
+    from app.course_planning import LearningIntent, requested_count, route_depth
+    assert route_depth(LearningIntent(goal="用 Python 做一个离线日志工具箱，每天2节")) == "深入"
+    assert route_depth(LearningIntent(goal="开发一个应用，参考第3章")) == "项目"
+    assert route_depth(LearningIntent(goal="至少三十节")) == "深入"
+    assert course_planning._lesson_budget("每天学2节，最多6节") == (None, 6)
+    assert course_planning._lesson_budget("每周3到5节，至少八节") == (8, None)
+    assert route_depth(LearningIntent(goal="做一个工具箱，支持命令行、异常处理和测试")) == "深入"
+    assert route_depth(LearningIntent(goal="制作网站", depth="精简")) == "精简"
+    assert route_depth(LearningIntent(goal="只学六节", depth="深入")) == "按需"
+    assert requested_count("用三十二节掌握数据处理") == 32
+    assert requested_count("30～60节") == 45
+    assert requested_count("每天1小时，统计最近7天，最多12节") is None
+    assert requested_count("导入第3章的练习") is None
+    assert requested_count("第一课从基础开始") is None
+    assert requested_count("总共 1 课") == 1
+
+
+@pytest.mark.parametrize(("role", "sibling"), [("discipline", "teaching"), ("example", "explain")])
+def test_failed_proposal_keeps_valid_siblings_for_retry(monkeypatch, role, sibling):
+    original = course_fixtures.fixture
+    calls = []
+    failing = True
+
+    def record(kind, data):
+        calls.append(kind)
+        if kind == role and failing:
+            return {}
+        return original(kind, data)
+
+    monkeypatch.setattr(course_fixtures, "fixture", record)
+    with TestClient(app) as client:
+        path = enqueue(client, goal="学习网络原理，共6课")
+        failed = wait_for_job(client, "failed")
+        assert failed["metrics"]["schema_failures"] == 2
+        assert calls.count(role) == 2 and calls.count(sibling) == 1
+        assert (failed["course"] is None) == (role == "discipline")
+        base = course_dir(course_jobs.slug_for(failed["id"]))
+        if role == "discipline":
+            assert not base.exists()
+        else:
+            assert not (base / course_compiler.manifest_path(failed["course"]["target"]["id"])).exists()
+        failing = False
+        assert client.post(path + "/retry").status_code == 202
+        ready = wait_for_job(client, "ready")
+        assert ready["metrics"]["resumes"] == 1 and ready["metrics"]["hits"] >= 2
+        assert ready["metrics"]["requests"] == len(calls)
+        assert calls.count(role) == 3 and calls.count(sibling) == 1
+        assert calls.count("contract") == 1 and calls.count("plan") == 1
+
+
+def test_sibling_proposals_start_concurrently(monkeypatch):
+    original = course_runtime.Run.call
+    groups = ({"project", "discipline", "teaching"}, {"explain", "example"})
+    started = set()
+    barriers = [asyncio.Event() for _ in groups]
+
+    async def rendezvous(self, provider, role, *args, **kwargs):
+        started.add(role)
+        for group, barrier in zip(groups, barriers):
+            if role in group:
+                if group <= started:
+                    barrier.set()
+                await asyncio.wait_for(barrier.wait(), 2)
+        return await original(self, provider, role, *args, **kwargs)
+
+    monkeypatch.setattr(course_runtime.Run, "call", rendezvous)
+    with TestClient(app) as client:
+        enqueue(client, goal="学习网络原理，共6课")
+        assert wait_for_job(client, "ready")["metrics"]["planning_requests"] == 5
+        assert all(barrier.is_set() for barrier in barriers)
+
+
+def test_done_without_manifest_never_marks_ready(monkeypatch):
+    async def incomplete(base, slug, node_id, provider, emit, *, regenerate=False):
+        await emit({"event": "done"})
+
+    monkeypatch.setattr(course_jobs.course_pipeline, "design", incomplete)
+    with TestClient(app) as client:
+        enqueue(client)
+        failed = wait_for_job(client, "failed")
+        assert "发布清单" in failed["error"]
+        assert failed["course"] and failed["completed_lessons"] == 0
+
+
+def test_desktop_submits_regeneration_through_course_jobs():
+    with TestClient(app) as client:
+        enqueue(client)
+        first = wait_for_job(client, "ready")
+        target = first["course"]["target"]
+        path = f"/api/course-jobs/{uuid4()}"
+        result = client.put(path, json={"slug": target["slug"], "node_id": target["id"], "regenerate": True})
+        assert result.status_code == 202, result.text
+        regenerated = wait_for_job(client, "ready")
+        assert regenerated["id"] != first["id"]
+        # The optimized lesson path uses one combined semantic review instead
+        # of a separate activity review, so a fresh lesson needs four calls.
+        assert regenerated["metrics"]["requests"] >= 4
+        assert client.get("/api/drafts").status_code == 404
+        assert client.get("/api/tickets").status_code == 404
+        assert client.post(f"/api/courses/{target['slug']}/nodes/{target['id']}/produce").status_code == 404
+
+
+def test_full_course_resumes_failed_lesson_switches_model_and_verifies_previous_lessons(monkeypatch):
+    monkeypatch.setattr(course_jobs, "job_provider", lambda ref: {"model": ref.model})
+    original = course_jobs.course_pipeline.design
+    calls = []
+
+    async def prepare(base, slug, node_id, provider, emit, *, regenerate=False):
+        calls.append((node_id, provider["model"]))
+        if len(calls) == 2:
+            raise HTTPException(502, "模型请求失败")
+        await original(base, slug, node_id, provider, emit, regenerate=regenerate)
+
+    monkeypatch.setattr(course_jobs.course_pipeline, "design", prepare)
+    model = {"provider_id": "fixture", "model": "first", "reasoning_variant": None}
+    second_model = dict(model, model="second")
+    with TestClient(app) as client:
+        path = enqueue(client, all_lessons=True, model=model)
+        failed = wait_for_job(client, "failed")
+        assert failed["all_lessons"] and failed["completed_lessons"] == 1
+        slug = failed["course"]["target"]["slug"]
+        nodes = client.get(f"/api/courses/{slug}").json()["graph"]["nodes"]
+        assert [node["published"] for node in nodes] == [True, False]
+        first, second = [node["id"] for node in nodes]
+        assert client.post(path + "/retry", json={"model": second_model}).status_code == 202
+        ready = wait_for_job(client, "ready")
+        assert ready["completed_lessons"] == 2 and ready["model"] == second_model
+        assert ready["course"]["target"]["slug"] == slug
+        assert calls == [(first, "first"), (second, "first"), (second, "second")]
+        nodes = client.get(f"/api/courses/{slug}").json()["graph"]["nodes"]
+        assert all(node["published"] for node in nodes)
+        page = course_dir(slug) / course_compiler.paths(1, first)[0]
+        page.write_text("损坏的正文", encoding="utf-8")
+        assert client.get(path).json()["status"] == "failed"
+        assert client.post(path + "/retry").status_code == 202
+        assert wait_for_job(client, "ready")["completed_lessons"] == 2
+        assert calls[3:] == [(first, "second")]
+        assert course_compiler.verified(course_dir(slug), 1, first)
+
+
+def test_full_course_prepares_every_uncompleted_lesson(monkeypatch):
+    original = course_jobs.course_pipeline.design
+    calls = []
+
+    async def prepare(base, slug, node_id, provider, emit, *, regenerate=False):
+        calls.append(node_id)
+        return await original(base, slug, node_id, provider, emit, regenerate=regenerate)
+
+    monkeypatch.setattr(course_jobs.course_pipeline, "design", prepare)
+    with TestClient(app) as client:
+        enqueue(client, goal="学习网络原理，共2课", all_lessons=True)
+        ready = wait_for_job(client, "ready")
+        expected = [node["id"] for node in ready["course"]["outline"]]
+
+    assert calls == expected
+    assert ready["completed_lessons"] == len(expected)
+
+
+def test_optimized_lesson_chain_combines_semantic_review(monkeypatch):
+    seen = []
+    original = course_runtime.Run.call
+
+    async def record(self, provider, role, *args, **kwargs):
+        seen.append(role)
+        return await original(self, provider, role, *args, **kwargs)
+
+    monkeypatch.setattr(course_runtime.Run, "call", record)
+    with TestClient(app) as client:
+        enqueue(client, goal="学习网络原理，共2课", all_lessons=True)
+        ready = wait_for_job(client, "ready")
+
+    assert ready["metrics"]["requests"] == 10
+    assert ready["metrics"]["planning_requests"] == 2
+    assert seen.count("review") == 2
+    assert seen.count("activities") == 2
+    assert seen.count("explain") == 2
+    assert seen.count("example") == 2
+
+
+def test_single_lesson_inherits_model_and_history_reuses_snapshot(monkeypatch):
+    model = {"provider_id": "fixture", "model": "learning-model", "reasoning_variant": None}
+    with TestClient(app) as client:
+        enqueue(client, model=model)
+        ready = wait_for_job(client, "ready")
+        course = ready["course"]
+        slug = course["target"]["slug"]
+        second = course["outline"][1]["id"]
+        assert client.put(f"/api/course-jobs/{uuid4()}", json={"slug": slug, "node_id": second}).is_success
+        lesson = wait_for_job(client, "ready")
+        assert lesson["model"] == model and lesson["kind"] == "lesson"
+        assert lesson["course"]["target"]["id"] == second
+        original = course_jobs.job_snapshot
+        calls = []
+
+        def observe(*args, **kwargs):
+            calls.append(args[0])
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(course_jobs, "job_snapshot", observe)
+        history = client.get(f"/api/course-jobs/history/{slug}").json()
+        assert calls == [slug]
+        assert [job["id"] for job in history] == [lesson["id"], ready["id"]]
+        assert history[-1]["course"]["target"] == course["target"]
 
 
 def test_system_info_is_available_to_chat_and_saved_for_lesson_generation(monkeypatch, tmp_path):
-    import asyncio
-    import json
-
-    from app import course_planning, course_research, device_context, tools
+    from app import course_research, device_context, tools
 
     monkeypatch.setattr(device_context.platform, "system", lambda: "Windows")
     monkeypatch.setattr(device_context.platform, "machine", lambda: "ARM64")
@@ -135,68 +425,45 @@ def test_system_info_is_available_to_chat_and_saved_for_lesson_generation(monkey
     expected = {"system": "Windows", "architecture": "arm64"}
     assert json.loads(result["content"]) == expected
     assert "get_system_info" in tools.CHAT_TOOLS
-
-    dispatch = course_planning.roles.dispatch_role
+    original = course_fixtures.fixture
     prompts = []
 
-    async def capture(provider, route, values, **kwargs):
-        if route == "generate":
-            prompts.append(values)
-        return await dispatch(provider, route, values, **kwargs)
+    def capture(role, data):
+        if role == "contract":
+            prompts.append(data["device"])
+        return original(role, data)
 
-    monkeypatch.setattr(course_planning.roles, "dispatch_role", capture)
+    monkeypatch.setattr(course_fixtures, "fixture", capture)
     with TestClient(app) as client:
-        url = "/api/course-jobs/" + str(uuid4())
-        assert client.put(url, json={"goal": "学习网络基础", "web_search": False}).is_success
-        ready = wait_for_job(client, "ready")
-        slug = ready["course"]["target"]["slug"]
+        enqueue(client)
+        slug = wait_for_job(client, "ready")["course"]["target"]["slug"]
         research = client.get(f"/api/courses/{slug}").json()["research"]
         assert research["device"] == expected
-        assert '"system": "Windows"' in prompts[0] and "远程环境优先" in prompts[0]
+        assert "Windows" in prompts[0] and "远程环境优先" in prompts[0]
         saved = course_research.CourseResearch.model_validate(research)
         assert '"architecture": "arm64"' in saved.prompt_text(include_sources=False)
 
 
-def test_course_for_learner_with_experience_starts_with_a_diagnostic_and_application():
+def test_project_course_and_assisted_answers_inform_next_lesson():
     with TestClient(app) as client:
-        path = "/api/course-jobs/" + str(uuid4())
-        assert client.put(path, json={"goal": "用开发者工具排查网络请求", "level": "有基础",
-                                      "web_search": False}).is_success
-        ready = wait_for_job(client, "ready")
-        assert ready["level"] == "有基础"
-        assert ready["course"]["outline"][0]["title"] == "用网络面板定位请求"
-        slug = ready["course"]["target"]["slug"]
-        lesson = client.get(f"/api/courses/{slug}/lessons").json()["lessons"][0]
-        assert "## 起点自测" in client.get(f"/api/courses/{slug}/files/{lesson['file']}").text
-
-
-def test_incomplete_practical_delivery_retries_with_missing_paths(monkeypatch):
-    import asyncio
-
-    from app import llm, produce
-
-    calls = []
-    required = produce.required_artifacts("produce_quiz", 1, "demo.intro", "实操")
-
-    async def complete_delivery(_provider, _route, values, **_kwargs):
-        calls.append(values)
-        paths = required if len(calls) > 1 else required[:1]
-        return {"files": [{"path": path, "content": "示例"} for path in paths]}
-
-    async def emit(_event):
-        pass
-
-    monkeypatch.setattr(llm, "is_fixture_mode", lambda: False)
-    monkeypatch.setattr(llm, "supports_tools", lambda _provider: False)
-    monkeypatch.setattr(produce.roles, "dispatch_role", complete_delivery)
-    result = asyncio.run(produce.dispatch(
-        {}, "produce_quiz", "按要求出题", lambda _: {}, emit,
-        index=1, node_id="demo.intro", kind="实操",
-    ))
-    assert len(calls) == 2
-    assert "缺少必需的非空文件" in calls[1]
-    assert required[1] in calls[1]
-    assert {item["path"] for item in result["files"]} == set(required)
+        enqueue(client, "开发一个离线日志应用")
+        course = wait_for_job(client, "ready")["course"]
+        assert len(course["outline"]) == 12
+        slug = course["target"]["slug"]
+        url = f"/api/courses/{slug}/nodes/{course['target']['id']}"
+        page = client.get(url + "/reading").json()
+        for i, value in enumerate(["0", "2"]):
+            result = client.put(url + "/inline-submission", json={
+                "version": page["practice_version"], "expected_revision": 0, "operation": str(uuid4()),
+                "question": page["exercises"][i]["id"], "assisted": bool(i), "value": value})
+            assert result.json()["feedback"]["correct"]
+            assert result.json()["signal"]["mode"] == "apply"
+        assert result.json()["signal"]["independent"] == 1
+        second = course["outline"][1]["id"]
+        assert client.put(f"/api/course-jobs/{uuid4()}", json={"slug": slug, "node_id": second}).is_success
+        signal = wait_for_job(client, "ready")["metrics"]["signal"]
+        assert signal["independent"] == 1 and signal["mode"] == "apply"
+        assert "answer" not in signal
 
 
 def test_guided_course_requires_checkpoint_evidence_through_final_lesson():
@@ -213,18 +480,19 @@ def test_guided_course_requires_checkpoint_evidence_through_final_lesson():
         operation = str(uuid4())
         attempt = client.put(path + "/practice-submission", json={
             "operation": operation, "version": state["version"], "question": item["id"],
-            "value": "我先比较客户端与服务端的记录，再根据是否收到请求决定排查顺序。",
+            "value": "共一条 GET，方法列中仅第二行符合。",
             "expected_revision": state["drafts"][item["id"]]["revision"],
         })
         assert attempt.is_success
-        assert attempt.json()["result"]["reference"]["answer"]
+        reference = attempt.json()["result"]["reference"]
+        assert reference["answer"]
         evidence = {"status": "已学完", "checkpoint_operation": operation, "checkpoint_criteria": [0]}
         assert client.put(path + "/progress", json=evidence).status_code == 422
-        evidence["checkpoint_criteria"].append(1)
+        evidence["checkpoint_criteria"] = list(range(len(reference["criteria"].splitlines())))
         assert client.put(path + "/progress", json=evidence).json()["node"]["status"] == "已学完"
 
     with TestClient(app) as client:
-        assert client.put(f"/api/course-jobs/{uuid4()}", json={"goal": "定位网络故障"}).status_code == 202
+        enqueue(client)
         ready = wait_for_job(client, "ready")
         slug = ready["course"]["target"]["slug"]
         complete(client, slug, ready["course"]["target"]["id"])
@@ -239,54 +507,40 @@ def test_guided_course_requires_checkpoint_evidence_through_final_lesson():
         assert all(node["status"] == "已学完" for node in course["graph"]["nodes"])
 
 
-def test_full_course_resumes_the_failed_lesson_with_the_new_model(monkeypatch):
-    monkeypatch.setattr(course_jobs, "is_fixture_mode", lambda: False)
-    monkeypatch.setattr(course_jobs.config, "get_session_provider", lambda active: {
-        "model": active["model"], "api_key": "fixture-key",
-    })
-    real_plan = course_jobs.plan_learning_course
-    real_produce = course_jobs.produce.run_produce
-    outline_models = []
-    lesson_models = []
-
-    async def plan(intent, **options):
-        outline_models.append(options["provider"]["model"])
-        return await real_plan(intent, **options)
-
-    async def prepare(base, slug, node_id, provider, emit, **options):
-        lesson_models.append((node_id, provider["model"]))
-        if len(lesson_models) == 2:
-            await emit({"event": "error", "code": "role_empty"})
-            return
-        await real_produce(base, slug, node_id, provider, emit, **options)
-
-    monkeypatch.setattr(course_jobs, "plan_learning_course", plan)
-    monkeypatch.setattr(course_jobs.produce, "run_produce", prepare)
-    path = f"/api/course-jobs/{uuid4()}"
-    first_model = {"provider_id": "fixture", "model": "first"}
-    second_model = {"provider_id": "fixture", "model": "second"}
-    intent = {"goal": "解释网络通信过程", "web_search": False, "all_lessons": True, "model": first_model}
+def test_output_submission_preserves_spaces_and_handles_windows_line_endings(monkeypatch):
+    item = {"kind": "开放题", "id": "输出#0", "anchor": "输出", "q": "打印两行",
+            "expected_output": " A\nB", "sample_code": "print(' A\\nB')", "why": "首行有空格"}
+    monkeypatch.setattr(learning_activity, "question_for", lambda *args: item)
+    public = learning_activity._public_question(item)
+    assert public["kind"] == "运行结果" and "expected_output" not in public
     with TestClient(app) as client:
-        assert client.put(path, json=intent).status_code == 202
-        failed = wait_for_job(client, "failed")
-        assert failed["all_lessons"] and failed["completed_lessons"] == 1
-        slug = failed["course"]["target"]["slug"]
-        nodes = client.get(f"/api/courses/{slug}").json()["graph"]["nodes"]
-        assert [node["published"] for node in nodes] == [True, False]
-        assert client.post(path + "/retry", json={"model": second_model}).status_code == 202
-        ready = wait_for_job(client, "ready")
-        assert ready["completed_lessons"] == 2
-        assert ready["model"]["model"] == "second"
-        assert ready["course"]["target"]["slug"] == slug
-        assert client.put(path, json=intent).json()["id"] == ready["id"]
-        nodes = client.get(f"/api/courses/{slug}").json()["graph"]["nodes"]
-        assert [node["published"] for node in nodes] == [True, True]
-        assert outline_models == ["first"]
-        assert lesson_models == [(nodes[0]["id"], "first"), (nodes[1]["id"], "first"), (nodes[1]["id"], "second")]
+        url = f"/api/courses/test-{uuid4().hex}/nodes/intro/practice-submission"
+        for rev, answer in enumerate(("A\nB", " A\r\nB\r\n")):
+            payload = {"question": item["id"], "version": "a"*64, "operation": str(uuid4()),
+                       "expected_revision": rev, "value": answer}
+            result = client.put(url, json=payload).json()["result"]
+            assert result["answer"] == answer
+            assert result["feedback"]["correct"] == bool(rev)
+            assert client.put(url, json=payload).json()["result"] == result
 
 
-def test_restart_resumes_running_job_and_finalizes_cancellation(monkeypatch, tmp_path):
-    monkeypatch.setattr(course_jobs.config, "DATA_DIR", tmp_path)
+def test_single_choice_label_works_in_both_practice_views(monkeypatch):
+    item = {"kind": "单选题", "id": "判断#0", "anchor": "判断", "q": "哪项为真？",
+            "opts": ["甲", "乙"], "ans": 1, "tier": "快速自测"}
+    version = "a" * 64
+    monkeypatch.setattr(learning_activity, "bank", lambda *args: (version, {item["id"]: item}))
+    public = learning_activity._public_question(item)
+    assert public["kind"] == "客观题" and public["opts"] == item["opts"] and "ans" not in public
+    with TestClient(app) as client:
+        url = f"/api/courses/test-{uuid4().hex}/nodes/intro/"
+        payload = {"question": item["id"], "version": version, "expected_revision": 0, "value": "1"}
+        inline = client.put(url + "inline-submission", json={**payload, "operation": str(uuid4())}).json()
+        assert inline["feedback"]["correct"] and inline["signal"]["independent"] == 1
+        card = client.put(url + "practice-submission", json={**payload, "operation": str(uuid4())}).json()
+        assert card["result"]["feedback"]["correct"]
+
+
+def test_restart_resumes_running_job_and_finalizes_cancellation():
     course_jobs.initialize()
     with course_jobs.database() as db:
         db.executemany(
@@ -304,9 +558,6 @@ def test_restart_resumes_running_job_and_finalizes_cancellation(monkeypatch, tmp
 
 
 def test_numeric_example_tool():
-    import asyncio
-    import json
-
     async def check(**args):
         return await _tool_check_numeric_example(args, ToolContext())
 
@@ -318,105 +569,10 @@ def test_numeric_example_tool():
     ))["content"])["matches"]
     assert asyncio.run(check(operation="divide", left="2", right="0", expected="1"))["is_error"]
 
-def legacy_account_clients_handoff_lesson_and_practice(monkeypatch):
-    with TestClient(app) as service:
-        browser = TestClient(app)
-        credentials = register(browser)
-        desktop = TestClient(app)
-        assert desktop.post("/api/account/login", json=credentials).is_success
-
-        def enqueue(client, payload):
-            response = client.put(f"/api/course-jobs/{uuid4()}", json=payload)
-            assert response.status_code == 202, response.text
-            return response.json()["id"]
-
-        first_job = enqueue(browser, {"goal": "学会解释网络是如何通信的"})
-        browser.close()
-        ready = wait_for_job(desktop, "ready")
-        assert ready["id"] == first_job
-        slug = ready["course"]["target"]["slug"]
-        nodes = desktop.get(f"/api/courses/{slug}").json()["graph"]["nodes"]
-        first, second = (node["id"] for node in nodes[:2])
-        assert desktop.get(f"/api/courses/{slug}/lessons").json()["lessons"][0]["availability"]["state"] == "ready"
-
-        browser = TestClient(app)
-        assert browser.post("/api/account/login", json=credentials).is_success
-        next_job = enqueue(browser, {"slug": slug, "node_id": second})
-        browser.close()
-        ready = wait_for_job(desktop, "ready")
-        assert ready["id"] == next_job
-        assert ready["course"]["target"]["id"] == second
-        assert len(desktop.get(f"/api/course-jobs/history/{slug}").json()) == 2
-
-        assert desktop.post(f"/api/courses/{slug}/nodes/{second}/start-learning").is_success
-        assert desktop.put(f"/api/courses/{slug}/nodes/{second}/reading-position").is_success
-        assert desktop.get("/api/home/today").json()["lesson"]["id"] == second
-        assert desktop.get(f"/api/courses/{slug}").json()["recommendation"]["target"]["id"] == second
-        assert desktop.put(f"/api/courses/{slug}/nodes/{second}/progress", json={"status": "已学完"}).is_success
-
-        browser = TestClient(app)
-        assert browser.post("/api/account/login", json=credentials).is_success
-        path = f"/api/courses/{slug}/nodes/{first}"
-        state = browser.get(path + "/practice-state").json()
-        choice = next(item for item in state["items"] if item.get("opts"))
-        assert "ans" not in choice and "why" not in choice
-        fields = {"question": choice["id"], "version": state["version"], "expected_revision": 0, "value": "0"}
-        draft = browser.put(path + "/practice-draft", json=fields).json()
-        assert draft == {"conflict": False, "revision": 1, "value": "0"}
-        resume = {"question": choice["id"], "version": state["version"]}
-        today = desktop.get("/api/home/today").json()["recommendation"]
-        assert today["target"]["id"] == first
-        assert today["practice"] == resume
-        assert desktop.get(f"/api/courses/{slug}").json()["recommendation"] == today
-        assert "practice" not in desktop.get(f"/api/courses/{slug}", params={"current": second}).json()["recommendation"]
-        with monkeypatch.context() as edited:
-            bank = learning_activity.bank
-
-            def updated_bank(course, node):
-                version, items = bank(course, node)
-                return ("f" * 64 if (course, node) == (slug, first) else version), items
-
-            edited.setattr(learning_activity, "bank", updated_bank)
-            assert "practice" not in desktop.get("/api/home/today").json()["recommendation"]
-            history = desktop.get(path + "/practice-state").json()["history"]
-            assert {"kind": "draft", "question": choice["id"], "value": "0"} in history
-        conflict = desktop.put(path + "/practice-draft", json={**fields, "value": "1"}).json()
-        assert conflict == {"conflict": True, "revision": 1, "value": "0"}
-        answer = {**fields, "expected_revision": 1, "operation": str(uuid4())}
-        submitted = desktop.put(path + "/practice-submission", json=answer).json()
-        assert isinstance(submitted["result"]["feedback"]["correct"], bool)
-        assert desktop.put(path + "/practice-submission", json=answer).json() == submitted
-        assert browser.get(path + "/practice-state").json()["results"][choice["id"]] == submitted["result"]
-        assert "practice" not in browser.get("/api/home/today").json()["recommendation"]
-
-        stranger = TestClient(app)
-        register(stranger)
-        assert stranger.get(path + "/practice-state").status_code == 404
-
-
-def test_recommendation_skips_completed_lessons_and_returns_to_earlier_gap(new_subject, cs):
-    slug, base = new_subject
-    nodes = [{"id": name, "title": name, "kind": "概念", "prerequisites": [], "objective": name}
-             for name in ("first", "second", "third")]
-    cs.save_curriculum(slug, {"nodes": nodes, "edges": []})
-    cs.save_progress(slug, {"nodes": {"second": {"status": "学习中"}, "third": {"status": "已学完"}}})
-    from app.learning_overview import recommend
-    assert recommend(slug)["target"]["id"] == "second"
-    follow = recommend(slug, "second")
-    assert follow["target"]["id"] == "first"
-    assert follow["action"] == "catch_up"
-    from app.produce import lesson_availability, lesson_rel
-    content = base / lesson_rel(1, "first", "md")
-    content.parent.mkdir(exist_ok=True)
-    content.write_text("Lesson", encoding="utf-8")
-    assert lesson_availability(base, 1, "first", "概念") == {
-        "state": "missing", "missing": [lesson_rel(1, "first", "quiz.json")]
-    }
 
 def test_queued_job_can_be_cancelled_and_conflicting_target_is_rejected(monkeypatch):
     monkeypatch.setattr(course_jobs, "claim", lambda: None)
     with TestClient(app) as client:
-        register(client)
         key = str(uuid4())
         path = f"/api/course-jobs/{key}"
         payload = {"goal": "理解指针"}
@@ -426,76 +582,6 @@ def test_queued_job_can_be_cancelled_and_conflicting_target_is_rejected(monkeypa
         assert client.post(path + "/cancel").json()["status"] == "cancelled"
         assert client.get(path).json()["status"] == "cancelled"
         assert client.put(f"/api/course-jobs/{uuid4()}", json={"goal": "理解递归"}).status_code == 202
-
-
-def test_retry_reuses_completed_content_stage(monkeypatch, tmp_path):
-    monkeypatch.setattr(course_jobs, "database_path", lambda: tmp_path / "isolated-jobs.sqlite3")
-    routes = []
-    dispatch = course_jobs.produce.dispatch
-    fail_quiz = True
-
-    async def fail_first_quiz(provider, route, *args, **kwargs):
-        nonlocal fail_quiz
-        routes.append(route)
-        if route == "produce_quiz" and fail_quiz:
-            fail_quiz = False
-            return None
-        return await dispatch(provider, route, *args, **kwargs)
-
-    monkeypatch.setattr(course_jobs.produce, "dispatch", fail_first_quiz)
-    job_id = str(uuid4())
-    url = f"/api/course-jobs/{job_id}"
-    with TestClient(app) as client:
-        assert client.put(url, json={"goal": "学会拆解网络通信过程"}).status_code == 202
-        failed = wait_for_job(client, "failed")
-        assert failed["id"] == job_id
-        slug = failed["course"]["target"]["slug"]
-        assert all(course["slug"] != slug for course in client.get("/api/courses").json())
-        assert client.get(f"/api/courses/{slug}/lessons").json() == {"lessons": []}
-        assert not client.get(f"/api/courses/{slug}").json()["graph"]["nodes"][0]["published"]
-        assert client.post(url + "/retry").status_code == 202
-        ready = wait_for_job(client, "ready")
-        assert ready["id"] == job_id
-        assert client.get(f"/api/courses/{slug}").json()["graph"]["nodes"][0]["published"]
-        assert routes.count("produce_content") == 1
-        assert routes.count("produce_quiz") == 2
-
-
-def test_history_reuses_course_snapshot_and_keeps_first_lesson(monkeypatch, tmp_path):
-    from app import config
-    from app.scope import account_id
-
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    course_jobs.initialize()
-    job_id = uuid4()
-    slug = course_jobs.slug_for(str(job_id))
-    calls = []
-    for name, value in [
-        ("get_subject", {"name": "Fixture"}),
-        ("get_curriculum", {"nodes": [{"id": "lesson", "title": "Lesson"}]}),
-        ("get_progress", {"nodes": {}}),
-    ]:
-        def record(target, name=name, value=value):
-            calls.append((name, target))
-            return value
-        monkeypatch.setattr(course_jobs.cs, name, record)
-    token = account_id.set("local")
-    try:
-        with course_jobs.database() as db:
-            for index in range(15):
-                original = index == 0
-                db.execute(
-                    """INSERT INTO course_jobs(uid,id,goal,level,slug,node_id,created,status,stage)
-                    VALUES ('local',?,'fixture','',?,?,?,'ready','done')""",
-                    (str(job_id if original else uuid4()), None if original else slug,
-                     None if original else "lesson", index),
-                )
-        jobs = course_jobs.history(slug)
-        assert len(jobs) == 15
-        assert jobs[-1]["id"] == str(job_id)
-        assert calls == [(name, slug) for name in ("get_subject", "get_curriculum", "get_progress")]
-    finally:
-        account_id.reset(token)
 
 
 def test_home_overview_reads_positions_and_each_progress_once(monkeypatch, tmp_path):
@@ -510,13 +596,17 @@ def test_home_overview_reads_positions_and_each_progress_once(monkeypatch, tmp_p
         "nodes": [{"id": "lesson", "status": "未开始", "title": "Lesson", "kind": "概念"}],
     })
     counts = {}
+
     def progress(slug):
         counts[slug] = counts.get(slug, 0) + 1
         return {"nodes": {}}
+
     positions_reads = []
+
     def positions():
         positions_reads.append(True)
         return {}
+
     monkeypatch.setattr(store, "get_progress", progress)
     monkeypatch.setattr(learning_activity, "positions", positions)
     monkeypatch.setattr(learning_activity, "pending_practice", lambda _, **kwargs: {})
@@ -527,31 +617,21 @@ def test_home_overview_reads_positions_and_each_progress_once(monkeypatch, tmp_p
     assert counts == {f"course-{i}": 1 for i in range(10)}
 
 
-def test_running_course_job_releases_worker_on_cancel(monkeypatch, tmp_path):
-    import asyncio
-    import threading
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(course_jobs, "config", SimpleNamespace(DATA_DIR=tmp_path))
-    monkeypatch.setattr(course_jobs, "require_provider", lambda: {})
+def test_running_course_job_releases_worker_on_cancel(monkeypatch):
     entered = threading.Event()
     interrupted = threading.Event()
 
     async def plan(intent, **_options):
         entered.set()
         try:
-            await asyncio.sleep(60)
+            await asyncio.Event().wait()
         finally:
             interrupted.set()
 
     monkeypatch.setattr(course_jobs, "plan_learning_course", plan)
     with TestClient(app) as client:
-        path = "/api/course-jobs/" + str(uuid4())
-        assert client.put(path, json={"goal": "取消正在等待模型的任务", "web_search": False}).status_code == 202
+        path = enqueue(client)
         assert entered.wait(3)
         assert client.post(path + "/cancel").is_success
         assert interrupted.wait(3)
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline and client.get(path).json()["status"] != "cancelled":
-            time.sleep(0.02)
-        assert client.get(path).json()["status"] == "cancelled"
+        assert wait_for_job(client, "cancelled", timeout=3)["id"] == path.rsplit("/", 1)[1]

@@ -51,7 +51,7 @@ class AuditLog:
 
 
 _current: contextvars.ContextVar[AuditLog | None] = contextvars.ContextVar(
-    "studymate_audit", default=None
+    "lore_audit", default=None
 )
 
 

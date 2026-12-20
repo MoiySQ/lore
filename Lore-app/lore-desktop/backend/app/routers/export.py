@@ -1,4 +1,4 @@
-"""M3 静态工作区导出：按引擎模式分派（动作在 app/exporter.py，这里只留 HTTP 面）。"""
+"""Lore 静态工作区导出 HTTP 面。"""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -33,8 +33,7 @@ def _export_or_502(slug: str, *, force: bool) -> dict:
 def export_course(slug: str, workspace: str | None = None) -> dict:
     """强制重导到 data/exports/<slug>；可选 `?workspace=` 指定源工作区。
 
-    pages：python 时代语义是「生成的科目主页数」；node 导出产物是一份阅读端 SPA，
-    这里返回它包含的科目数，让「共 N 个页面」的文案两边都成立。
+    pages 表示本次生成的课程页数量，供界面显示导出进度。
     """
     with _scope(workspace):
         require_subject(slug)

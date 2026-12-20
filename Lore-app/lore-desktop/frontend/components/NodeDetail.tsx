@@ -37,9 +37,36 @@ interface NodeDetailProps {
   workspace: string | null;
   nodeTitles: Record<string, string>;
   courseView: "outline" | "graph";
+  onProgress?: (node: GraphNode) => void;
 }
 
-export function NodeDetail({ slug, node, workspace, nodeTitles, courseView }: NodeDetailProps) {
+export function NodeDetail({ slug, node, workspace, nodeTitles, courseView, onProgress }: NodeDetailProps) {
+  const [notes, setNotes] = useState(node.notes ?? "");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setNotes(node.notes ?? "");
+    setSaved(false);
+    setError("");
+  }, [node.id, node.notes]);
+
+  async function saveProgress(payload: {status?: NodeStatus; notes?: string}) {
+    setSaving(true);
+    setSaved(false);
+    setError("");
+    try {
+      const result = await api.updateNodeProgress(slug, node.id, payload, workspace);
+      onProgress?.(result.node);
+      setNotes(result.node.notes ?? "");
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "进度保存失败。");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   const target = {slug, id: node.id, title: node.title, workspace, courseView};
   return (
@@ -62,6 +89,47 @@ export function NodeDetail({ slug, node, workspace, nodeTitles, courseView }: No
           </span>
         </div>
         <LessonAction key={JSON.stringify([workspace,slug,node.id])} target={target} showLinks={false}/>
+
+        <section className="mb-4 rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
+          <div className="mb-2 text-xs font-medium opacity-50">学习进度</div>
+          <div data-testid="node-next-statuses" className="flex flex-wrap gap-2">
+            {node.next_statuses.map(status => (
+              <button
+                key={status}
+                type="button"
+                disabled={saving}
+                className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-50"
+                style={{ borderColor: "var(--border)" }}
+                onClick={() => void saveProgress({status})}
+              >
+                {status}
+              </button>
+            ))}
+            {!node.next_statuses.length && <span className="text-xs opacity-60">当前状态已是最新</span>}
+          </div>
+          <label className="mt-3 block text-xs font-medium opacity-50" htmlFor="node-progress-notes">学习笔记</label>
+          <textarea
+            id="node-progress-notes"
+            className="mt-1 min-h-20 w-full resize-y rounded-lg border bg-transparent px-2.5 py-2 text-sm leading-5"
+            style={{ borderColor: "var(--border)" }}
+            placeholder="记录你的理解、卡点…"
+            value={notes}
+            disabled={saving}
+            onChange={event => { setNotes(event.target.value); setSaved(false); }}
+          />
+          <div className="mt-2 flex min-h-7 items-center gap-2">
+            <button
+              type="button"
+              disabled={saving || notes === (node.notes ?? "")}
+              className="rounded-lg bg-brand px-3 py-1.5 text-xs font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => void saveProgress({notes})}
+            >
+              {saving ? "保存中…" : "保存进度"}
+            </button>
+            {saved && <span role="status" className="text-xs text-emerald-600">已保存</span>}
+            {error && <span role="alert" className="min-w-0 break-words text-xs text-danger">{error}</span>}
+          </div>
+        </section>
 
         {node.objective && <Section label="目标"><p className="text-sm leading-relaxed">{node.objective}</p></Section>}
         {node.problem && <Section label="要解决的问题"><p className="text-sm leading-relaxed">{node.problem}</p></Section>}

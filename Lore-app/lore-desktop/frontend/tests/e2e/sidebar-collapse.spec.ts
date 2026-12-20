@@ -12,7 +12,7 @@ test("left sidebar collapses to a 60px rail and keeps the state across reloads",
   page,
 }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   await expect
     .poll(async () => Math.round((await leftSidebar(page).boundingBox())!.width))
     .toBe(LEFT_DEFAULT_WIDTH);
@@ -24,7 +24,7 @@ test("left sidebar collapses to a 60px rail and keeps the state across reloads",
 
   // 折叠态持久化：刷新后仍是 60px 图标轨
   await page.reload();
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
   await expect
     .poll(async () => Math.round((await leftSidebar(page).boundingBox())!.width))
     .toBe(LEFT_COLLAPSED_WIDTH);
@@ -38,7 +38,7 @@ test("left sidebar collapses to a 60px rail and keeps the state across reloads",
 
 test("the chat title can be renamed inline from the top bar", async ({ page }) => {
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   await sendChatMessage(page, "重命名前的会话");
   await expect(page.getByTestId("chat-title")).toHaveText("重命名前的会话");

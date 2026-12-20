@@ -14,7 +14,6 @@ import type { CourseDetail, GraphNode, NodeStatus } from "@/lib/types";
 // 滚轮缩放灵敏度：cytoscape 默认 1，也就是最灵敏。早前用的 0.2 太钝（一步几乎不动），
 // 现回到最灵敏档；若后续觉得偏猛再往下调。
 // （自定义该值时 cytoscape 会打印一条 console warn，属预期行为，不要去消除）
-const WHEEL_SENSITIVITY = 1;
 
 const STATUS_FILL: Record<NodeStatus, string> = {
   未开始: "#9aa5a1",
@@ -49,7 +48,7 @@ function buildStyles(): cytoscape.StylesheetJson {
       selector: "node",
       style: {
         shape: "round-rectangle",
-        width: "label",
+        width: 90,
         padding: "10px",
         height: 30,
         "background-color": STATUS_FILL["未开始"],
@@ -57,6 +56,7 @@ function buildStyles(): cytoscape.StylesheetJson {
         label: "data(label)",
         "font-size": 11,
         "text-wrap": "wrap",
+        "text-overflow-wrap": "anywhere",
         "text-max-width": "90",
         "text-valign": "center",
         "text-halign": "center",
@@ -180,7 +180,7 @@ export function SubjectGraphPanel({
   refreshKey = 0,
   detail,
   layout = "segmented",
-  splitStorageKey = "studymate-subject-graph-split",
+  splitStorageKey = "lore-subject-graph-split",
 }: SubjectGraphPanelProps): JSX.Element {
   const [fetched, setCourse] = useState<CourseDetail | null>(null);
   const course = detail === undefined ? fetched : detail;
@@ -261,7 +261,6 @@ export function SubjectGraphPanel({
     if (!graphContainer) return;
     const cy = cytoscape({
       container: graphContainer, style: buildStyles(), layout: { name: "preset" },
-      wheelSensitivity: WHEEL_SENSITIVITY,
     });
     cyRef.current = cy;
     topology.current = "";
@@ -324,11 +323,16 @@ export function SubjectGraphPanel({
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
-    const nextTopology = JSON.stringify(elements.map(({data}) => [data.id, data.source, data.target]));
+    const nextTopology = JSON.stringify(elements.map(({data}) => [data.id, data.source, data.target, data.label]));
     if (topology.current !== nextTopology) {
       topology.current = nextTopology;
       cy.json({elements});
       if (elements.length) {
+        // Size each node from the actual wrapped label before laying out its edges.
+        cy.nodes().forEach(node => {
+          const label = node.boundingBox({includeNodes: false, includeEdges: false, includeOverlays: false});
+          node.style({width: Math.max(40, label.w), height: Math.max(30, label.h)});
+        });
         cy.layout({name: "breadthfirst", directed: true, fit: false, padding: 24, spacingFactor: 1.15}).run();
       }
     } else {

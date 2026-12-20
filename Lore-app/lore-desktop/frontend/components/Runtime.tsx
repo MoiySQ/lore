@@ -23,7 +23,7 @@ export function RuntimeGate({children}: {children: ReactNode}) {
       if (!response.ok) throw Error("无法连接本机学习服务。");
       const data = await response.json();
       if (controller.signal.aborted) return;
-      document.documentElement.dataset.account = "shared";
+      document.documentElement.dataset.account = data.shared ? "shared" : "local";
       setRuntime(data);
       setError("");
     }).catch(err => {if (!controller.signal.aborted) setError(err.message);});
@@ -33,14 +33,10 @@ export function RuntimeGate({children}: {children: ReactNode}) {
   const capabilities = {courseJobs: current.shared, practice: current.shared, sync: current.desktop === true};
   return <RuntimeContext.Provider value={{...current, capabilities, dismissAISetup}}>
     {children}
-    {error && <aside role="alert" className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl border bg-[var(--surface-card)] p-3 text-sm shadow-lg">
+    {error && <aside role="alert" className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl border bg-[var(--surface-card)] p-3 text-sm shadow-lg">
       <span>{error}</span>
-      <button type="button" className="shrink-0 text-[var(--link)] underline"
+      <button type="button" className="pointer-events-auto shrink-0 text-[var(--link)] underline"
         onClick={() => {setError(""); setRetry(value => value + 1);}}>重新连接</button>
     </aside>}
   </RuntimeContext.Provider>;
-}
-
-export function RuntimeFooter({collapsed}: {collapsed: boolean}) {
-  return collapsed ? null : <p className="mt-3 border-t border-[var(--border)] pt-3 text-center text-xs opacity-60">本机学习空间</p>;
 }

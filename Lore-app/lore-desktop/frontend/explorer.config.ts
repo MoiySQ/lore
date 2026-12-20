@@ -10,8 +10,8 @@ const FRONTEND_PORT = 3810;
 // 正在跑的 dev（默认 .next）或 E2E（.next-e2e）共用构建目录而冲突。
 const FRONTEND_DIST_DIR = ".next-explorer";
 
-// 与 playwright.config.ts 同一套口径：工作区经配置文件发现（STUDYMATE_CONFIG 指到 e2e-data），
-// 不用 STUDYMATE_WORKSPACE 注入（env 优先级最高，会架空 PUT /api/workspace）。
+// 与 playwright.config.ts 同一套口径：工作区经配置文件发现（LORE_CONFIG 指到 e2e-data），
+// 不用 LORE_WORKSPACE 注入（env 优先级最高，会架空 PUT /api/workspace）。
 // 配置文件在 config 加载时就写好——Playwright 的 webServer 早于 globalSetup 启动。
 ensureWorkspaceConfig();
 
@@ -36,9 +36,9 @@ export default defineConfig({
       command: `${BACKEND_PYTHON} -m uvicorn app.main:app --port 8290`,
       cwd: "../backend",
       env: {
-        STUDYMATE_E2E_FIXTURE: "1",
-        STUDYMATE_CONFIG: E2E_CONFIG_PATH,
-        STUDYMATE_DATA_DIR: E2E_DATA_DIR,
+        LORE_E2E_FIXTURE: "1",
+        LORE_CONFIG: E2E_CONFIG_PATH,
+        LORE_DATA_DIR: E2E_DATA_DIR,
       },
       url: `http://127.0.0.1:${BACKEND_PORT}/api/health`,
       // 不复用：共享端口上出现别的（如开发者自己的）dev:e2e 时，必须启动失败，
@@ -50,7 +50,7 @@ export default defineConfig({
       command: "npm run dev:e2e",
       env: {
         BACKEND_PORT: String(BACKEND_PORT),
-        STUDYMATE_NEXT_DIST: FRONTEND_DIST_DIR,
+        LORE_NEXT_DIST: FRONTEND_DIST_DIR,
       },
       url: `http://localhost:${FRONTEND_PORT}`,
       reuseExistingServer: false,

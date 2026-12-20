@@ -2,13 +2,16 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultUrlTransform } from "react-markdown";
+import type { Parent, Root, RootContent } from "mdast";
 import Link from "next/link";
 import { ArrowUpRight, CheckCircle2, ClipboardList, Lightbulb, TriangleAlert } from "lucide-react";
-import type { LessonReading } from "@/lib/types";
+import type { LessonReading, LessonSignal } from "@/lib/types";
+import { api } from "@/lib/api";
+import { usePracticeHelp } from "@/lib/usePracticeHelp";
 import { openCourseSource } from "@/lib/learning";
 import { Action } from "./LearningUI";
 import { LessonFlow } from "./LessonFlow";
-import Markdown from "./Markdown";
+import Markdown, { questionMarkdown } from "./Markdown";
 
 type Block = {kind: "markdown"; text: string} | {kind: "directive"; name: string; label: string; text: string};
 
@@ -73,18 +76,100 @@ function lessonSections(source: string) {
   return sections;
 }
 
-function InlineQuestion({item, renderMarkdown}: {
+function sectionLinks(titles: string[]) {
+  const targets = new Map<string, string>();
+  titles.forEach((title, index) => {
+    if (!title) return;
+    const id = `#lesson-section-${index}`;
+    for (const key of new Set([title.trim(), title.trim().replace(/\s+/g, "-")])) {
+      targets.set(key, targets.has(key) ? "" : id);
+    }
+  });
+  function resolve(fragment: string) {
+    try {
+      const key = decodeURIComponent(fragment.slice(1));
+      const index = /^lesson-section-(\d+)$/.exec(key)?.[1];
+      return index && titles[Number(index)] ? fragment : targets.get(key) ?? "";
+    } catch { return ""; }
+  }
+  // Only transform prose. Leave code, links, heading labels and ambiguous quotes intact.
+  function visit(parent: Parent) {
+    parent.children = parent.children.flatMap((child): RootContent[] => {
+      if (child.type !== "text") {
+        if ("children" in child && !["link", "linkReference", "heading"].includes(child.type)) visit(child);
+        return [child];
+      }
+      const nodes: RootContent[] = [];
+      let cursor = 0;
+      for (const match of child.value.matchAll(/“([^”\n]+)”|「([^」\n]+)」/g)) {
+        const title = match[1] ?? match[2];
+        const url = targets.get(title);
+        if (!url) continue;
+        nodes.push({type: "text", value: child.value.slice(cursor, match.index + 1)},
+          {type: "link", url, children: [{type: "text", value: title}]});
+        cursor = match.index + match[0].length - 1;
+      }
+      return nodes.length ? [...nodes, {type: "text", value: child.value.slice(cursor)}] : [child];
+    });
+  }
+  return {resolve, plugin: () => (tree: Root) => visit(tree)};
+}
+
+function jumpTo(id: string) {
+  const target = document.getElementById(id.slice(1));
+  target?.scrollIntoView({block: "start"});
+  target?.focus({preventScroll: true});
+}
+
+function output(value: string) {
+  return value.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+}
+
+type SaveAnswer = (question: string, value: string, assisted: boolean, operation: string) => Promise<void>;
+
+type ReaderTarget = {slug: string; node: string; workspace?: string | null};
+
+function InlineQuestion({item, renderMarkdown, save, target, version, onSelfCheck}: {
   item: LessonReading["exercises"][number]; renderMarkdown: (text: string) => ReactNode;
+  save?: SaveAnswer; target?: ReaderTarget; version?: string; onSelfCheck: () => void;
 }) {
   const name = useId();
   const [selected, setSelected] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [notes, setNotes] = useState("");
+  const {markHelp, usedHelp} = usePracticeHelp(target?.slug ?? "", target?.node ?? "", target?.workspace, version, item.id);
+  const [sending, setSending] = useState(false);
+  const [retry, setRetry] = useState<{value: string; operation: string; assisted: boolean}>();
   const {opts, ans} = item;
   const choice = !!opts?.length && Number.isInteger(ans) && ans! >= 0 && ans! < opts.length;
-  return <fieldset className="lesson-question min-w-0 space-y-3 rounded-xl border bg-[var(--surface-subtle)] px-4 pb-4">
+  const expected = typeof item.expected_output === "string" && item.expected_output.trim() ? item.expected_output : "";
+  const references = [item.answer, item.criteria, item.预测, item.比对, item.交付物, item.证据, item.why]
+    .filter((value): value is string => typeof value === "string" && !!value.trim());
+  async function confirm() {
+    if (sending) return;
+    setConfirmed(true);
+    if (!choice && !expected) return onSelfCheck();
+    if (!save) return;
+    const value = choice ? selected : notes;
+    const attempt = retry?.value === value ? retry : {value, operation: crypto.randomUUID(), assisted: usedHelp()};
+    setSending(true);
+    try {
+      await save(item.id, value, attempt.assisted, attempt.operation);
+      setRetry(undefined);
+    } catch {
+      setRetry(attempt);
+      markHelp();
+    } finally {
+      setSending(false);
+    }
+  }
+  return <fieldset disabled={sending} className="lesson-question min-w-0 space-y-3 rounded-xl border bg-[var(--surface-subtle)] px-4 pb-4">
     <legend className="px-2 text-xs font-semibold text-[var(--link)]">随堂自测</legend>
-    {renderMarkdown(item.q)}
+    <div className="[&_p]:whitespace-pre-wrap">{renderMarkdown(questionMarkdown(item.q))}</div>
+    {item.hint && <details onToggle={event => {if (event.currentTarget.open) markHelp();}}>
+      <summary className="cursor-pointer text-sm text-[var(--link)]">查看提示</summary>
+      {renderMarkdown(item.hint)}
+    </details>}
     {choice && opts ? <>
       {opts.length > 4 ? <select aria-label="选择答案" value={selected}
         className="w-full rounded-lg border bg-[var(--surface-subtle)] p-2 text-sm"
@@ -94,31 +179,69 @@ function InlineQuestion({item, renderMarkdown}: {
       </select> : opts.map((opt, index) => <label key={index} className={`lesson-option ${selected === String(index) ? "lesson-option-selected" : ""}`}>
         <input className="mt-1 accent-brand" type="radio" name={name} checked={selected === String(index)}
           onChange={() => {setSelected(String(index)); setConfirmed(false);}}/>
-        <span className="min-w-0 break-words">{opt}</span>
+        <span className="min-w-0 whitespace-pre-wrap break-words">{opt}</span>
       </label>)}
-      <Action tone={selected === "" ? "subtle" : "primary"} className="min-h-9 px-3 py-1.5" disabled={selected === ""} onClick={() => setConfirmed(true)}>确认选项</Action>
+      <Action tone={selected === "" ? "subtle" : "primary"} className="min-h-9 px-3 py-1.5" disabled={selected === "" || (confirmed && !!save && !retry)} onClick={() => void confirm()}>确认选项</Action>
       {confirmed && <div role="status" className="rounded-lg bg-[var(--surface-subtle)] p-3 text-sm">
         <p className="font-medium">{Number(selected) === ans ? "回答正确" : `回答错误。正确答案是 ${opts[ans!]}`}</p>
         {item.why && renderMarkdown(item.why)}
       </div>}
     </> : <>
-      <textarea aria-label="记录自己的想法" value={notes} maxLength={20000} rows={3}
+      {expected && <p className="text-sm text-secondary">在本机编写并运行代码，只粘贴输出。保留空格和大小写。</p>}
+      <textarea aria-label={expected ? "运行结果" : "记录自己的想法"} value={notes} maxLength={20000} rows={3}
         className="w-full rounded-lg border bg-[var(--surface-subtle)] p-2 text-sm"
-        onChange={event => setNotes(event.target.value)}/>
-      {item.answer && <details><summary className="cursor-pointer text-sm">查看参考答案</summary>
-        {renderMarkdown(item.answer)}{item.criteria && renderMarkdown(item.criteria)}
+        onChange={event => {setNotes(event.target.value); setConfirmed(false);}}/>
+      <Action disabled={!notes.trim() || (confirmed && !!save && !retry)} onClick={() => void confirm()}>提交答案</Action>
+      {confirmed && <div role="status" className="space-y-2 text-sm">
+        {expected ? <>
+          <p className="font-medium">{output(notes) === output(expected) ? "运行结果正确" : "输出不一致，请对照预期结果"}</p>
+          {output(notes) !== output(expected) && <pre className="overflow-auto">{expected}</pre>}
+          {item.why && renderMarkdown(item.why)}
+        </> : <>
+          <p className="font-medium">{references.length ? "请对照参考答案与要点自查" : "本题没有参考答案，请结合课文自查。"}</p>
+          {references.map((line, i) => <div key={i}>{renderMarkdown(line)}</div>)}
+        </>}
+      </div>}
+      {typeof item.sample_code === "string" && item.sample_code && <details onToggle={event => {if (event.currentTarget.open) markHelp();}}>
+        <summary className="cursor-pointer text-sm text-[var(--link)]">查看示例代码</summary>
+        <pre className="overflow-auto"><code>{item.sample_code}</code></pre>
       </details>}
     </>}
+    {retry && confirmed && <p role="alert" className="text-sm">已在本页核对，学习记录未同步。
+      <button type="button" className="text-[var(--link)]" onClick={() => void confirm()}>重试保存</button></p>}
   </fieldset>;
 }
 
-export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
+export function LessonReader({reading, fileUrl, checkpoint, checkpointHref, target}: {
   reading: LessonReading; fileUrl: string; checkpoint?: string | null; checkpointHref: string;
+  target?: ReaderTarget;
 }) {
   const sections = useMemo(() => lessonSections(reading.markdown), [reading.markdown]);
+  const links = useMemo(() => sectionLinks(sections.map(section => section.title)), [sections]);
   const dialog = useRef<HTMLDialogElement>(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [preview, setPreview] = useState<{url: string; text?: string; error?: boolean}>();
+  const [signal, setSignal] = useState(reading.signal);
+  const [selfCheck, setSelfCheck] = useState("");
+  const group = reading.exercises.filter(item => item.tier);
+  const layered = group.length === 3 && group.every((q, i) =>
+    q.anchor === group[0].anchor && q.tier === ["快速自测", "独立实操", "进阶挑战"][i]);
+  const pending = group.find(item => signal?.weak.includes(item.id)) ??
+    group.find(item => !signal?.attempts[item.id] && item.id !== selfCheck);
+  const suggested = pending ?? group[2];
+  const [active, setActive] = useState(suggested?.id ?? "");
+  const advice = !pending ? (selfCheck ? "三层练习已尝试，实操请对照标准自查。" : "三层练习都已答对，试着换一组输入再练一次。")
+    : signal?.mode === "review" ? "还有错题，回看讲解后再试一次。"
+    : signal?.mode === "challenge" ? "已有两题首次独立答对，可以挑战新条件。"
+    : signal?.mode === "apply" ? "换一组输入，试着独立完成。"
+    : "熟悉这部分？可以直接练习。";
+  const version = reading.practice_version;
+  const save: SaveAnswer | undefined = version && target ? async (question, value, assisted, operation) => {
+    const response = await api.submitInline(target.slug, target.node,
+      {question, version, expected_revision: 0, value, assisted, operation}, target.workspace);
+    const count = (s?: LessonSignal) => Object.values(s?.attempts ?? {}).reduce((sum, item) => sum + item.tries, 0);
+    setSignal(current => count(response.signal) >= count(current) ? response.signal : current);
+  } : undefined;
 
   useEffect(() => {
     if (!previewUrl) return;
@@ -136,6 +259,7 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
 
   function urlTransform(value: string, key: string, sourceUrl = fileUrl) {
     const safe = defaultUrlTransform(value);
+    if (safe.startsWith("#") && sourceUrl === fileUrl) return links.resolve(safe);
     if (!safe || safe.startsWith("#")) return safe;
     if (safe.includes("\\") || safe.startsWith("/") || safe.startsWith("?")) return "";
     if (/^https?:\/\//i.test(safe)) return key === "src" ? "" : URL.parse(safe)?.href ?? "";
@@ -148,9 +272,13 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
   }
 
   function markdown(text: string, sourceUrl = fileUrl) {
-    return <Markdown content={text} urlTransform={(value, key) => urlTransform(value, key, sourceUrl)} components={{
+    return <Markdown content={text} remarkPlugins={sourceUrl === fileUrl ? [links.plugin] : []}
+      urlTransform={(value, key) => urlTransform(value, key, sourceUrl)} components={{
       a: ({href, children}) => href ? <a href={href} onClick={event => {
-        if (/^https?:\/\//i.test(href)) {
+        if (href.startsWith("#") && sourceUrl === fileUrl) {
+          event.preventDefault();
+          jumpTo(href);
+        } else if (/^https?:\/\//i.test(href)) {
           event.preventDefault();
           openCourseSource(new URL(href));
         } else if (href.startsWith("/") && /\.md(?:[?#]|$)/i.test(href)) {
@@ -163,18 +291,28 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
   }
 
   return <article aria-label="课件正文" className="lesson-document">
-    {sections.length > 4 && <details className="lesson-contents">
+    {!!(reading.concepts?.length || reading.prerequisites?.length || reading.task) && <div className="mb-4 rounded-xl border p-3 text-sm leading-6">
+      {!!reading.concepts?.length && <p><strong>本课能力</strong> · {reading.concepts.join("、")}</p>}
+      {!!reading.prerequisites?.length && <p><strong>前置课时</strong> · {reading.prerequisites.join("、")}</p>}
+      {reading.task && <p><strong>学习任务</strong> · {reading.task}</p>}
+    </div>}
+    {sections.length > 1 && <details className="lesson-contents">
       <summary>本课目录</summary>
       <nav aria-label="本课目录">
         {sections.map((section, index) => section.title && <a key={index} href={`#lesson-section-${index}`}
           onClick={event => {
             event.preventDefault();
-            const section = document.getElementById(`lesson-section-${index}`);
-            section?.scrollIntoView({block: "start"});
-            section?.focus({preventScroll: true});
+            jumpTo(`#lesson-section-${index}`);
           }}>{section.title}</a>)}
       </nav>
     </details>}
+    {layered && <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-secondary">{advice}</span>
+      <button type="button" className="font-medium text-[var(--link)]" onClick={() => {
+        setActive(suggested.id);
+        jumpTo("#lesson-exercises");
+      }}>{!pending ? "回顾练习" : signal?.mode === "review" ? "重练错题" : `直达${suggested.tier}`} ↓</button>
+    </div>}
     {sections.map((section, index) => {
       if (!section.title && !section.blocks.length) return null;
       return <section id={`lesson-section-${index}`} data-section={String(index)} key={index} tabIndex={-1} className="lesson-section">
@@ -185,11 +323,36 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref}: {
           const anchor = /锚点[：:]\s*(.+)$/.exec(block.label)?.[1].trim();
           if (!anchor) return null;
           if (anchor === checkpoint) return <p key={n} data-practice-anchor={anchor}>
-            <Link href={checkpointHref} className="lesson-assessment"><ClipboardList size={18} aria-hidden="true"/>打开验收答题卡<ArrowUpRight size={15} aria-hidden="true"/></Link>
+            <Link href={checkpointHref} className="lesson-assessment"><ClipboardList size={18} aria-hidden="true"/>开始验收<ArrowUpRight size={15} aria-hidden="true"/></Link>
           </p>;
           const questions = reading.exercises.filter(item => item.anchor === anchor && item.q);
-          return questions.length ? <div key={n} data-practice-anchor={anchor} className="grid gap-3">
-            {questions.map(item => <InlineQuestion key={item.id} item={item} renderMarkdown={markdown}/>)}
+          const tiers = layered && questions.length === 3 && anchor === group[0].anchor;
+          const selected = active || group[0]?.id;
+          let explanation = index;
+          while (explanation > 0 && !sections[explanation].blocks.slice(0, explanation === index ? n : undefined)
+            .some(b => b.kind === "markdown" || b.name === "code")) explanation--;
+          if (!sections[explanation].blocks.length) explanation = index;
+          return questions.length ? <div key={n} data-practice-anchor={anchor} className="grid min-w-0 gap-3"
+            id={tiers ? "lesson-exercises" : undefined} tabIndex={tiers ? -1 : undefined}>
+            {tiers && <div className="flex flex-wrap gap-2" role="group" aria-label="练习层次">
+              {questions.map(item => {
+                const attempt = signal?.attempts[item.id];
+                return <button key={item.id} type="button" aria-pressed={selected === item.id} onClick={() => setActive(item.id)}
+                  className="rounded-lg border px-3 py-2 text-sm aria-pressed:border-brand aria-pressed:bg-brand/10 aria-pressed:text-[var(--link)]">
+                  {item.tier}{attempt && <span className="ml-1 text-xs">{attempt.correct ? "已答对" : "待订正"}</span>}
+                </button>;
+              })}
+            </div>}
+            {questions.map(item => <div key={item.id} hidden={tiers && selected !== item.id}>
+              <InlineQuestion item={item} renderMarkdown={markdown} save={save} target={target} version={version}
+                onSelfCheck={() => setSelfCheck(item.id)}/>
+            </div>)}
+            {tiers && <div className="flex flex-wrap items-center gap-3 text-sm">
+              <span aria-live="polite" className="text-secondary">{advice}</span>
+              {pending && selected !== suggested.id && <button type="button" className="text-[var(--link)]"
+                onClick={() => setActive(suggested.id)}>去做{suggested.tier}</button>}
+              <button type="button" className="ml-auto text-[var(--link)]" onClick={() => jumpTo(`#lesson-section-${explanation}`)}>回看讲解 ↑</button>
+            </div>}
           </div> : null;
         }
         if (block.name === "flow") return <LessonFlow key={n} source={block.text}/>;

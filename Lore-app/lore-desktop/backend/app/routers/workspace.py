@@ -1,4 +1,4 @@
-"""工作区查看与改选：发现结果展示 + 把新路径写进 studymate-config.yaml。"""
+"""工作区查看与改选：发现结果展示 + 把新路径写进 lore-config.yaml。"""
 from __future__ import annotations
 
 from pathlib import Path

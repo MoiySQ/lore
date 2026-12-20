@@ -47,8 +47,8 @@ test("attachment extract text stays out of user bubble and edit box (persisted)"
   const FILENAME = `display-note-${token}.txt`;
 
   await page.goto("/chat");
-  // 问候语由客户端 effect 写入，确认水合完成后再输入
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  // 等待兼容运行时就绪，确认水合完成后再输入
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   await page.locator('input[type="file"]').setInputFiles({
     name: FILENAME,
@@ -122,7 +122,7 @@ test("attachment-only message can be resent as-is from the edit box", async ({ p
   const sessionUrl = () => `${BACKEND_URL}/api/sessions/${sessionId}`;
 
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   await page.locator('input[type="file"]').setInputFiles({
     name: FILENAME,

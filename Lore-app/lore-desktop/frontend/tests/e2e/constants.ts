@@ -26,8 +26,8 @@ export const STREAM_VISIBLE_SEGMENTS = [
 export const STREAM_LAST_SEGMENT = STREAM_VISIBLE_SEGMENTS[STREAM_VISIBLE_SEGMENTS.length - 1];
 
 export const BACKEND_URL = "http://127.0.0.1:8290";
-const STUDY_MATE_WEB_DIR = path.resolve(__dirname, "../../..");
-export const BACKEND_DIR = path.join(STUDY_MATE_WEB_DIR, "backend");
+const LORE_WEB_DIR = path.resolve(__dirname, "../../..");
+export const BACKEND_DIR = path.join(LORE_WEB_DIR, "backend");
 
 /** 后端 venv 解释器（相对 webServer 的 cwd `../backend`），按平台判别布局：
  *  Windows 在 `.venv/Scripts/python.exe`，POSIX 在 `.venv/bin/python`。路径含空格时
@@ -39,13 +39,13 @@ export const BACKEND_PYTHON = (() => {
       : path.join(".venv", "bin", "python");
   return rel.includes(" ") ? `"${rel}"` : rel;
 })();
-// 运行产物在 <study-mate-web>/data/，与 config.py 的 WEB_ROOT/DATA_DIR 和 playwright.config 一致
-export const E2E_WORKSPACE_DIR = path.join(STUDY_MATE_WEB_DIR, "data", "e2e-ws");
-export const E2E_DATA_DIR = path.join(STUDY_MATE_WEB_DIR, "data", "e2e-data");
+// 运行产物在 <lore-desktop>/data/，与 config.py 的 WEB_ROOT/DATA_DIR 和 playwright.config 一致
+export const E2E_WORKSPACE_DIR = path.join(LORE_WEB_DIR, "data", "e2e-ws");
+export const E2E_DATA_DIR = path.join(LORE_WEB_DIR, "data", "e2e-data");
 
-/** 工作区发现用的配置文件（后端 env STUDYMATE_CONFIG 指向它）：
- *  PUT /api/workspace 只写这里，不碰开发者真实的 ~/.dsh/studymate-config.yaml。 */
-export const E2E_CONFIG_FILE = "studymate-config.yaml";
+/** 工作区发现用的配置文件（后端 env LORE_CONFIG 指向它）：
+ *  PUT /api/workspace 只写这里，不碰开发者真实的用户配置文件。 */
+export const E2E_CONFIG_FILE = "lore-config.yaml";
 export const E2E_CONFIG_PATH = path.join(E2E_DATA_DIR, E2E_CONFIG_FILE);
 
 /** 跨科目共享记忆（I 阶段写侧的目标文件） */

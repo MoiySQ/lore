@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">Lore</title>
+  <desc id="desc">A deep blue learning icon with an open book and a knowledge spark.</desc>
+  <defs>
+    <linearGradient id="bg" x1="112" y1="80" x2="900" y2="956" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B1731"/>
+      <stop offset=".54" stop-color="#102B46"/>
+      <stop offset="1" stop-color="#155061"/>
+    </linearGradient>
+    <linearGradient id="page" x1="220" y1="320" x2="790" y2="770" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DDECF2"/>
+    </linearGradient>
+    <linearGradient id="pageEdge" x1="500" y1="340" x2="500" y2="770" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7BE0D2"/>
+      <stop offset="1" stop-color="#38A9B2"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="26" stdDeviation="24" flood-color="#06101F" flood-opacity=".34"/>
+    </filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect x="28" y="28" width="968" height="968" rx="232" fill="url(#bg)"/>
+  <circle cx="802" cy="220" r="150" fill="#68D5CA" opacity=".12" filter="url(#glow)"/>
+  <circle cx="802" cy="220" r="98" fill="#8AF0D7" opacity=".08"/>
+
+  <g filter="url(#shadow)">
+    <path d="M156 392C244 304 352 292 486 358V788C356 722 250 708 156 776V392Z" fill="url(#page)"/>
+    <path d="M538 358C672 292 780 304 868 392V776C774 708 668 722 538 788V358Z" fill="url(#page)"/>
+    <path d="M486 358C503 365 520 365 538 358V788C520 779 503 779 486 788V358Z" fill="url(#pageEdge)"/>
+  </g>
+
+  <g fill="none" stroke="#76B9C3" stroke-linecap="round" stroke-width="14" opacity=".7">
+    <path d="M224 430C294 389 366 394 436 425"/>
+    <path d="M224 506C294 465 366 470 436 501"/>
+    <path d="M224 582C294 541 366 546 436 577"/>
+    <path d="M588 425C658 394 730 389 800 430"/>
+    <path d="M588 501C658 470 730 465 800 506"/>
+    <path d="M588 577C658 546 730 541 800 582"/>
+  </g>
+
+  <g transform="translate(748 166)">
+    <path d="M0-74L20-20L74 0L20 20L0 74L-20 20L-74 0L-20-20Z" fill="#FFD36A"/>
+    <circle cx="0" cy="0" r="12" fill="#FFF4C7"/>
+  </g>
+  <circle cx="846" cy="128" r="13" fill="#8AF0D7"/>
+  <circle cx="870" cy="188" r="9" fill="#FFD36A" opacity=".9"/>
+  <path d="M786 104C832 76 876 92 898 126" fill="none" stroke="#8AF0D7" stroke-width="8" stroke-linecap="round" opacity=".68"/>
+</svg>

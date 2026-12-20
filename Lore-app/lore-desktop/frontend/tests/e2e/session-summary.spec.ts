@@ -18,7 +18,7 @@ test("generate a session summary and persist it under sessions/", async ({ page 
   // 后端能力与 api.generateSessionSummary 都保留，重新接入入口后删掉这行即可恢复。
   test.skip(true, "「生成小结」入口已悬空（2026-10-04 拍板），待重新接入后恢复");
   await page.goto("/chat");
-  await expect(page.getByRole("heading")).not.toHaveText("你好");
+  await expect(page.locator("html")).toHaveAttribute("data-account", "local");
 
   // 新对话默认折叠右栏：先展开，才拿得到「生成小结」按钮
   await expandRightRail(page);

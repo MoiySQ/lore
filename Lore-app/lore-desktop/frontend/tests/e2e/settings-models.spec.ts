@@ -72,9 +72,9 @@ test("model rows expose four actions, the edit dialog and the chat-side reasonin
   // 实时生效：无需再点「保存」，左侧列表里该提供商已在
   await expect(page.getByRole("button", { name: new RegExp(PROVIDER_NAME) })).toBeVisible();
 
-  // API Key 落盘后回填输入框（真实值，密码点显示）
+  // 保存后输入框只显示掩码，即使切换可见性也不能读回密钥。
   const keyInput = page.getByLabel(/API Key/);
-  await expect(keyInput).toHaveValue("sk-lab-test");
+  await expect(keyInput).toHaveValue("********");
   await expect(keyInput).toHaveAttribute("type", "password");
   await page.getByTitle("显示密钥").click();
   await expect(keyInput).toHaveAttribute("type", "text");
@@ -96,7 +96,7 @@ test("model rows expose four actions, the edit dialog and the chat-side reasonin
     "true",
   );
 
-  // 单模型测试：输入框里是回填的真实 Key，fixture 拦截上游拿到连通结果
+  // 单模型测试由服务端解析凭据引用。
   await page.getByTitle("测试 lab-vision").click();
   await expect(page.getByText(/连接成功 · \d+ ms/)).toBeVisible();
 
@@ -109,15 +109,16 @@ test("model rows expose four actions, the edit dialog and the chat-side reasonin
   await expect(page.getByText("已停用")).toHaveCount(1);
 
   // 提供商级开关：停用后左列出现「已停用」徽标，再启用恢复
-  await page.getByTitle("启用或停用提供商").click();
-  await expect(page.getByTitle("启用或停用提供商")).toHaveAttribute("aria-checked", "false");
+  const providerToggle = page.getByRole("switch", {name: /^(启用|停用)提供商$/});
+  if (!(await providerToggle.isChecked())) await providerToggle.click();
+  await providerToggle.click();
+  await expect(providerToggle).not.toBeChecked();
   await expect(page.getByText("已停用")).toHaveCount(2);
-  await page.getByTitle("启用或停用提供商").click();
-  await expect(page.getByTitle("启用或停用提供商")).toHaveAttribute("aria-checked", "true");
+  await providerToggle.click();
+  await expect(providerToggle).toBeChecked();
   await expect(page.getByText("已停用")).toHaveCount(1);
 
   // 设为当前使用：激活时跳过已停用模型，落到支持推理的 lab-vision
-  await page.getByRole("switch", {name: "启用提供商", exact: true}).click();
   await expect(page.getByRole("switch", {name: "停用提供商", exact: true})).toBeChecked();
   await page.getByTitle("更多操作").click();
   await page.getByRole("button", { name: "设为当前使用" }).click();
