@@ -1,0 +1,37 @@
+name: Update Star trend
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: lore-star-trend
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Test chart and history handling
+        run: python -m unittest discover -s .github/scripts
+      - name: Read real Star count and render chart
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python .github/scripts/update_stars.py
+      - name: Commit changed trend
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/stars.json docs/stars.svg
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "docs: update GitHub Star trend"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push
