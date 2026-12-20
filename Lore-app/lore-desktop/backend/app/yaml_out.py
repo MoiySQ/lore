@@ -1,14 +1,7 @@
-"""后端 YAML 写出的统一出口（所有 safe_dump 调用点只许走这里）。
+"""课程文件统一使用 dump_yaml 写出 YAML。
 
-两个上游 TS 解析器不认的毒（见 docs/Lore-Web_引擎复用与回流.md §3）：
-1. 默认 width=80 把长字符串折成多行 plain / 引号标量 —— `width=10**9` 止血；
-2. **值本身含真实换行**：pyyaml 必然写出跨行引号标量，width 管不了 —— 对这类值
-   强制双引号 style（上游解析器支持单行双引号的 `\\n` 转义，实测见金样测试
-   `test_golden_yaml_with_newline_round_trips_through_node`）。
-块标量 `|`/`>` 上游也不支持，不许用。
-
-2026-10-10 定型：新代码一律 `from .yaml_out import dump_yaml`，别再直接调
-yaml.safe_dump——漏一个参数就是给下游导出埋雷（历史教训正是这么来的）。
+提高行宽防止长字符串被自动折行。对含换行的值使用双引号和转义符，
+使课件导出时每个字符串标量都保持在同一物理行内。
 """
 from __future__ import annotations
 

@@ -242,17 +242,20 @@ test("AI 开课切到课程库后保留草稿，生成后可打开课件", async
   await expect(outline).toBeHidden();
   await page.getByRole("button", {name: "展开大纲"}).click();
   await expect(outline).toBeVisible();
-  const outlineBefore = await outline.boundingBox();
+  const overviewWidth = await outline.evaluate(el => Math.round(el.getBoundingClientRect().width));
+  expect(overviewWidth).toBeGreaterThan(0);
   await expect(page.getByRole("button", {name: "保存进度", exact: true})).toBeVisible();
   await expect(page.getByRole("textbox", {name: "学习笔记", exact: true})).toBeVisible();
   await page.getByRole("navigation", {name: "课时导航"}).getByRole("link", {name: "课件", exact: true}).click();
-  await expect(outline).toBeVisible();
-  expect(Math.round((await outline.boundingBox())!.width)).toBe(Math.round(outlineBefore!.width));
-  await expect(outline.locator('[aria-current="step"]')).toContainText("学习中");
+  // Both views have a course-outline. Measure only the newly mounted reader's list.
+  const readerOutline = page.getByRole("navigation", {name: "课时目录", exact: true}).getByTestId("course-outline");
+  await expect(readerOutline).toBeVisible();
+  await expect.poll(() => readerOutline.evaluate(el => Math.round(el.getBoundingClientRect().width))).toBe(overviewWidth);
+  await expect(readerOutline.locator('[aria-current="step"]')).toContainText("学习中");
   await page.getByRole("button", {name: "收起课时目录"}).click();
-  await expect(outline).toBeHidden();
+  await expect(readerOutline).toBeHidden();
   await page.getByRole("button", {name: "展开课时目录"}).click();
-  await expect(outline).toBeVisible();
+  await expect(readerOutline).toBeVisible();
   const reader = page.getByRole("article", {name: "课件正文"});
   await expect(reader.getByText(/浏览器向服务器发出请求/)).toBeVisible();
   const viewport = page.viewportSize()!;
