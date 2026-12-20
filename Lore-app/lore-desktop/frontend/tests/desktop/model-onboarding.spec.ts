@@ -228,7 +228,8 @@ test("AI 开课切到课程库后保留草稿，生成后可打开课件", async
   await expect(page.getByRole("heading", {name: "网络原理入门"})).toBeVisible();
   const navigation = page.getByRole("navigation", {name: "课程导航"});
   await navigation.getByRole("link", {name: "实践环境与资料"}).click();
-  await expect(page.getByText(/浏览器开发者工具/).first()).toBeAttached();
+  await expect(page.getByRole("heading", {name: "浏览器开发者工具", exact: true})).toBeVisible();
+  await expect(page.getByText("创建课程时未开启联网查找资料。")).toBeVisible();
   await navigation.getByRole("link", {name: "路线图谱"}).click();
   await expect(page.getByTestId("course-graph-canvas")).toBeVisible();
   await navigation.getByRole("link", {name: "课程大纲"}).click();

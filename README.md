@@ -11,7 +11,7 @@
 3. 在侧栏选择 **AI 开课**，向「课程设计助手」描述学习目标。助手会自动判断基础、范围、难度和深度。确认需求后即可在「开课任务」查看进度、重试或进入第一课。
 4. 在课件内完成随堂自测，或在节点验收与结课考核中使用答题卡。错题可从答题卡加入概念本。跨设备同步可在 **设置 → 云同步** 配置 WebDAV。
 
-安装版自带应用所需的 Node.js 和 Python 运行时。未配置模型时仍可浏览已有课件、作答和查看进度。模型请求由用户配置的服务处理，相关计费以该服务为准。私有仓库的 Release 需要仓库访问权限。
+安装版自带静态界面和 Python 运行时，使用系统 WebView2 显示页面，运行时无需 Node.js。未配置模型时仍可浏览已有课件、作答和查看进度。模型请求由用户配置的服务处理，相关计费以该服务为准。私有仓库的 Release 需要仓库访问权限。
 
 ## 主要功能
 
@@ -38,17 +38,16 @@
 ~~~mermaid
 flowchart LR
     Desktop["Tauri 桌面壳"] --> View["WebView2"]
-    Desktop --> Next["Next.js 本机前端"]
-    Desktop --> Api["FastAPI 本机后端"]
-    View --> Next
-    Next -->|"同源 API 与 SSE"| Api
+    Desktop --> Api["FastAPI 本机服务"]
+    View -->|"页面、API 与 SSE"| Api
+    Api --> Next["Next.js 静态界面"]
     Api --> Store["本机文件与 SQLite"]
     Api --> Vault["Windows 凭据管理器"]
     Api -->|"按需请求"| Provider["用户配置的模型服务"]
     Api -.->|"可选"| WebDAV["用户配置的 WebDAV"]
 ~~~
 
-两个本机服务绑定回环地址。桌面壳启动进程并为本机请求附加会话令牌，应用退出时回收相关进程。桌面安装版默认在 **%LOCALAPPDATA%/Lore/** 保存数据，源码启动默认使用桌面工程的 **data/** 目录。可使用 **LORE_DATA_DIR** 指定自定义数据目录。
+本机服务仅监听回环地址。桌面壳启动进程并为本机请求附加会话令牌，应用退出时回收相关进程。桌面安装版默认在 **%LOCALAPPDATA%/Lore/** 保存数据，源码启动默认使用桌面工程的 **data/** 目录。可使用 **LORE_DATA_DIR** 指定自定义数据目录。
 
 ### 从学习目标到可读课件
 
@@ -115,12 +114,28 @@ Lore-app/
 
 源码托管在 [MoiySQ/lore](https://github.com/MoiySQ/lore)。更新提交后，将通过验证的提交推送到 GitHub。依赖、学习数据、密钥、构建缓存和安装包都由 Git 忽略。Windows 本地构建和验证命令见 [桌面工程说明](Lore-app/lore-desktop/README.md)。
 
-版本发布时先推送对应的发布提交，再创建新版本标签。以下以 v1.0.0 为例：
+正式版本采用语义化版本 `主版本.次版本.补丁版本`。Git 标签在版本号前加 `v`。
+
+| 变更范围 | 示例 |
+| --- | --- |
+| 不兼容的接口、数据格式或桌面运行环境变更 | `2.0.0` → `3.0.0` |
+| 兼容现有使用方式的新功能 | `2.0.0` → `2.1.0` |
+| 兼容性修复、性能优化或安装包瘦身 | `2.0.0` → `2.0.1` |
+
+`2.0.0` 启用新版桌面资源布局。升级请使用完整安装包或完整免安装目录，避免混用不同版本的 `Lore.exe` 和 `resources/`。
+
+在同一台 Windows x64 电脑上，`1.26.1217` 与 `2.0.0` 的免安装目录分别为 253.46 MiB 和 89.75 MiB，缩小 64.6%。本地 `2.0.0` 安装包为 23.16 MiB。以上按文件字节数统计，不包含系统 WebView2、学习数据和首次运行缓存。不同构建环境的结果可能略有差异。
+
+发布前同步更新 `desktop/` 和 `frontend/` 的 `package.json`、两个 npm 锁文件、`src-tauri/` 下的 `Cargo.toml`、`Cargo.lock` 和 `tauri.conf.json`。打包时校验这些文件，持续集成还会核对 Git 标签与安装器、应用的产品版本。
+
+发布时先在仓库根目录校验版本，推送对应的发布提交，再创建新版本标签。
 
 ~~~powershell
+$tag = node Lore-app/lore-desktop/desktop/check-version.cjs
+if ($LASTEXITCODE -ne 0) { throw "版本检查失败" }
 git push origin main
-git tag -a v1.0.0 -m "Release v1.0.0" main
-git push origin v1.0.0
+git tag -a $tag -m "Release $tag" main
+git push origin $tag
 ~~~
 
 推送 v 开头的标签会触发 GitHub Actions。后端、前端、Windows 安装与启动检查通过后，工作流会将 **Lore-Setup.exe** 上传到 [GitHub Releases](https://github.com/MoiySQ/lore/releases)。

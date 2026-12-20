@@ -1,6 +1,6 @@
 """附件文档解析：字节进、文本出（对照 DeepTutor document_extractor 的确定性管线）。
 
-文本类多编码回退解码；pdf→pymupdf（缺失回退 pypdf，皆缺报错占位）；
+文本类多编码回退解码；pdf→pypdf；
 docx→python-docx；xlsx→openpyxl；pptx→python-pptx；epub→标准库 ZIP+OPF。
 解析失败抛异常，由调用方转为「[附件 <文件名> 解析失败：<原因>]」占位。
 """
@@ -12,6 +12,7 @@ import re
 import zipfile
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
+from typing import Any
 from xml.etree import ElementTree
 
 MAX_CHARS_PER_DOC = 20000
@@ -75,39 +76,19 @@ def _html_text(raw: bytes) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def _extract_pdf(data: bytes, filename: str) -> str:
-    first_error: Exception | None = None
-    try:
-        import fitz
-    except ImportError:
-        fitz = None
-    if fitz is not None:
-        try:
-            with fitz.open(stream=data, filetype="pdf") as doc:
-                if doc.is_encrypted and not doc.authenticate(""):
-                    raise ValueError("PDF 已加密，无法解析")
-                pages = [
-                    f"--- Page {number} ---\n{page.get_text() or ''}"
-                    for number, page in enumerate(doc, 1)
-                ]
-            return "\n\n".join(pages)
-        except Exception as exc:  # noqa: BLE001 - 转入 pypdf 回退
-            first_error = exc
-    try:
-        from pypdf import PdfReader
-    except ImportError:
-        if first_error is not None:
-            raise RuntimeError(f"PDF 解析失败（{first_error}）") from None
-        raise RuntimeError("缺少 PDF 解析库，请安装 pymupdf 或 pypdf") from None
+def _extract_pdf(data: bytes) -> str:
+    from pypdf import PdfReader
+
     try:
         reader = PdfReader(io.BytesIO(data))
-        pages = [
-            f"--- Page {number} ---\n{page.extract_text() or ''}"
-            for number, page in enumerate(reader.pages, 1)
-        ]
-        return "\n\n".join(pages)
-    except Exception as exc:  # noqa: BLE001 - 统一转运行时错误
-        raise RuntimeError(f"PDF 解析失败（{exc}）") from None
+        if reader.is_encrypted and not reader.decrypt(""):
+            raise ValueError("PDF 已加密，无法解析")
+        pages = [page.extract_text() or "" for page in reader.pages]
+    except Exception as exc:
+        raise RuntimeError(f"PDF 解析失败（{exc}）") from exc
+    if not any(text.strip() for text in pages):
+        raise ValueError("PDF 未解析出文本内容，扫描件请先进行文字识别")
+    return "\n\n".join(f"--- Page {number} ---\n{text}" for number, text in enumerate(pages, 1))
 
 
 def _extract_docx(data: bytes, filename: str) -> str:
@@ -253,7 +234,7 @@ def extract_text(filename: str, data: bytes, max_chars: int = MAX_CHARS_PER_DOC)
         raise ValueError("文件内容为空")
     ext = PurePosixPath(filename.replace("\\", "/")).suffix.lower()
     if ext == ".pdf":
-        text = _extract_pdf(data, filename)
+        text = _extract_pdf(data)
     elif ext == ".docx":
         text = _extract_docx(data, filename)
     elif ext == ".xlsx":

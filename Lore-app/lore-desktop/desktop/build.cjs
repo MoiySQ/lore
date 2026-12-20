@@ -5,8 +5,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const frontend = path.join(root, "frontend");
-const dist = ".next-desktop";
-const apiOrigin = "http://127.0.0.1:18411";
+const dist = ".next-desktop-static";
 
 function setting(name) {
   return process.env[`LORE_${name}`];
@@ -36,6 +35,7 @@ function buildShell() {
 
 function frontendFingerprint() {
   const hash = createHash("sha256");
+  hash.update(fs.readFileSync(__filename));
   function add(relative) {
     const fullPath = path.join(frontend, relative);
     hash.update(relative + "\0");
@@ -50,29 +50,54 @@ function frontendFingerprint() {
     }
   }
   for (const entry of ["app", "components", "features", "lib", "public", "ui", "package.json", "package-lock.json",
-    "next.config.js", "tsconfig.json", "postcss.config.js", "postcss.config.mjs", "tailwind.config.ts", "proxy.ts", "middleware.ts"]) add(entry);
+    "next.config.js", "tsconfig.json", "postcss.config.js", "postcss.config.mjs", "tailwind.config.ts"]) add(entry);
   return hash.digest("hex");
 }
 
-function buildFrontend(output, release = false) {
+// On Windows Next may export segment separators as subdirectories. Its router
+// requests the same segments joined with dots on every platform.
+function normalizeSegments(directory) {
+  for (const relative of fs.readdirSync(directory, {recursive: true})) {
+    const parts = relative.split(path.sep);
+    const first = parts.findIndex(part => part.startsWith("__next."));
+    if (first < 0 || first === parts.length - 1 || !relative.endsWith(".txt")) continue;
+    const target = path.join(directory, ...parts.slice(0, first), parts.slice(first).join("."));
+    if (fs.existsSync(target)) throw Error(`静态路由文件重名：${relative}`);
+    fs.renameSync(path.join(directory, relative), target);
+  }
+}
+
+function buildFrontend() {
   const next = path.join(frontend, "node_modules", "next", "dist", "bin", "next");
   if (!fs.existsSync(next)) throw Error("前端依赖未安装。请在 frontend 运行 npm ci。");
   run(process.execPath, [next, "build"], frontend, {
-    env: {...process.env, LORE_STANDALONE: release ? "1" : "0", LORE_NEXT_DIST: output,
-      BACKEND_PORT: "18411", BACKEND_ORIGIN: apiOrigin, NEXT_TELEMETRY_DISABLED: "1"},
+    env: {...process.env, LORE_STATIC_UI: "1", LORE_NEXT_DIST: dist, NEXT_TELEMETRY_DISABLED: "1"},
   });
+  const directory = path.join(frontend, dist);
+  normalizeSegments(directory);
+  for (const file of ["index.html", "chat.html", "courses.html", "generate.html", "_next/static",
+    "courses/__next.courses.__PAGE__.txt", "settings/providers/__next.settings.providers.__PAGE__.txt"]) {
+    if (!fs.existsSync(path.join(directory, file))) throw Error(`静态界面缺少 ${file}`);
+  }
+  fs.writeFileSync(path.join(frontend, `${dist}.sha256`), frontendFingerprint(), "utf8");
+  return directory;
+}
+
+function ensureFrontend() {
+  const marker = path.join(frontend, `${dist}.sha256`);
+  const fingerprint = frontendFingerprint();
+  if (!fs.existsSync(path.join(frontend, dist, "index.html")) ||
+    !fs.existsSync(marker) || fs.readFileSync(marker, "utf8") !== fingerprint) {
+    buildFrontend();
+  }
 }
 
 function prepareSource() {
   const executable = buildShell();
-  const marker = path.join(frontend, dist, "lore-source.sha256");
-  const fingerprint = frontendFingerprint();
-  if (!fs.existsSync(path.join(frontend, dist, "BUILD_ID")) ||
-    !fs.existsSync(marker) || fs.readFileSync(marker, "utf8") !== fingerprint) {
-    buildFrontend(dist);
-    fs.writeFileSync(marker, fingerprint, "utf8");
-  }
+  ensureFrontend();
   return executable;
 }
+
+if (require.main === module) ensureFrontend();
 
 module.exports = {buildShell, buildFrontend, prepareSource, root, run, setting};

@@ -4,7 +4,7 @@
 
 在 Windows 上双击仓库根目录 `启动桌面版.cmd`，也可以运行本目录的 `start-desktop.cmd`。
 这两个入口从当前源码构建并启动。要运行已打包的免安装版，请打开发布目录中的 `Lore.exe`。
-Tauri 通过系统 WebView2 显示界面，并管理 Next.js 和 FastAPI 本机服务。退出应用后服务会一并停止。
+Tauri 通过系统 WebView2 显示界面。FastAPI 在 `127.0.0.1:18412` 提供 Next.js 静态页面、API 和流式响应，退出应用后服务会一并停止。
 源码运行使用 `data/`。把整个发布目录复制到另一台电脑后，直接启动 `Lore.exe`，
 学习数据和启动日志会写入 `%LOCALAPPDATA%/Lore/`。仓库启动器会继续使用现有的
 开发目录学习数据。需要指定其他已有数据目录时，在启动前设置 `LORE_DATA_DIR`。
@@ -38,9 +38,9 @@ npm.cmd run pack --prefix desktop
 
 双击 `desktop/release/Lore-Setup.exe` 启动安装向导。可选安装目录和桌面快捷方式，
 默认安装到当前用户的应用目录，并在开始菜单中创建 Lore 入口。学习数据存放在独立的 `%LOCALAPPDATA%/Lore/`，卸载后可继续用于重装。
-发布版自带界面、Python 和 Node runtime。安装程序在缺少 WebView2 时通过 Microsoft 引导程序联网安装；免安装版需要系统已有 WebView2。
+发布版自带静态界面和 Python 运行时。Node.js 仅用于开发和构建。安装程序在缺少 WebView2 时通过 Microsoft 引导程序联网安装，免安装版需要系统已有 WebView2。
 安装版使用 %LOCALAPPDATA%/Lore。可通过 LORE_DATA_DIR 显式指定自定义数据目录。
-安装包以单线程、8 MiB 字典压缩。
+安装包使用 LZMA2 最大压缩级别和 32 MiB 字典。
 可用 `LORE_ISCC` 指定 Inno Setup 编译器，用 `LORE_CARGO` 指定 cargo，用 `LORE_WEBVIEW2_BOOTSTRAPPER` 提供已下载的 Microsoft 引导程序。
 向导使用 Inno Setup 6.7.3 随附源码中的简体中文社区译本，译本原样保存在 `desktop/installer-languages/`。
 需要单独构建免安装目录时，运行 `npm.cmd run pack --prefix desktop -- --portable`。
@@ -63,12 +63,13 @@ npm.cmd run pack --prefix desktop
 端到端测试在 `frontend/` 运行 `npx.cmd playwright install chromium`，再运行
 `npm.cmd run test:e2e:desktop`。测试使用独立数据目录和确定性回复，无需真实 API Key。
 
-桌面界面构建使用：
+在桌面工程目录验证发行版静态界面。测试启动前会检查源码指纹，静态文件缺失或过期时自动重建。
 
 ```powershell
-$env:BACKEND_PORT='18411'
-$env:LORE_NEXT_DIST='.next-desktop'
-npm.cmd run build --prefix frontend
+node desktop/check-version.cjs
+$env:LORE_TEST_STATIC='1'
+$env:LORE_TEST_EDGE='1'
+npm.cmd run test:e2e:desktop --prefix frontend
 ```
 
 ## 答题卡
@@ -90,7 +91,7 @@ npm.cmd run build --prefix frontend
 
 可在启动应用前设置 `LORE_SEARXNG_SEARCH_URL` 指向可信 SearXNG 实例的
 `/search` 地址，例如 `http://127.0.0.1:8888/search`。该实例应开启 JSON 输出。
-课程路线中的「实践环境与资料」显示开课时选定的工具、环境确认步骤和搜索来源。
+课程路线中的「实践环境与资料」显示学习契约中的实践环境、约束和可用的搜索来源。关闭联网仍可查看实践环境。
 后续课时沿用这份环境和资料。涉及版本、兼容性或规则时，以来源页面为准。
 内置 AI 可用 `get_system_info` 读取操作系统和架构。开课时会将这两项作为环境设计依据，
 并保存到课程的生成上下文。学习目标中指定的目标平台优先。
@@ -111,7 +112,7 @@ npm.cmd run build --prefix frontend
 
 桌面流程回归在 `frontend/` 运行 `npm.cmd run test:e2e:desktop`，使用独立临时数据和
 固定模型回复。可设置 `$env:LORE_TEST_EDGE='1'` 使用已安装的 Edge；否则先安装
-Playwright Chromium。测试端口为 8291 和 3811，不占用桌面应用端口。
+Playwright Chromium。开发模式测试使用 8291 和 3811，静态发行版测试仅使用 3811，不占用桌面应用端口。
 
 本机与云端同时修改会提示冲突，替换前产生的备份存于 `data/sync-backups/`。
 快照压缩上限 64 MiB，解压后上限 128 MiB；服务需支持带强 ETag 的条件写入。
@@ -126,7 +127,7 @@ Playwright Chromium。测试端口为 8291 和 3811，不占用桌面应用端�
 - 前端额外检查使用 `npx.cmd tsc --noEmit --incremental false --noUnusedLocals --noUnusedParameters`。
   `tests/desktop/` 使用桌面 API 入口。兼容入口的 `tests/e2e/` 和
   `npm.cmd run explore` 由桌面工程维护者按需运行，使用场景见探索测试目录的 README。
-- Windows 未获符号链接权限时，涉及目录链接和文件链接的五个后端用例会跳过。
+- Windows 未获符号链接权限时，涉及目录链接和文件链接的后端用例会跳过。
   真实模型冒烟由 `SMOKE_REAL_LLM=1` 显式启用，隔离回归默认跳过。
 
 课程回收站只在本机恢复。若排查旧版留下的元数据，在 `backend/` 中运行

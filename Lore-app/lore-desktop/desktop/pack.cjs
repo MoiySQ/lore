@@ -2,13 +2,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {buildShell, buildFrontend, root, run, setting} = require("./build.cjs");
+const version = require("./check-version.cjs");
 
 if (process.platform !== "win32") throw Error("请在 Windows 上构建发行版");
 const project = path.dirname(root);
 const frontend = path.join(root, "frontend");
 const backend = path.join(root, "backend");
 const python = path.join(backend, ".venv", "Scripts", "python.exe");
-const dist = ".next-desktop-release";
 const release = path.resolve(setting("RELEASE_DIR") || path.join(__dirname, "release"));
 const output = path.join(release, "Lore");
 const installer = path.join(release, "Lore-Setup.exe");
@@ -57,18 +57,18 @@ async function pack() {
   const basePython = run(python, ["-c", "import sys; print(sys.base_prefix)"], backend, {
     encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], env: {...process.env, PYTHONUTF8: "1"},
   });
-  buildFrontend(dist, true);
+  const exportedUI = buildFrontend();
 
   fs.mkdirSync(release, {recursive: true});
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "lp"));
   const setup = compiler ? fs.mkdtempSync(path.join(os.tmpdir(), "lpi")) : undefined;
   try {
-    assemble(stage, shell, basePython);
+    assemble(stage, shell, basePython, exportedUI);
     const publications = [[stage, output]];
     if (compiler) {
       const bootstrapper = path.join(setup, "MicrosoftEdgeWebview2Setup.exe");
       await prepareBootstrapper(bootstrapper);
-      run(compiler, ["/Q", `/O${setup}`, `/DAppVersion=${require("./package.json").version}`,
+      run(compiler, ["/Q", `/O${setup}`, `/DAppVersion=${version}`,
         `/DPayloadDir=${stage}`, `/DTargetArchitecture=${architecture}`, `/DWebView2Bootstrapper=${bootstrapper}`,
         path.join(__dirname, "Lore.iss")], __dirname);
       publications.push([path.join(setup, "Lore-Setup.exe"), installer]);
@@ -102,7 +102,7 @@ async function prepareBootstrapper(file) {
 
 pack().catch(error => { console.error(error.message); process.exitCode = 1; });
 
-function assemble(stage, shell, basePython) {
+function assemble(stage, shell, basePython, exportedUI) {
   const resources = path.join(stage, "resources");
   const runtime = path.join(resources, "lore");
   const packagedPython = path.join(resources, "python");
@@ -113,14 +113,12 @@ function assemble(stage, shell, basePython) {
   copy(path.join(project, "preset", "skills"), path.join(resources, "preset", "skills"));
   copy(path.join(project, "templates"), path.join(resources, "templates"));
   copy(path.join(backend, "app"), path.join(runtime, "backend", "app"), runtimeSourceFilter);
-  copy(path.join(frontend, dist, "standalone"), packagedFrontend);
-  copy(path.join(frontend, dist, "static"), path.join(packagedFrontend, dist, "static"));
-  copy(path.join(frontend, "public"), path.join(packagedFrontend, "public"));
-  copy(process.execPath, path.join(resources, "node", "node.exe"));
+  copy(exportedUI, packagedFrontend);
 
   for (const entry of fs.readdirSync(basePython)) {
     if (entry === "python.exe" || entry === "DLLs" || entry === "LICENSE.txt" || entry.endsWith(".dll")) {
-      copy(path.join(basePython, entry), path.join(packagedPython, entry));
+      copy(path.join(basePython, entry), path.join(packagedPython, entry), source =>
+        !/^(?:_test.*\.pyd|_ctypes_test\.pyd|_tkinter\.pyd|t(?:cl|k)\d+t?\.dll)$/i.test(path.basename(source)));
     }
   }
   const baseLib = path.join(basePython, "Lib");
@@ -130,10 +128,10 @@ function assemble(stage, shell, basePython) {
   });
   run(python, [path.join(__dirname, "copy-runtime-python.py"), path.join(backend, "requirements.lock.txt"),
     path.join(packagedPython, "Lib", "site-packages")], backend);
-  run(path.join(packagedPython, "python.exe"), ["-c", "import app.desktop_app, sqlite3, ssl, uvicorn"],
+  run(path.join(packagedPython, "python.exe"), ["-c", "import app.desktop_app, sqlite3, ssl, uvicorn, pypdf, docx, pptx, openpyxl, PIL.Image"],
     path.join(runtime, "backend"), {env: {...process.env, PYTHONHOME: packagedPython, PYTHONNOUSERSITE: "1",
       PYTHONPATH: "", PYTHONDONTWRITEBYTECODE: "1"}});
-  fs.writeFileSync(path.join(resources, "lore-tauri.json"), JSON.stringify({layout: 2}), "utf8");
+  fs.writeFileSync(path.join(resources, "lore-tauri.json"), JSON.stringify({layout: 3}), "utf8");
 }
 
 function publish(entries) {

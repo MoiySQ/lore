@@ -118,7 +118,7 @@ async function verifyCourses(page) {
 async function smoke() {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "lore-shell-"));
   const packaged = process.argv.includes("--release");
-  const release = process.env.LORE_RELEASE_DIR || process.env.LORE_RELEASE_DIR || path.resolve(__dirname, "../release");
+  const release = process.env.LORE_RELEASE_DIR || path.resolve(__dirname, "../release");
   const executable = packaged ? path.join(release, "Lore", "Lore.exe") : process.env.LORE_TEST_SOURCE_EXE;
   const app = await launchDesktop({executable, data, source: !packaged});
   let passed = false;
@@ -126,6 +126,12 @@ async function smoke() {
     const page = app.page;
     const pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
+    page.on("response", response => {
+      const url = new URL(response.url());
+      if (url.pathname.includes("/__next.") && response.status() >= 400) {
+        pageErrors.push(`${response.status()} ${url.pathname}`);
+      }
+    });
     await page.getByRole("heading", {name: "连接 AI 学习助手", exact: true}).waitFor({timeout: 90_000});
     const viewport = await page.evaluate(() => ({
       width: innerWidth, height: innerHeight, scale: devicePixelRatio,
@@ -142,7 +148,7 @@ async function smoke() {
     await page.getByRole("heading", {name: "首页", exact: true}).waitFor();
     await page.getByRole("link", {name: "打开课程库"}).click();
     await page.waitForURL("**/courses");
-    if (!packaged) await verifyCourses(page);
+    await verifyCourses(page);
     assert.deepEqual(pageErrors, []);
     passed = true;
   } finally {

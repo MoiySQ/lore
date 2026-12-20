@@ -30,10 +30,8 @@ DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\Lore.exe
 CloseApplications=yes
 RestartApplications=no
-Compression=lzma2/fast
-LZMADictionarySize=8192
-CompressionThreads=1
-LZMANumBlockThreads=1
+Compression=lzma2/max
+LZMADictionarySize=32768
 SolidCompression=yes
 OutputBaseFilename=Lore-Setup
 
@@ -49,6 +47,9 @@ Source: "{#WebView2Bootstrapper}"; Flags: dontcopy
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [InstallDelete]
+Type: filesandordirs; Name: "{app}\resources\node"; Check: HasLoreRuntime
+Type: filesandordirs; Name: "{app}\resources\lore\frontend"; Check: HasLoreRuntime
+Type: filesandordirs; Name: "{app}\resources\python"; Check: HasLoreRuntime
 Type: files; Name: "{app}\Lore.exe"
 Type: files; Name: "{app}\LICENSE-Lore.txt"
 Type: files; Name: "{app}\chrome_100_percent.pak"
@@ -91,6 +92,11 @@ en.WebView2InstallFailed=Microsoft Edge WebView2 could not be installed. Retry o
 [Code]
 const
   WebView2Client = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function HasLoreRuntime: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\resources\lore-tauri.json'));
+end;
 
 function HasWebView2InRoot(RootKey: Integer): Boolean;
 var

@@ -299,7 +299,6 @@ export interface CourseDetail {
     status: "available" | "unavailable" | "disabled";
     searched_on: string;
     sources: Array<{title: string; url: string}>;
-    environment: {tool: string; compatibility: string; verification: string} | null;
     research_summary?: string;
     evidence_chunks?: Array<{text: string; url: string; content_hash: string}>;
   } | null;

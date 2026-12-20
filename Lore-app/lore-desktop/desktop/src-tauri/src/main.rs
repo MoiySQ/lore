@@ -166,10 +166,7 @@ fn confirm_close(window: WebviewWindow, desktop: Arc<Desktop>) {
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let layout = Layout::detect()?;
     if layout.resources.is_some()
-        && env::var("LORE_HARDWARE_ACCELERATION")
-            .or_else(|_| env::var("LORE_HARDWARE_ACCELERATION"))
-            .as_deref()
-            != Ok("1")
+        && env::var("LORE_HARDWARE_ACCELERATION").as_deref() != Ok("1")
     {
         let mut arguments = env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
         if !arguments

@@ -63,11 +63,9 @@ if ($env:GITHUB_ACTIONS -ne 'true') {
 $project = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $release = $env:LORE_RELEASE_DIR
 if (!$release) { $release = Join-Path $project 'desktop/release' }
-$scratch = [IO.Directory]::CreateTempSubdirectory('lore-ci-').FullName
+$scratch = (New-Item -ItemType Directory -Path (Join-Path $project ('lore-ci-' + [Guid]::NewGuid().ToString('N')))).FullName
 $sourceExecutable = Join-Path $scratch 'Lore.exe'
 Copy-Item -LiteralPath (Join-Path $release 'Lore/Lore.exe') -Destination $sourceExecutable
-& $node -e 'require("./desktop/build.cjs").buildFrontend(".next-desktop")'
-if ($LASTEXITCODE -ne 0) { throw 'Source frontend build failed.' }
 $settings = @{
     Node = $node
     ReleaseDirectory = $release
@@ -87,7 +85,6 @@ try {
     $acl = @(
         @{ Path = $project; Access = '(OI)(CI)RX' },
         @{ Path = $release; Access = '(OI)(CI)RX' },
-        @{ Path = (Join-Path $project 'frontend/.next-desktop'); Access = '(OI)(CI)M' },
         @{ Path = $scratch; Access = '(OI)(CI)M' }
     )
     foreach ($entry in $acl) {

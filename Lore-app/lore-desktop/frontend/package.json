@@ -1,6 +1,6 @@
 {
   "name": "lore-frontend",
-  "version": "1.26.1217",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "dev:e2e": "next dev -p 3810",

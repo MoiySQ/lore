@@ -1,8 +1,15 @@
-import { redirect } from "next/navigation";
+"use client";
+
+import { Suspense } from "react";
+import { redirect, useSearchParams } from "next/navigation";
 import { ChatView } from "@/components/ChatView";
 import { COURSE_CREATE_URL } from "@/lib/courseRoutes";
 
-export default async function ChatPage({searchParams}: PageProps<"/chat">) {
-  if ((await searchParams).view === "create") redirect(COURSE_CREATE_URL);
+function ChatRoute() {
+  if (useSearchParams().get("view") === "create") redirect(COURSE_CREATE_URL);
   return <ChatView/>;
+}
+
+export default function ChatPage() {
+  return <Suspense fallback={null}><ChatRoute /></Suspense>;
 }

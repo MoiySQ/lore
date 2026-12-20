@@ -732,8 +732,11 @@ html[data-reading-size="large"] .reading-preference-preview { --preview-size: 1.
 }
 
 
+.app-shell > main {
+  --course-directory-width: clamp(224px, 19.33cqw, 232px);
+}
 .course-learning-layout {
-  grid-template: minmax(0, 1fr) / minmax(13rem, 18rem) minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / var(--course-directory-width) minmax(0, 1fr);
 }
 
 .course-learning-route {
@@ -1136,7 +1139,7 @@ html[data-reading-size="large"] .reading-preference-preview { --preview-size: 1.
 }
 @container study (width >= 960px) {
   .study-shell[data-focus="false"][data-outline-collapsed="false"]:not([data-tool]) .study-layout {
-    grid-template-columns: 224px minmax(0, 1fr);
+    grid-template-columns: var(--course-directory-width) minmax(0, 1fr);
   }
   .study-shell[data-focus="false"][data-outline-collapsed="false"]:not([data-tool]) .study-outline { display: block; }
   .study-shell[data-focus="false"][data-outline-collapsed="false"]:not([data-tool]) .study-reader { grid-column: 2; }
@@ -1146,7 +1149,6 @@ html[data-reading-size="large"] .reading-preference-preview { --preview-size: 1.
   .study-tool { grid-column: 2; }
 }
 @container study (width >= 1200px) {
-  .study-shell[data-focus="false"][data-outline-collapsed="false"]:not([data-tool]) .study-layout { grid-template-columns: 232px minmax(0, 1fr); }
   .study-shell[data-tool="practice"] .study-layout { grid-template-columns: minmax(0, 1fr) minmax(25rem, 39%); }
 }
 @container study (width >= 1208px) {

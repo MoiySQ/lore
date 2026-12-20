@@ -43,6 +43,9 @@ async function smoke() {
     const startupMs = performance.now() - started;
     assert.match(await (await request("/courses")).text(), /Lore/);
     assert.match(await (await request("/practice")).text(), /Lore/);
+    for (const route of ["/courses/__next.courses.__PAGE__.txt", "/settings/providers/__next.settings.providers.__PAGE__.txt"]) {
+      assert.match(await (await request(route)).text(), /^0:|^\w+:I/m);
+    }
     await request("/api/settings/onboarding", "POST");
     const jobPath = "/api/course-jobs/" + randomUUID();
     await request(jobPath, "PUT", {goal: "理解网络通信"});

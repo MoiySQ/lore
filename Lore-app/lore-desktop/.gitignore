@@ -4,6 +4,8 @@ backend/data/
 backend/.venv/
 __pycache__/
 frontend/.next*/
+frontend/.next-desktop-static.sha256
+frontend/next-env.d.ts
 frontend/node_modules/
 desktop/node_modules/
 desktop/release/

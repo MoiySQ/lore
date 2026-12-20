@@ -29,13 +29,11 @@ use windows_core::PCWSTR;
 pub const ORIGIN: &str = "http://127.0.0.1:18412";
 pub const HEADER: &str = "x-lore-desktop";
 const UI_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 18412));
-const API_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 18411));
 
 pub struct Layout {
     pub root: PathBuf,
     pub resources: Option<PathBuf>,
     pub data: PathBuf,
-    pub node: PathBuf,
 }
 
 impl Layout {
@@ -43,31 +41,26 @@ impl Layout {
         let executable = env::current_exe()?;
         let resources = executable.parent().unwrap().join("resources");
         let marker = resources.join("lore-tauri.json");
-        let (root, resources, default_data, node) = if marker.is_file() {
+        let (root, resources, default_data) = if marker.is_file() {
             let metadata: serde_json::Value = serde_json::from_slice(&fs::read(&marker)?)?;
-            if metadata["layout"] != 2 {
+            if metadata["layout"] != 3 {
                 return Err(io::Error::other(
                     "发布目录的资源版本不匹配，请重新解压或安装。",
                 ));
             }
             let local = env::var_os("LOCALAPPDATA")
                 .ok_or_else(|| io::Error::other("Windows 本地应用目录不可用。"))?;
-            let node = resources.join("node/node.exe");
             (
                 resources.join("lore"),
                 Some(resources),
                 PathBuf::from(local).join("Lore"),
-                node,
             )
         } else {
             let source = env::var_os("LORE_SOURCE_ROOT").ok_or_else(|| {
                 io::Error::other("缺少应用资源。请检查 resources 目录，或使用项目启动脚本。")
             })?;
             let root = PathBuf::from(source);
-            let node = env::var_os("LORE_NODE_EXE")
-                .map(PathBuf::from)
-                .ok_or_else(|| io::Error::other("请使用项目启动脚本启动源码版本。"))?;
-            (root.clone(), None, root.join("data"), node)
+            (root.clone(), None, root.join("data"))
         };
         let data = env::var_os("LORE_DATA_DIR")
             .map(PathBuf::from)
@@ -77,7 +70,6 @@ impl Layout {
             root,
             resources,
             data,
-            node,
         })
     }
 
@@ -89,35 +81,36 @@ impl Layout {
         let mut command = Command::new(exe);
         command
             .current_dir(cwd)
-            .env("BACKEND_PORT", API_ADDR.port().to_string())
-            .env("BACKEND_ORIGIN", format!("http://{API_ADDR}"))
             .env("LORE_ORIGIN", ORIGIN)
-            .env("LORE_NEXT_DIST", ".next-desktop")
             .env("LORE_DESKTOP_TOKEN", token)
             .env("LORE_DATA_DIR", &self.data)
-            .env("LORE_NODE_EXE", &self.node)
-            .env("NEXT_TELEMETRY_DISABLED", "1")
             .env("PYTHONUTF8", "1");
         if let Some(resources) = &self.resources {
             command
                 .env("PYTHONHOME", resources.join("python"))
                 .env("PYTHONNOUSERSITE", "1")
                 .env("PYTHONDONTWRITEBYTECODE", "1")
-                .env_remove("PYTHONPATH")
-                .env("HOSTNAME", UI_ADDR.ip().to_string())
-                .env("PORT", UI_ADDR.port().to_string());
+                .env_remove("PYTHONPATH");
         }
         command
     }
 
     pub fn start(&self, token: &str, state: &Mutex<Services>) -> io::Result<()> {
         let backend = self.root.join("backend");
-        let frontend = self.root.join("frontend");
+        let frontend = self.root.join(if self.resources.is_some() {
+            "frontend"
+        } else {
+            "frontend/.next-desktop-static"
+        });
+        if !frontend.join("index.html").is_file() || !frontend.join("_next/static").is_dir() {
+            return Err(io::Error::other("缺少静态界面，请重新构建或安装 Lore。"));
+        }
         let python = match &self.resources {
             Some(resources) => resources.join("python/python.exe"),
             None => backend.join(".venv/Scripts/python.exe"),
         };
         let mut api = self.command(&python, &backend, token);
+        api.env("LORE_STATIC_DIR", frontend);
         api.args([
             "-m",
             "uvicorn",
@@ -125,21 +118,8 @@ impl Layout {
             "--host",
             "127.0.0.1",
             "--port",
-            "18411",
+            "18412",
         ]);
-        let mut ui = self.command(&self.node, &frontend, token);
-        if self.resources.is_some() {
-            ui.arg("server.js");
-        } else {
-            ui.args([
-                "node_modules/next/dist/bin/next",
-                "start",
-                "-H",
-                "127.0.0.1",
-                "-p",
-                "18412",
-            ]);
-        }
         {
             let mut services = state.lock().unwrap();
             if services.closing {
@@ -147,7 +127,6 @@ impl Layout {
             }
             let mut group = ServiceGroup::new()?;
             group.spawn(&mut api, &self.log())?;
-            group.spawn(&mut ui, &self.log())?;
             services.group = Some(group);
         }
         for _ in 0..75 {
@@ -280,7 +259,7 @@ fn request(address: SocketAddr, route: &str, token: &str, milliseconds: u64) -> 
 }
 
 pub fn has_active_job(token: &str) -> bool {
-    request(API_ADDR, "/api/course-jobs", token, 1500)
+    request(UI_ADDR, "/api/course-jobs", token, 1500)
         .ok()
         .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
         .is_some_and(|body| {

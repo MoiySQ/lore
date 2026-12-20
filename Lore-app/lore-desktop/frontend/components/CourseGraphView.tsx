@@ -215,13 +215,14 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
 
 function CourseResources({course}: {course: CourseDetail}) {
   const research = course.research;
+  const contract = course.design?.contract;
   return <section className="course-resources min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
     <div className="mx-auto max-w-3xl space-y-5">
       <h2 className="text-xl font-semibold">实践环境与资料</h2>
       {research?.research_summary && <p className="text-sm text-secondary">{research.research_summary}</p>}
-      {research?.environment && <div className="space-y-2 rounded-2xl border bg-[var(--surface-card)] p-4 text-sm">
-        <h3 className="font-semibold">{research.environment.tool}</h3>
-        <p>{research.environment.compatibility}</p><p>{research.environment.verification}</p>
+      {contract?.environment && <div className="space-y-2 rounded-2xl border bg-[var(--surface-card)] p-4 text-sm">
+        <h3 className="font-semibold">{contract.environment}</h3>
+        {contract.constraints.map((constraint, index) => <p key={index}>{constraint}</p>)}
       </div>}
       {research?.sources.length ? <ul className="divide-y rounded-2xl border bg-[var(--surface-card)]">
         {research.sources.map(source => <li key={source.url} className="p-4">

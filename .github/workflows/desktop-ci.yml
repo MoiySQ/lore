@@ -53,6 +53,9 @@ jobs:
             Lore-app/lore-desktop/backend/requirements.lock.txt
             Lore-app/lore-desktop/backend/requirements-dev.lock.txt
 
+      - name: Check application versions and release tag
+        run: node Lore-app/lore-desktop/desktop/check-version.cjs
+
       - name: Install frontend dependencies
         working-directory: Lore-app/lore-desktop/frontend
         run: npm ci
@@ -84,7 +87,7 @@ jobs:
 
       - name: Frontend production build
         working-directory: Lore-app/lore-desktop/frontend
-        run: npm run build
+        run: node -e 'require("../desktop/build.cjs").buildFrontend()'
 
       - name: Install Playwright Chromium
         working-directory: Lore-app/lore-desktop/frontend
@@ -92,6 +95,8 @@ jobs:
 
       - name: E2E smoke
         working-directory: Lore-app/lore-desktop/frontend
+        env:
+          LORE_TEST_STATIC: '1'
         run: npm run test:e2e:desktop
 
       - name: Upload E2E failure artifacts
@@ -99,7 +104,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: desktop-e2e-results-${{ github.run_attempt }}
-          path: Lore-app/lore-desktop/frontend/test-results/
+          path: Lore-app/lore-desktop/frontend/test-results-desktop/
           if-no-files-found: ignore
           retention-days: 7
 

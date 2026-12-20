@@ -5,9 +5,11 @@ import hashlib
 import hmac
 import os
 import re
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 from starlette.staticfiles import StaticFiles
 
 from contextlib import asynccontextmanager
@@ -24,9 +26,28 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+class DesktopUI(StaticFiles):
+    """Serve only the exported Next.js tree, including extensionless page URLs."""
+
+    def get_path(self, scope):
+        path = super().get_path(scope)
+        if path == ".":
+            return "index.html"
+        return path if Path(path).suffix else path + ".html"
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = (
+            "private, max-age=31536000, immutable"
+            if scope["path"].startswith("/_next/static/") else "no-cache"
+        )
+        return response
+
+
 class DesktopScope:
-    def __init__(self, app):
+    def __init__(self, app, ui_dir=None):
         self.app = app
+        self.ui = DesktopUI(directory=ui_dir) if ui_dir else None
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -36,8 +57,13 @@ class DesktopScope:
             request.headers.get("x-lore-desktop", "").encode(), DESKTOP_TOKEN.encode()
         ):
             return await JSONResponse({"detail": "请从 Lore 桌面应用打开。"}, 403)(scope, receive, send)
-        uid = "local"
         path, method = scope["path"], scope["method"]
+        if self.ui and path != "/api" and not path.startswith("/api/"):
+            try:
+                return await self.ui(scope, receive, send)
+            except HTTPException as exc:
+                return await JSONResponse({"detail": exc.detail}, exc.status_code)(scope, receive, send)
+        uid = "local"
         exclusive = (path == webdav_sync.SYNC_PATH
                      or method == "DELETE" and re.fullmatch(r"/api/courses/[^/]+/?", path) is not None
                      or method == "POST" and path.startswith("/api/course-archive/"))
@@ -68,7 +94,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Lore Desktop", docs_url=None, redoc_url=None, openapi_url=None,
               lifespan=lifespan)
-app.add_middleware(DesktopScope)
+app.add_middleware(DesktopScope, ui_dir=os.getenv("LORE_STATIC_DIR"))
 app.include_router(course_jobs.router)
 app.include_router(course_archive.router)
 app.include_router(learning_activity.router)

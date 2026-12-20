@@ -8,7 +8,7 @@ const {chromium} = require("../../frontend/node_modules/playwright");
 const {prepareSource, root} = require("../build.cjs");
 
 const origin = "http://127.0.0.1:18412";
-const servicePorts = [18411, 18412];
+const servicePorts = [18412];
 
 async function portResponds(port) {
   try {
@@ -60,7 +60,6 @@ async function launchDesktop({executable, data, source = false}) {
   const env = {
     ...process.env,
     LORE_SOURCE_ROOT: source ? root : "",
-    LORE_NODE_EXE: process.execPath,
     LORE_DATA_DIR: data,
     LORE_CONFIG: path.join(data, "config.yaml"),
     LORE_E2E_FIXTURE: "1",
@@ -103,6 +102,7 @@ async function launchDesktop({executable, data, source = false}) {
     const page = await waitFor(async () => browser.contexts().flatMap(context => context.pages())
       .find(target => target.url().startsWith(origin + "/")), "Lore did not navigate to its local UI.", 70_000);
     assert.equal((await fetch(origin + "/api/health")).status, 403, "Direct unauthenticated access must stay blocked.");
+    assert.equal((await fetch(origin + "/courses")).status, 403, "The UI requires the desktop token too.");
     return {
       page,
       close,

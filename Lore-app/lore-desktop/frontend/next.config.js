@@ -15,23 +15,18 @@ const nextConfig = {
   // 本地桌面验证会同时使用 localhost 与 127.0.0.1 访问开发服务。
   // 允许回环来源，避免 Next dev 资源被跨源策略拦截，导致客户端水合停在服务端首帧。
   allowedDevOrigins: ["localhost", "127.0.0.1"],
-  ...(process.env.LORE_STANDALONE === "1" ? {
-    output: "standalone",
-    cacheMaxMemorySize: 0,
-    // Release builds only validate their own routes, not route files from an E2E dev server.
-    typescript: {tsconfigPath: "tsconfig.release.json"},
-  } : {}),
-  experimental: { proxyTimeout: 900000 },
+  ...(process.env.LORE_STATIC_UI === "1" ? {
+    output: "export",
+  } : {
+    experimental: { proxyTimeout: 900000 },
+    async rewrites() {
+      return [{source: "/api/:path*", destination: `${BACKEND_ORIGIN}/api/:path*`}];
+    },
+  }),
   // SSE（/api/chat/stream）不能被 gzip 缓冲，压缩关掉才能逐段流式
   compress: false,
   // 隐藏 dev 悬浮指示器，避免遮挡左下角控件（对 E2E 点击也必要）
   devIndicators: false,
-  // 同源代理：浏览器只访问前端，/api/* 由 Next 转发到 FastAPI
-  async rewrites() {
-    return [
-      { source: "/api/:path*", destination: `${BACKEND_ORIGIN}/api/:path*` },
-    ];
-  },
 };
 
 module.exports = nextConfig;

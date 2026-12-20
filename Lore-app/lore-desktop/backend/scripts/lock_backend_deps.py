@@ -31,7 +31,7 @@ PYTHON_VERSION = "3.13"
 # 运行时锁 + 测试依赖的导入冒烟：覆盖所有带扩展/数据文件的关键包
 SMOKE_IMPORTS = (
     "fastapi, uvicorn, openai, httpx, pydantic, yaml, jsonschema, "
-    "fitz, docx, openpyxl, pptx, multipart, sse_starlette, pytest"
+    "pypdf, docx, openpyxl, pptx, multipart, httpx_sse, pytest"
 )
 
 

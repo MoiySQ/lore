@@ -30,6 +30,7 @@ const config = [
       // 运行时数据与测试产物（见 lore-desktop/.gitignore）
       "data/**",
       "test-results/**",
+      "test-results-desktop/**",
       "playwright-report/**",
       // 由 next dev/build 生成，不手改
       "next-env.d.ts",

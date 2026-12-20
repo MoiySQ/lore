@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {setTimeout: delay} = require("node:timers/promises");
+const version = require("../check-version.cjs");
 
 if (process.platform !== "win32") throw Error("The installer smoke test requires Windows.");
 
@@ -35,12 +36,32 @@ async function removeInstallation() {
 
 async function smoke() {
   try {
-    run(path.join(release, "Lore-Setup.exe"), [
+    const installer = path.join(release, "Lore-Setup.exe");
+    // Exercise upgrade cleanup in our temporary installation, never in a real profile.
+    const obsolete = ["node", "lore/frontend", "python"].map(dir =>
+      path.join(installed, "resources", dir, "old-runtime.txt"));
+    for (const file of obsolete) {
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.writeFileSync(file, "obsolete");
+    }
+    fs.writeFileSync(path.join(installed, "resources/lore-tauri.json"), JSON.stringify({layout: 2}));
+    run(installer, [
       "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/NOICONS",
       "/LANG=zhcn", `/DIR=${installed}`, `/LOG=${path.join(scratch, "setup.log")}`,
     ]);
     assert.ok(fs.existsSync(path.join(installed, "Lore.exe")));
     assert.ok(fs.existsSync(uninstall));
+    for (const file of obsolete) assert.ok(!fs.existsSync(file), `Stale runtime file: ${file}`);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(installed, "resources/lore-tauri.json"), "utf8")).layout, 3);
+    for (const file of [installer, path.join(installed, "Lore.exe")]) {
+      const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "(Get-Item -LiteralPath $env:LORE_VERSION_FILE).VersionInfo.ProductVersion"], {
+        env: {...process.env, LORE_VERSION_FILE: file}, windowsHide: true, encoding: "utf8", timeout: 15_000,
+      });
+      if (result.error) throw result.error;
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout.trim(), version, file);
+    }
     run(process.execPath, [path.join(__dirname, "packaged-smoke.cjs")], {
       env: {...process.env, LORE_TEST_INSTALL_DIR: installed},
     });
