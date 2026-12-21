@@ -48,7 +48,7 @@ describe("ProvidersView 空 key 分支（E2E 从未观测「有 key」状态，�
     expect(input.value).toBe("********");
     // 默认以密码点显示（另有「显示密钥」切换明文）
     expect(input.type).toBe("password");
-    expect(screen.getByText("已保存到本机，默认隐藏。点击眼睛查看明文。")).toBeInTheDocument();
+    expect(screen.getByText("已保存到本机，默认隐藏。点击眼睛显示，直到再次点击隐藏或切换提供商。")).toBeInTheDocument();
     expect(screen.queryByText(/无法读取部分模型的 Windows 凭据/)).not.toBeInTheDocument();
   });
 
@@ -65,6 +65,34 @@ describe("ProvidersView 空 key 分支（E2E 从未观测「有 key」状态，�
     await user.click(screen.getByTitle("隐藏密钥"));
     expect(input.type).toBe("password");
     expect(api.revealProviderApiKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("显示明文后自动保存不会把输入框重新改成掩码", async () => {
+    api.getSettings.mockResolvedValue(makeSettings([makeProvider()]));
+    api.revealProviderApiKey.mockResolvedValue({api_key: "sk-real-key", has_key: true});
+    api.saveSettings.mockImplementation(async settings => ({
+      ok: true,
+      settings: {
+        ...settings,
+        providers: settings.providers.map((provider: { api_key: string; has_key: boolean }) => ({
+          ...provider,
+          api_key: provider.has_key ? "********" : provider.api_key,
+        })),
+      },
+    }));
+    await renderView();
+    const user = userEvent.setup();
+    const input = screen.getByLabelText("API Key") as HTMLInputElement;
+
+    await user.click(screen.getByTitle("显示密钥"));
+    await waitFor(() => expect(input).toHaveValue("sk-real-key"));
+    expect(input.type).toBe("text");
+
+    await userEvent.type(screen.getByRole("textbox", {name: "名称"}), " ");
+    await waitForSave();
+
+    expect(input).toHaveValue("sk-real-key");
+    expect(input.type).toBe("text");
   });
 
   it("清空 Key 输入后防抖落盘：提交掩码（后端口径=保持已存 Key），不会把 key 清没", async () => {

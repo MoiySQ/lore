@@ -225,6 +225,8 @@ export function ProvidersView() {
   draftRef.current = draft;
   const apiKeyRef = useRef("");
   apiKeyRef.current = apiKeyInput;
+  const showApiKeyRef = useRef(false);
+  showApiKeyRef.current = showApiKey;
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savedFlashRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveQueueRef = useRef<Promise<{settings: AppSettings} | undefined>>(Promise.resolve(undefined));
@@ -254,6 +256,7 @@ export function ProvidersView() {
     setMenuOpen(false);
     setEditingIndex(null);
     clearModelTests();
+    showApiKeyRef.current = false;
     setShowApiKey(false);
     setApiKeyRevealing(false);
     setApiKeyRevealError(null);
@@ -375,7 +378,12 @@ export function ProvidersView() {
           });
           if (draftRef.current?.id === current.id && draftRef.current.base_url.trim() === entry.base_url &&
               draftRef.current.api_format === entry.api_format) {
-            setApiKeyInput(value => value === key ? confirmed?.api_key ?? "" : value);
+            setApiKeyInput(value => {
+              // 后端回包会把已保存的明文重新掩码。用户主动查看时，
+              // 保留当前明文，避免一次自动保存把界面“自己隐藏”。
+              if (showApiKeyRef.current && value === key) return value;
+              return value === key ? confirmed?.api_key ?? "" : value;
+            });
           }
           flashSaved();
         }
@@ -509,10 +517,12 @@ export function ProvidersView() {
 
   const toggleApiKeyVisibility = async () => {
     if (showApiKey) {
+      showApiKeyRef.current = false;
       setShowApiKey(false);
       return;
     }
     if (!draft?.has_key || (apiKeyInput && apiKeyInput !== API_KEY_MASK)) {
+      showApiKeyRef.current = true;
       setShowApiKey(true);
       return;
     }
@@ -521,6 +531,7 @@ export function ProvidersView() {
     try {
       const revealed = await api.revealProviderApiKey(draft.id);
       setApiKeyInput(revealed.api_key);
+      showApiKeyRef.current = true;
       setShowApiKey(true);
     } catch (err) {
       setApiKeyRevealError(err instanceof Error ? err.message : "无法显示已保存的 API Key。");
@@ -1003,7 +1014,7 @@ export function ProvidersView() {
                           </button>
                         </div>
                         <p className="mt-1.5 text-[11px] text-secondary">
-                          {draft.has_key ? "已保存到本机，默认隐藏。点击眼睛查看明文。" : "尚未保存 API Key。"}
+                          {draft.has_key ? "已保存到本机，默认隐藏。点击眼睛显示，直到再次点击隐藏或切换提供商。" : "尚未保存 API Key。"}
                         </p>
                         {apiKeyRevealError && (
                           <p role="status" className="mt-1 text-[11px] text-danger">{apiKeyRevealError}</p>
