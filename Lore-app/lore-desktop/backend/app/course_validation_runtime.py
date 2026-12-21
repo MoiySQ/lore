@@ -7,6 +7,7 @@ commands, executable paths, network targets or user credentials.
 """
 from __future__ import annotations
 
+import ast
 from datetime import datetime, timezone
 import json
 import os
@@ -28,7 +29,7 @@ from .plugin_contracts import (
 MAX_OUTPUT_BYTES = 20_000
 MAX_FILE_BYTES = 2_000_000
 MAX_FILES = 200
-RUNTIME_VERSION = "course-validation-runtime/1.0"
+RUNTIME_VERSION = "course-validation-runtime/1.1"
 
 
 class CourseValidationError(RuntimeError):
@@ -93,15 +94,43 @@ def _action_from_spec(spec: Any, lesson_id: str) -> list[ValidationAction]:
     if not sample_code:
         return []
     expected = str(getattr(task, "expected", "") or "").strip()
+    # The embedded runner intentionally supports only a small, side-effect-free
+    # subset of Python. Full project examples commonly contain imports, file
+    # access and a command-line entry point. Those examples must still be
+    # checked, but they cannot be executed by the embedded runner without
+    # turning it into an unsafe general-purpose interpreter.
+    action_kind = "python_check" if _supports_embedded_python(sample_code) else "python_syntax_check"
     return [
         ValidationAction(
             id=f"{lesson_id}-example",
-            kind="python_check",
+            kind=action_kind,
             input={"code": sample_code},
-            expected={"stdout": expected},
+            expected={"stdout": expected} if action_kind == "python_check" else {},
             timeout_seconds=10,
         )
     ]
+
+
+def _supports_embedded_python(code: str) -> bool:
+    """Return whether the bounded interpreter can execute the complete sample."""
+    try:
+        embedded_python.run(code)
+    except (SyntaxError, embedded_python.RunnerError):
+        return False
+    return True
+
+
+def _validate_python_syntax(code: str) -> ast.Module:
+    if len(code) > 6000:
+        raise CourseValidationError("Python 示例代码超过长度限制")
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        line = f"（第 {exc.lineno} 行）" if exc.lineno else ""
+        raise CourseValidationError(f"Python 示例语法错误{line}") from exc
+    if sum(1 for _ in ast.walk(tree)) > 1500:
+        raise CourseValidationError("Python 示例代码过于复杂")
+    return tree
 
 
 def plan_for_spec(course: str, lesson_id: str, spec: Any, *, source: str = "lesson_generation") -> ValidationPlan:
@@ -156,6 +185,18 @@ def _run_action(action: ValidationAction, workspace: Path) -> ValidationEvidence
             else:
                 status = "passed"
             observations = {"language": "python", "checked_output": expected is not None}
+        elif action.kind == "python_syntax_check":
+            code = action.input.get("code")
+            if not isinstance(code, str) or not code.strip():
+                raise CourseValidationError("Python 语法验证缺少代码")
+            tree = _validate_python_syntax(code)
+            status = "passed"
+            observations = {
+                "language": "python",
+                "execution_mode": "syntax_only",
+                "ast_nodes": sum(1 for _ in ast.walk(tree)),
+                "reason": "完整项目示例超出课件内嵌运行器的受控语法范围",
+            }
         elif action.kind == "file_exists":
             target = _workspace_file(workspace, action.input.get("path"))
             exists = target.is_file()
@@ -237,12 +278,23 @@ def run_plan(base: Path, plan: ValidationPlan, *, run_id: str | None = None) -> 
         item = _run_action(action, workspace)
         evidence.append(item)
         _write_json(root / "evidence" / f"{action.id}.json", item.model_dump(mode="json"))
+    action_by_id = {action.id: action for action in plan.actions}
+    static_checks = [
+        item for item in evidence
+        if action_by_id.get(item.action_id, None)
+        and action_by_id[item.action_id].kind == "python_syntax_check"
+    ]
     if not evidence:
         status = "passed"
         execution_status = "skipped"
     elif all(item.status == "passed" for item in evidence):
         status = "passed"
-        execution_status = "passed"
+        if len(static_checks) == len(evidence):
+            execution_status = "skipped"
+        elif static_checks:
+            execution_status = "partial"
+        else:
+            execution_status = "passed"
     elif any(item.status == "blocked" for item in evidence):
         status = "blocked"
         execution_status = "failed"

@@ -31,6 +31,7 @@ ArtifactKind = Literal[
 EmbeddedMode = Literal["form", "code_runner", "preview", "terminal", "simulator", "dataset_viewer", "image_viewer"]
 ValidationActionKind = Literal[
     "python_check",
+    "python_syntax_check",
     "file_exists",
     "text_match",
     "json_match",

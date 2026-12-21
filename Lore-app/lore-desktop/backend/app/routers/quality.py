@@ -156,9 +156,9 @@ def course_quality(
                     for item in items
                     if isinstance(item, dict)
                 ]
-                terms = [entry.as_dict() for entry in glossary.for_lesson(
+                terms = glossary.for_lesson(
                     glossary.load(base), curriculum["nodes"][index - 1].get("concepts") or []
-                )]
+                )
             except (OSError, ValueError, KeyError, IndexError, TypeError):
                 continue
             lesson_map[node_id] = {

@@ -99,6 +99,7 @@ def initialize() -> None:
             CREATE TABLE IF NOT EXISTS course_jobs (
                 uid TEXT NOT NULL, id TEXT NOT NULL,
                 goal TEXT NOT NULL, level TEXT NOT NULL, created REAL NOT NULL,
+                last_attempt REAL,
                 status TEXT NOT NULL, stage TEXT NOT NULL, error TEXT NOT NULL DEFAULT '',
                 slug TEXT, node_id TEXT, model_ref TEXT, retry_model_ref TEXT,
                 web_search INTEGER NOT NULL DEFAULT 0, milestone INTEGER NOT NULL DEFAULT 0,
@@ -136,6 +137,7 @@ def initialize() -> None:
             "fallback_model": "TEXT NOT NULL DEFAULT ''",
             "resume_from": "TEXT NOT NULL DEFAULT ''",
             "lesson_filter": "TEXT NOT NULL DEFAULT ''",
+            "last_attempt": "REAL",
         }
         columns = {column[1] for column in db.execute("PRAGMA table_info(course_jobs)")}
         for name, definition in definitions.items():
@@ -214,6 +216,7 @@ def public_job(row: sqlite3.Row, snapshot: tuple | None = None) -> dict:
         checkpoint = None
     return {
         "id": row["id"], "status": status, "stage": stage, "error": error,
+        "created_at": row["created"], "last_attempt_at": row["last_attempt"] or row["created"],
         "ready": status == "ready", "started": started, "course": course,
         "goal": row["goal"], "kind": "lesson" if row["node_id"] else "course",
         "milestone": (3 if row["node_id"] else 4) if status == "ready" else row["milestone"],
@@ -290,6 +293,21 @@ def current_job():
         row = latest(db, account_id.get())
     job = public_job(row) if row else None
     return job if job and (row["status"] != "ready" or job["course"]) else None
+
+
+@router.get("/summary")
+def summary(limit: int = 20, offset: int = 0):
+    """Compact cross-course task list used by the course workspace."""
+    limit = max(1, min(limit, 100))
+    offset = max(0, offset)
+    with database() as db:
+        rows = db.execute(
+            """SELECT * FROM course_jobs WHERE uid=?
+               ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?""",
+            (account_id.get(), limit, offset),
+        ).fetchall()
+    jobs = [public_job(row) for row in rows]
+    return {"items": jobs, "limit": limit, "offset": offset, "has_more": len(jobs) == limit}
 
 
 class LessonRequest(BaseModel):
@@ -608,7 +626,7 @@ def remember_request(db, uid: str, request_id: str, job_id: str) -> None:
 
 def queue_retry(db, uid: str, key: str) -> None:
     db.execute(
-        "UPDATE course_jobs SET status='queued', stage=?, error='', created=? WHERE uid=? AND id=?",
+        "UPDATE course_jobs SET status='queued', stage=?, error='', last_attempt=? WHERE uid=? AND id=?",
         (WAITING, time.time(), uid, key),
     )
 
@@ -648,7 +666,7 @@ def claim():
         row = db.execute("SELECT * FROM course_jobs WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
         if row:
             db.execute(
-                "UPDATE course_jobs SET status='running', stage=? WHERE uid=? AND id=?",
+                "UPDATE course_jobs SET status='running', stage=?, last_attempt=COALESCE(last_attempt, created) WHERE uid=? AND id=?",
                 ("核查现有课件" if row["node_id"] else "分析学习目标，规划课程顺序", row["uid"], row["id"]),
             )
     return row
@@ -703,6 +721,14 @@ async def run(row: sqlite3.Row) -> None:
                 "SELECT status FROM course_jobs WHERE uid=? AND id=?", (uid, key)
             ).fetchone()
             if current:
+                # Cancellation is a terminal request from the HTTP layer. The
+                # worker may still emit one already-started progress event or
+                # enter its error handler after the request changes the row to
+                # ``cancelling``. Keep those late events from producing an
+                # illegal ``cancelling -> running/failed`` transition. The
+                # finalizer below persists the cancelled state.
+                if current["status"] == "cancelling" and status != "cancelled":
+                    return
                 require_status_transition(current["status"], status)
             details = checkpoint or {}
             phase = str(details.get("phase") or "")

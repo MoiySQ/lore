@@ -73,7 +73,7 @@ def quality_report(data: dict[str, Any]) -> dict[str, Any]:
                                 ("facts", "课程事实"), ("examples", "示例可执行性"),
                                 ("exercises", "练习有效性"), ("coherence", "跨课时连贯性")):
             checks.append(_check(check_id, title, [], skipped=True))
-        return {"version": "course-quality.2", "checks": checks,
+        return {"version": "course-quality.3", "checks": checks,
                 "problems": missing, "summary": {"passed": 0, "failed": 1, "skipped": 6}}
 
     structure: list[dict[str, str]] = []
@@ -211,7 +211,7 @@ def quality_report(data: dict[str, Any]) -> dict[str, Any]:
         "failed": sum(check["status"] == "failed" for check in checks),
         "skipped": sum(check["status"] == "skipped" for check in checks),
     }
-    return {"version": "course-quality.2", "checks": checks,
+    return {"version": "course-quality.3", "checks": checks,
             "problems": all_problems, "summary": summary}
 
 
@@ -367,7 +367,7 @@ def evaluate_course_quality(
               if item["score"] is not None and item["id"] in weights]
     total = round(sum(score * weight for score, weight in scored) / sum(weight for _, weight in scored), 1)
     return {
-        "version": "course-quality.2",
+        "version": "course-quality.3",
         "seed": seed,
         "sampled_nodes": inspected,
         "sample_size": len(sample),

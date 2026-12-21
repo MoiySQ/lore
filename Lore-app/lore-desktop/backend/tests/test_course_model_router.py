@@ -95,3 +95,52 @@ def test_activity_list_shape_is_mapped_to_typed_sections():
     assert value["apply"]["outputs"][0]["value"] == "1"
     assert value["apply"]["outputs"][1]["name"] == "result_2"
     assert value["assessment"] is None
+
+
+def test_activity_choice_deduplicates_redundant_distractor_without_changing_answer():
+    value = course_facts.coerce_activities_payload({
+        "quick": {
+            "question": "哪一个是输入文件？",
+            "options": ["input.csv", "input.csv ", "output.csv"],
+            "correct": 0,
+        },
+        "apply": {
+            "instruction": "读取文件",
+            "fixture": "input.csv",
+            "outputs": [{"name": "结果", "meaning": "文件名", "value": "input.csv"}],
+            "hint": "看文件名",
+            "explanation": "输入文件是 input.csv",
+        },
+        "challenge": {
+            "question": "哪一个是输出文件？",
+            "options": ["output.csv", "output.csv", "input.csv"],
+            "correct": 0,
+        },
+    })
+    assert value["quick"]["options"] == ["input.csv", "output.csv"]
+    assert value["quick"]["correct"] == 0
+    assert value["challenge"]["options"] == ["output.csv", "input.csv"]
+    assert value["challenge"]["correct"] == 0
+
+
+def test_activity_choice_keeps_two_duplicate_options_for_strict_rejection():
+    value = course_facts.coerce_activities_payload({
+        "quick": {
+            "question": "哪一个是输入文件？",
+            "options": ["input.csv", " input.csv "],
+            "correct": 0,
+        },
+        "apply": {
+            "instruction": "读取文件",
+            "fixture": "input.csv",
+            "outputs": [{"name": "结果", "meaning": "文件名", "value": "input.csv"}],
+            "hint": "看文件名",
+            "explanation": "输入文件是 input.csv",
+        },
+        "challenge": {
+            "question": "哪一个是输出文件？",
+            "options": ["output.csv", "input.csv"],
+            "correct": 0,
+        },
+    })
+    assert value["quick"]["options"] == ["input.csv", " input.csv "]

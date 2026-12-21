@@ -689,6 +689,9 @@ export const api = {
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}`, {
       cache: "no-store", signal,
     }),
+  getCourseJobSummary: (limit = 20, offset = 0, signal?: AbortSignal) =>
+    jsonFetch<{items: import("./learning").CourseJob[]; limit: number; offset: number; has_more: boolean}>(
+      `/api/course-jobs/summary?limit=${limit}&offset=${offset}`, {cache: "no-store", signal}),
   interviewCourse: (goal: string, level: string, turns: import("./learning").CourseTurn[], model: import("./types").ActiveProvider) =>
     jsonFetch<import("./learning").CourseBrief>("/api/course-jobs/interview", {
       method: "POST", body: JSON.stringify({goal, level, turns, model}),

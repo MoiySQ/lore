@@ -110,6 +110,9 @@ DEFAULT_SYSTEM_PROMPT = PERSONA_PROMPT
 DEFAULT_FEATURES: dict[str, Any] = {
     "project_command_execution": False,
     "web_container_runtime": False,
+    # Keeps the legacy course generator as the default. When enabled, newly
+    # created courses receive an independent LCE shadow plan for comparison.
+    "lce_shadow_mode": False,
     "max_project_runtime_seconds": 300,
     "max_project_output_bytes": 20000,
     "max_active_project_processes": 1,

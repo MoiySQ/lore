@@ -102,3 +102,54 @@ def for_lesson(entries: list[GlossaryEntry], concepts: list[str] | None = None) 
     concept_text = " ".join(concepts or []).casefold()
     ordered = sorted(entries, key=lambda item: (item.term.casefold() not in concept_text, item.term))
     return [item.as_dict() for item in ordered]
+
+
+def render_from_facts(facts: Any) -> str:
+    """Create a deterministic beginner glossary from approved course facts.
+
+    The compiler already owns the names and purposes of capabilities, project
+    interfaces, formats, and environments. Turning those facts into a small
+    Markdown glossary guarantees that every new course has a usable glossary
+    even when the model omitted a separate document.
+    """
+    rows: list[tuple[str, str, str, str]] = []
+    contract = getattr(facts, "contract", None)
+    if contract:
+        for value in getattr(contract, "known", []) or []:
+            text = str(value).strip()
+            if text:
+                rows.append((text, "学习者在开课时已经说明的背景知识。", "后续课程会把它作为已知起点使用。", ""))
+        if getattr(contract, "environment", ""):
+            rows.append(("课程环境", str(contract.environment), "说明本课程在哪种环境中完成操作。", ""))
+    plan = getattr(facts, "plan", None)
+    for item in getattr(plan, "capabilities", []) or []:
+        name = str(getattr(item, "name", "")).strip()
+        if name:
+            rows.append((name, f"本课程要掌握的一项能力：{name}。", str(getattr(item, "evidence", "")).strip() or "通过本课练习观察是否会做。", ""))
+    project = getattr(plan, "project", None)
+    for item in getattr(project, "interfaces", []) or []:
+        name = str(getattr(item, "name", "")).strip()
+        if name:
+            rows.append((name, f"项目中的一个输入或输出接口，名称是「{name}」。",
+                         f"输入：{getattr(item, 'input', '')}；输出：{getattr(item, 'output', '')}", ""))
+    for item in getattr(project, "formats", []) or []:
+        name = str(getattr(item, "name", "")).strip()
+        if name:
+            rows.append((name, f"项目中约定数据如何组织的格式，名称是「{name}」。",
+                         "帮助不同步骤用一致的方式交换数据。", ""))
+    for item in getattr(project, "environments", []) or []:
+        name = str(getattr(item, "name", "")).strip()
+        if name:
+            rows.append((name, f"完成课程实践所需的{getattr(item, 'kind', '课程')}环境。",
+                         str(getattr(item, "purpose", "")).strip() or "用于运行和验证课程示例。", ""))
+
+    unique: dict[str, tuple[str, str, str, str]] = {}
+    for row in rows:
+        unique.setdefault(row[0].casefold(), row)
+    lines = ["# 课程名词库", "", "本词库由课程设计事实自动生成。术语第一次出现时应结合本页解释阅读。", ""]
+    for term, definition, purpose, aliases in sorted(unique.values(), key=lambda row: row[0].casefold()):
+        lines.extend([f"**{term}**:", definition, f"用途：{purpose}"])
+        if aliases:
+            lines.append(f"_Avoid_: {aliases}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"

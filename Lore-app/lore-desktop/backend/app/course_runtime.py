@@ -212,6 +212,9 @@ class Run:
             system += (
                 "\napply.outputs 最多 8 项。若一个任务有多个相关结果，请合并为少量可独立判定的字段，"
                 "不要把解释、过程、假设或同一结果的不同表述拆成额外输出。"
+                "\nquick 和 challenge 的 options 必须至少有两个语义不同的可见选项。"
+                "不得通过大小写、空白、标点或同义改写制造重复选项。"
+                "先核对 correct 指向的唯一正确项，再填写其 0 起始下标。"
             )
         elif role == "roadmap":
             system += (

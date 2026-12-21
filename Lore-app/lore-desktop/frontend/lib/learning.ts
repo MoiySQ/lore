@@ -45,6 +45,8 @@ export type CourseBrief = {summary: string; level: string; question: string; cho
 export type CourseJob = {
   depth?: string;
   id: string;
+  created_at?: number;
+  last_attempt_at?: number;
   status: "queued" | "running" | "cancelling" | "cancelled" | "failed" | "ready";
   goal?: string;
   level?: string;

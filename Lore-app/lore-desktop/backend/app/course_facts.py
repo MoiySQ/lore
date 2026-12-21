@@ -17,7 +17,7 @@ from .course_domains import select_domain
 from .plugin_contracts import EmbeddedPlugin, PluginUse, manifest_for, validate_embedded_plugin, validate_plugin_use
 
 FILE = "course-facts.json"
-VERSION = "course-compiler.3"
+VERSION = "course-compiler.4"
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
 
 
@@ -455,6 +455,40 @@ def coerce_activities_payload(value: Any) -> Any:
             item["options"] = [
                 part.strip() for part in re.split(r"[\r\n;；、]+", options) if part.strip()
             ]
+        # A model can occasionally repeat a distractor while otherwise
+        # returning a usable question. Remove only redundant options when
+        # there are more than the contract minimum. This never invents an
+        # answer and preserves the explicitly marked correct option. If
+        # removing duplicates would leave fewer than two options, keep the
+        # original payload so the strict Choice validator can reject it and
+        # request a genuine model correction.
+        options = item.get("options")
+        correct = item.get("correct")
+        if isinstance(options, list) and len(options) > 2 and isinstance(correct, int):
+            normalized: dict[str, int] = {}
+            kept: list[Any] = []
+            correct_value = options[correct] if 0 <= correct < len(options) else None
+            for index, option in enumerate(options):
+                key = " ".join(str(option).split()).casefold()
+                prior = normalized.get(key)
+                if prior is None:
+                    normalized[key] = index
+                    kept.append(option)
+                    continue
+                # Keep the explicitly correct occurrence if a duplicate
+                # happens to be marked as correct, otherwise keep the first
+                # occurrence and discard the redundant later distractor.
+                if index == correct and prior != correct:
+                    kept[prior] = option
+                    normalized[key] = index
+                    continue
+            if len(kept) >= 2 and len(kept) < len(options):
+                item["options"] = kept
+                if correct_value is not None:
+                    item["correct"] = next(
+                        (idx for idx, option in enumerate(kept) if option == correct_value),
+                        correct,
+                    )
         return item
 
     def result_task(item: Any) -> Any:
@@ -1023,7 +1057,9 @@ def indexed(items):
 
 
 class CourseFacts(Fact):
-    version: Literal["course-compiler.3"] = VERSION
+    # course-compiler.3 remains readable so existing courses and progress can
+    # be opened while new plans are written with the current schema.
+    version: Literal["course-compiler.3", "course-compiler.4"] = VERSION
     contract: LearningContract
     plan: MilestonePlan
     domain: DomainProfile = Field(default_factory=DomainProfile)
@@ -1086,7 +1122,6 @@ class CourseFacts(Fact):
                         checks.extend(self.contract.must_have[i - 1] for i in self.plan.final_checks)
                     checkpoint = {"task": stage.deliverable, "variant": stage.variant,
                                   "evidence": "\n".join(dict.fromkeys(checks))}
-                    prereqs = [node["id"] for node in result]
                 result.append(dict(id=key, sequence=seq, milestone_id=stage.id, title=lesson.title,
                                    goal=lesson.goal, teaches=lesson.teaches, requires=requires,
                                    environments=lesson.environments, embedded_tools=lesson.embedded_tools,
@@ -1129,7 +1164,19 @@ class CourseFacts(Fact):
                 node.update(checkpoint=task, teaches=row["teaches"], requires=row["requires"])
             nodes.append(node)
             edges.extend({"from": p, "to": row["id"], "reason": "前置能力"} for p in row["prerequisites"])
-        return {"nodes": nodes, "edges": edges}
+        # Keep the dependency graph sparse. Stage checkpoints are represented
+        # by their own checkpoint payload and milestone metadata, rather than
+        # by synthetic edges to every historical lesson.
+        relations = [
+            {"from": edge["from"], "to": edge["to"], "kind": "required",
+             "reason": edge["reason"]}
+            for edge in edges
+        ]
+        for node in nodes:
+            if node.get("checkpoint"):
+                relations.append({"from": node["milestone_id"], "to": node["id"],
+                                  "kind": "coverage", "reason": "阶段验收覆盖"})
+        return {"nodes": nodes, "edges": edges, "relations": relations}
 
     def coherence_report(self, outlines: list[dict] | None = None) -> dict:
         """Build a deterministic long-course throughline report."""

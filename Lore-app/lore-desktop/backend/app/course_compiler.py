@@ -365,7 +365,7 @@ def verified(base: Path, index: int, key: str, facts: CourseFacts | None = None,
             return False
         manifest = ArtifactManifest.model_validate_json(marker.read_bytes())
         facts = facts or load(base)
-        if not facts or manifest.compiler_version != VERSION or manifest.lesson_id != key:
+        if not facts or manifest.compiler_version not in {"course-compiler.3", VERSION} or manifest.lesson_id != key:
             return False
         scope = facts.scope(index, outlines=outlines)
         required = paths(index, key)

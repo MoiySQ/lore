@@ -1,6 +1,8 @@
 from pathlib import Path
 
 from app.glossary import load, parse
+from types import SimpleNamespace
+from app.glossary import render_from_facts
 
 
 def test_parse_template_glossary():
@@ -16,3 +18,21 @@ def test_parse_template_glossary():
 
 def test_load_missing_glossary(tmp_path: Path):
     assert load(tmp_path) == []
+
+
+def test_render_from_facts_contains_course_terms():
+    facts = SimpleNamespace(
+        contract=SimpleNamespace(known=["Python 基础"], environment="本地工作区"),
+        plan=SimpleNamespace(
+            capabilities=[SimpleNamespace(name="读取文件", evidence="成功读取示例文件")],
+            project=SimpleNamespace(
+                interfaces=[], formats=[],
+                environments=[SimpleNamespace(name="Python 环境", kind="python_runtime",
+                                               purpose="运行课程代码")],
+            ),
+        ),
+    )
+    output = render_from_facts(facts)
+    assert "# 课程名词库" in output
+    assert "**读取文件**:" in output
+    assert "**Python 环境**:" in output

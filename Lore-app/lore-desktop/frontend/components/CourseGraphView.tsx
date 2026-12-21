@@ -194,6 +194,7 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
             <LessonTabs target={{slug, id: selected.id, title: selected.title, workspace, courseView: learningView}}
               view="overview" published={selected.published !== false} showPractice={!!selected.checkpoint_required}/>
           </header>
+          <CourseNodeContext node={selected} nodes={nodes}/>
           <div className="min-h-0 flex-1 overflow-hidden">
             <NodeDetail key={selected.id} slug={slug} workspace={workspace} node={selected}
               nodeTitles={Object.fromEntries(nodes.map(node => [node.id, node.title]))} courseView={learningView}
@@ -242,6 +243,33 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
         </section>}
       </div>)}
   </div>;
+}
+
+function CourseNodeContext({node, nodes}: {node: GraphNode; nodes: GraphNode[]}) {
+  const titles = Object.fromEntries(nodes.map(item => [item.id, item.title]));
+  const prerequisites = node.prerequisites.map(id => titles[id] ?? id);
+  return <details className="shrink-0 border-b bg-[var(--surface-muted)] px-4 py-2 text-xs sm:px-6">
+    <summary className="cursor-pointer font-medium text-[var(--foreground)]">
+      这节课为什么在这里
+      <span className="ml-2 text-secondary">
+        {prerequisites.length ? `前置 ${prerequisites.length} 项` : "没有必须前置"}
+      </span>
+    </summary>
+    <div className="mt-2 grid gap-2 text-secondary sm:grid-cols-2">
+      <div>
+        <p className="font-medium text-[var(--foreground)]">学习前需要会</p>
+        <p>{prerequisites.length ? prerequisites.join("、") : "可以从当前课程起点开始。"}</p>
+      </div>
+      <div>
+        <p className="font-medium text-[var(--foreground)]">本课新增能力</p>
+        <p>{node.objective || node.problem || "完成本课目标并留下可观察成果。"}</p>
+      </div>
+      {!!node.concepts.length && <div className="sm:col-span-2">
+        <p className="font-medium text-[var(--foreground)]">本课名词与概念</p>
+        <p>{node.concepts.join("、")}</p>
+      </div>}
+    </div>
+  </details>;
 }
 
 function CourseResources({course, workspace}: {course: CourseDetail; workspace?: string | null}) {

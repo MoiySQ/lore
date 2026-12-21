@@ -66,7 +66,34 @@ def test_initialize_adds_missing_columns_to_existing_jobs_database(monkeypatch, 
         columns = {row[1] for row in db.execute("PRAGMA table_info(course_jobs)")}
     assert {"slug", "node_id", "model_ref", "retry_model_ref", "web_search",
             "milestone", "all_lessons", "completed_lessons", "depth", "contract",
-            "metrics", "regenerate"} <= columns
+            "metrics", "regenerate", "last_attempt"} <= columns
+
+
+def test_summary_is_cross_course_and_retry_keeps_original_creation_time():
+    # Course jobs are exposed by the desktop runtime.  The compatibility
+    # ``app.main`` fixture intentionally omits the persistent job scheduler.
+    with TestClient(app) as client:
+        first = enqueue(client)
+        running = client.get(first).json()
+        original_created = running["created_at"]
+        client.post(first + "/cancel")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            cancelled = client.get(first).json()
+            # The fixture provider can finish a tiny two-lesson course before
+            # the cancellation request reaches the worker. A completed job is
+            # already terminal and must preserve the same creation timestamp.
+            if cancelled["status"] in {"cancelled", "ready"}:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(f"任务未在预期时间内停止：{cancelled}")
+        retried = client.post(first + "/retry").json()
+        assert retried["created_at"] == original_created
+        assert retried["last_attempt_at"] >= original_created
+        summary = client.get("/api/course-jobs/summary?limit=10").json()
+        assert summary["items"][0]["id"] == running["id"]
+        assert summary["items"][0]["created_at"] == original_created
 
 
 def test_course_job_status_transitions_have_explicit_boundaries():

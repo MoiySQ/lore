@@ -26,7 +26,7 @@ def test_quality_evaluator_is_reproducible_and_reports_dimensions():
     first = evaluate_course_quality(_course(), sample_size=1, seed="fixed")
     second = evaluate_course_quality(_course(), sample_size=1, seed="fixed")
     assert first == second
-    assert first["version"] == "course-quality.2"
+    assert first["version"] == "course-quality.3"
     assert first["sample_size"] == 1
     assert {item["id"] for item in first["dimensions"]} >= {
         "structure", "goal_coverage", "engineering", "content", "exercises",

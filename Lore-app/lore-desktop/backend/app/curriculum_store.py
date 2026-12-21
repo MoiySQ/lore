@@ -23,6 +23,7 @@ from typing import Any
 import yaml
 
 from . import course_facts, course_research, workspace_ctx
+from .config import load_settings
 from .yaml_out import dump_yaml
 
 logger = logging.getLogger(__name__)
@@ -367,6 +368,10 @@ def create_subject(
             (pending / course_facts.FILE).write_bytes(course_facts.canonical(facts).encode())
             if research is not None:
                 (pending / course_research.CONTEXT_FILE).write_text(research.model_dump_json(), encoding="utf-8")
+            from . import glossary
+            (pending / "GLOSSARY.md").write_text(
+                glossary.render_from_facts(facts), encoding="utf-8"
+            )
             _write_yaml(pending / "progress.yaml", _progress_payload({
                 "nodes": {}, "misconceptions": [], "project": {"current": ""},
             }))
@@ -374,6 +379,13 @@ def create_subject(
 
             for spec in facts.plan.project.environments:
                 environment_runtime.provision(pending, resolved, spec)
+            features = load_settings().get("features") or {}
+            if features.get("lce_shadow_mode", False):
+                from .lce_adapter import shadow_design_for_facts
+                (pending / "lce-shadow.json").write_text(
+                    json.dumps(shadow_design_for_facts(facts), ensure_ascii=False, indent=2) + "\n",
+                    encoding="utf-8",
+                )
             pending.rename(target)
         return subject_summary(resolved)
 
