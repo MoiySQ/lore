@@ -9,7 +9,7 @@ import type { ActiveProvider } from "@/lib/types";
 import { useRuntime } from "./Runtime";
 
 type Job = Pick<CourseJob, "stage" | "error"> & Partial<Omit<CourseJob, "stage" | "error">>;
-type CourseDraft = {goal: string; webSearch: boolean; allLessons: boolean; model?: ActiveProvider;
+type CourseDraft = {goal: string; webSearch: boolean; allLessons: boolean; budgetUsd?: number; model?: ActiveProvider;
   turns: CourseTurn[]; brief?: CourseBrief; answer: string; interviewError?: string};
 type Studio = {
   draft: CourseDraft; setDraft: Dispatch<SetStateAction<CourseDraft>>;
@@ -17,7 +17,7 @@ type Studio = {
   persistentJobs: boolean;
   asking: boolean; ask: (model: ActiveProvider, answer?: string, initialGoal?: string) => Promise<void>;
   start: (model: ActiveProvider, resume?: CourseJobCourse) => Promise<void>;
-  retry: (id?: string, model?: ActiveProvider) => Promise<void>;
+  retry: (id?: string, model?: ActiveProvider, budgetUsd?: number) => Promise<void>;
   cancel: () => Promise<void>;
   prepare: (target: import("@/lib/learning").LessonTarget) => Promise<void>;
 };
@@ -67,6 +67,8 @@ export function CourseStudio({children}: {children: ReactNode}) {
     if (previous?.id !== result.id || previous.status !== result.status || previous.stage !== result.stage ||
         previous.course?.target.slug !== result.course?.target.slug || previous.error !== result.error ||
         previous.milestone !== result.milestone || previous.completed_lessons !== result.completed_lessons ||
+        JSON.stringify(previous.checkpoint) !== JSON.stringify(result.checkpoint) ||
+        previous.budget_usd !== result.budget_usd ||
         JSON.stringify(previous.metrics) !== JSON.stringify(result.metrics)) {
       setJob(result);
       if ((result.ready && (!previous?.ready || previous.id !== result.id)) ||
@@ -97,9 +99,9 @@ export function CourseStudio({children}: {children: ReactNode}) {
     }
   }
 
-  async function retry(requestedJob?: string, model?: ActiveProvider) {
+  async function retry(requestedJob?: string, model?: ActiveProvider, budgetUsd?: number) {
     const id = requestedJob ?? job?.id;
-    if (persistentJobs && id) await submitRemote(() => api.retryCourseJob(id, model), !requestedJob);
+    if (persistentJobs && id) await submitRemote(() => api.retryCourseJob(id, model, budgetUsd), !requestedJob);
     else if (job?.course) await start(undefined, job.course);
   }
 
@@ -135,13 +137,13 @@ export function CourseStudio({children}: {children: ReactNode}) {
     const input = (brief?.summary ?? goal).trim();
     if (lock.current || (!resume && !input)) return;
     if (persistentJobs) {
-      const key = JSON.stringify([input, level, webSearch, allLessons, model, brief?.contract]);
+      const key = JSON.stringify([input, level, webSearch, allLessons, model, brief?.contract, draft.budgetUsd ?? null]);
       if (request.current?.input !== key) {
         request.current = {id: crypto.randomUUID(), input: key};
       }
       const id = request.current.id;
       await submitRemote(async () => {
-        const result = await api.createCourseJob(id, input, level, webSearch, allLessons, model, "自动", brief?.contract);
+        const result = await api.createCourseJob(id, input, level, webSearch, allLessons, model, "自动", brief?.contract, draft.budgetUsd);
         request.current = null;
         setDraft(current => ({...current, goal: "", turns: [], brief: undefined, answer: ""}));
         return result;

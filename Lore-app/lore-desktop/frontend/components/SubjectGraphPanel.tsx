@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import cytoscape from "cytoscape";
 import clsx from "clsx";
-import { AlertCircle, Loader2, Maximize2 } from "lucide-react";
+import { AlertCircle, Loader2, Maximize2, Search } from "lucide-react";
 import { api } from "@/lib/api";
 import { useSplitRatio } from "@/lib/useResizable";
 import type { CourseDetail, GraphNode, NodeStatus } from "@/lib/types";
@@ -30,6 +30,7 @@ const KIND_FILL: Record<GraphNode["kind"], string> = {
 const EDGE_GRAY = "#9aa5a1";
 // 所有状态和类型均为固定亮底，标签在明暗主题中都需要深色。
 const LABEL_INK = "#0b0f19";
+const STAGE_COLORS = ["#dbeafe", "#dcfce7", "#fef3c7", "#fce7f3", "#ede9fe", "#cffafe"];
 
 function getBrandColor(): string {
   if (typeof document === "undefined") return "#2563eb";
@@ -85,6 +86,18 @@ function buildStyles(): cytoscape.StylesheetJson {
         "overlay-padding": 6,
       },
     },
+    {
+      selector: "node.path-node",
+      style: {
+        "border-width": 2,
+        "border-color": brandColor,
+        "background-color": "#eff6ff",
+      },
+    },
+    {
+      selector: "node.stage-hidden, edge.stage-hidden",
+      style: { display: "none" },
+    },
   ];
 
   for (const status of Object.keys(STATUS_FILL) as NodeStatus[]) {
@@ -93,8 +106,25 @@ function buildStyles(): cytoscape.StylesheetJson {
       style: { "background-color": STATUS_FILL[status] },
     });
   }
+  STAGE_COLORS.forEach((color, index) => {
+    styles.push({
+      selector: `node[stageIndex="${index + 1}"]`,
+      style: {"background-color": color},
+    });
+  });
+  // Selection/path emphasis must remain visible after stage colors are applied.
+  styles.push({
+    selector: "node.path-node",
+    style: {"background-color": pathTint(brandColor), "border-width": 2},
+  });
 
   return styles;
+}
+
+function pathTint(color: string): string {
+  // Cytoscape accepts CSS colors but not color-mix(). Keep the path tint stable
+  // and readable in both themes without parsing arbitrary user input.
+  return color === "#4ade80" || color === "#1c5a40" ? "#dcfce7" : "#dbeafe";
 }
 
 type CanvasSize = {width: number; height: number};
@@ -192,6 +222,7 @@ export function SubjectGraphPanel({
   const split = useSplitRatio({ storageKey: splitStorageKey, defaultRatio: 50 });
   const railView = fixedView ?? localView;
   const stacked = layout === "stacked";
+  const [stageFilter, setStageFilter] = useState<number | null>(null);
 
   // 画布容器用 state 承载（而不是 useRef）：getCourse 可能先于容器挂载返回——那一提交里
   // elements 已经非空但容器还没挂载，ref 型依赖不会触发 effect 重跑，图谱就永远建不出来。
@@ -245,6 +276,7 @@ export function SubjectGraphPanel({
         title: n.title,
         status: n.status,
         kind: n.kind,
+        stageIndex: n.stage_index ?? 1,
         index: n.index,
       },
     }));
@@ -340,10 +372,26 @@ export function SubjectGraphPanel({
     }
     cy.batch(() => {
       cy.nodes().removeClass("highlighted");
-      if (selectedNodeId) cy.getElementById(selectedNodeId).addClass("highlighted");
+      cy.nodes().removeClass("path-node");
+      cy.nodes().removeClass("stage-hidden");
+      cy.edges().removeClass("stage-hidden");
+      if (stageFilter != null) {
+        cy.nodes().filter(node => node.data("stageIndex") !== stageFilter).addClass("stage-hidden");
+        cy.edges().filter(edge => edge.source().hasClass("stage-hidden") || edge.target().hasClass("stage-hidden"))
+          .addClass("stage-hidden");
+      }
+      if (selectedNodeId) {
+        const selected = cy.getElementById(selectedNodeId);
+        selected.addClass("highlighted");
+        selected.predecessors("node").addClass("path-node");
+      }
     });
+    if (stageFilter != null && !manualViewport.current) {
+      const visible = cy.elements().not(".stage-hidden");
+      if (visible.nonempty()) cy.fit(visible, 24);
+    }
     resizeGraph.current();
-  }, [elements, graphContainer, railView, selectedNodeId, slug, workspace]);
+  }, [elements, graphContainer, railView, selectedNodeId, slug, workspace, stageFilter]);
 
   const selectNode = useCallback((id: string) => {
     onSelectRef.current?.(id);
@@ -356,13 +404,26 @@ export function SubjectGraphPanel({
     manualViewport.current = false;
     cy.stop(true);
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      cy.fit(undefined, 24);
+      cy.fit(cy.elements().not(".stage-hidden"), 24);
       return;
     }
-    cy.animate({ fit: { eles: cy.elements(), padding: 24 } }, { duration: 200 });
+    cy.animate({ fit: { eles: cy.elements().not(".stage-hidden"), padding: 24 } }, { duration: 200 });
   }, []);
 
   const nodes = course?.graph.nodes ?? [];
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    setStageFilter(null);
+    setQuery("");
+  }, [slug, workspace]);
+  const matching = useMemo(() => {
+    const value = query.trim().toLocaleLowerCase();
+    return value ? nodes.filter(node => `${node.title} ${node.concepts.join(" ")}`.toLocaleLowerCase().includes(value)) : [];
+  }, [nodes, query]);
+  const stageOptions = useMemo(
+    () => [...new Set(nodes.map(node => node.stage_index ?? 1))].sort((a, b) => a - b),
+    [nodes],
+  );
 
   return (
     <div className="flex h-full w-full min-w-0 flex-col">
@@ -402,6 +463,42 @@ export function SubjectGraphPanel({
           </button>
         </div>
       )}
+      {course && !stacked && railView === "graph" && (
+        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2 text-xs" style={{borderColor: "var(--border)"}}>
+          <Search size={14} aria-hidden="true" className="text-secondary"/>
+          <input aria-label="搜索图谱节点" value={query} onChange={event => setQuery(event.target.value)}
+            placeholder="搜索课时或能力" className="min-w-0 flex-1 bg-transparent outline-none"/>
+          {matching[0] && <button type="button" className="text-[var(--link)] hover:underline"
+            onClick={() => {
+              const match = matching[0];
+              const stage = match.stage_index ?? 1;
+              if (stageFilter != null && stageFilter !== stage) setStageFilter(stage);
+              selectNode(match.id);
+            }}>定位</button>}
+        </div>
+      )}
+      {course && !stacked && railView === "graph" && stageOptions.length > 1 && (
+        <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2 text-xs" style={{borderColor: "var(--border)"}}>
+          <label htmlFor="graph-stage-filter">学习阶段</label>
+          <select id="graph-stage-filter" value={stageFilter ?? ""} onChange={event => {
+            const value = event.target.value;
+            setStageFilter(value ? Number(value) : null);
+          }} className="rounded border bg-transparent px-2 py-1">
+            <option value="">全部阶段</option>
+            {stageOptions.map(stage => <option key={stage} value={stage}>阶段 {stage}</option>)}
+          </select>
+          {selectedNodeId && <button type="button" className="ml-auto text-[var(--link)] hover:underline" onClick={() => {
+            const cy = cyRef.current;
+            if (!cy) return;
+            const selected = cy.getElementById(selectedNodeId);
+            if (selected.nonempty()) {
+              manualViewport.current = false;
+              const path = selected.union(selected.predecessors("node"));
+              cy.animate({fit: {eles: path, padding: 32}}, {duration: 200});
+            }
+          }}>聚焦当前路径</button>}
+        </div>
+      )}
 
       {/* 分段内容：两个视图都常驻挂载，用 hidden（display:none）切换，避免画布销毁重建 */}
       <div className="relative min-h-0 flex-1 overflow-hidden">
@@ -430,16 +527,19 @@ export function SubjectGraphPanel({
             <div className="relative min-h-0 flex-1 bg-dot-matrix bg-[var(--surface-canvas)]">
               <div ref={setGraphContainer} data-testid="course-graph-canvas" className="h-full w-full" />
               <button
+            type="button"
                 onClick={resetViewport}
                 className="absolute bottom-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg border bg-surface-card text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                 style={{ borderColor: "var(--border)" }}
                 title="重置视口"
+            aria-label="重置图谱视口"
               >
                 <Maximize2 className="h-4 w-4" />
               </button>
               <div className="sr-only" role="group" aria-label="节点列表">
                 {nodes.map((n) => (
                   <button
+                    type="button"
                     key={n.id}
                     data-testid={`graph-node-${n.id}`}
                     aria-label={`图谱节点 ${n.index}`}
@@ -448,6 +548,17 @@ export function SubjectGraphPanel({
                     {n.index}. {n.title}
                   </button>
                 ))}
+              </div>
+              <div className="pointer-events-none absolute left-3 top-3 rounded-lg border bg-[var(--surface-card)]/90 p-2 text-[10px] shadow-sm">
+                <p className="mb-1 font-medium">学习阶段</p>
+                <div className="flex flex-wrap gap-x-2 gap-y-1">
+                  {(course?.coherence?.milestones ?? []).slice(0, 6).map(stage => (
+                    <span key={stage.id} className="inline-flex items-center gap-1">
+                      <i className="h-2 w-2 rounded-full" style={{background: STAGE_COLORS[(stage.index - 1) % STAGE_COLORS.length]}}/>
+                      阶段 {stage.index}
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -466,16 +577,19 @@ export function SubjectGraphPanel({
                 className="h-full w-full"
               />
               <button
+                type="button"
                 onClick={resetViewport}
                 className="absolute bottom-3 right-3 z-10 flex h-8 w-8 items-center justify-center rounded-lg border bg-surface-card text-secondary transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
                 style={{ borderColor: "var(--border)" }}
                 title="重置视口"
+                aria-label="重置图谱视口"
               >
                 <Maximize2 className="h-4 w-4" />
               </button>
               <div className="sr-only" role="group" aria-label="节点列表">
                 {nodes.map((n) => (
                   <button
+                    type="button"
                     key={n.id}
                     data-testid={`graph-node-${n.id}`}
                     aria-label={`图谱节点 ${n.index}`}

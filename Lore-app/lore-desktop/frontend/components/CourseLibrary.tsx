@@ -17,7 +17,7 @@ export function CourseLibrary({courses}: {courses: SubjectSummary[]}) {
   const {refreshSubjects, activeWorkspace} = useWorkspace();
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"全部" | SubjectSummary["status"]>("全部");
-  const [layout, setLayout] = useState<"list" | "cards">("list");
+  const [layout, setLayout] = useState<"list" | "cards">("cards");
   const search = query.trim().toLowerCase();
   const visible = courses.filter(course => (status === "全部" || course.status === status) &&
     `${course.name} ${course.goal ?? ""}`.toLowerCase().includes(search));
@@ -73,10 +73,15 @@ export function CourseLibrary({courses}: {courses: SubjectSummary[]}) {
   }
   return (
     <section aria-label="课程库" className="course-library">
+        {!!courses.length && <div className="workspace-metrics mb-5">
+          {(["全部", "进行中", "已完成"] as const).map(label => <div key={label}><BookOpen aria-hidden="true"/><span>{label === "全部" ? "全部课程" : label}</span><strong>{label === "全部" ? courses.length : courses.filter(course => course.status === label).length}<small> 门</small></strong></div>)}
+        </div>}
         {!courses.length && <div className="library-empty learning-card rounded-2xl border bg-[var(--surface-card)]">
-          <BookOpen size={24} aria-hidden="true" className="mb-3 text-[var(--link)]"/>
-          <h2 className="text-lg font-semibold">还没有课程</h2>
-          <p className="mb-4 mt-2 text-sm text-secondary">写下想学会的事情，生成课程大纲和第一节课。</p>
+          <BookOpen size={24} aria-hidden="true"/>
+          <div>
+            <h2 className="font-semibold">还没有课程</h2>
+            <p className="mt-1 text-sm text-secondary">写下学习目标，生成课程大纲和第一节课。</p>
+          </div>
           <ActionLink href={COURSE_CREATE_URL}>创建第一门课程</ActionLink>
         </div>}
         {error && !confirmation && <p role="alert" className="mb-4 break-words text-sm text-danger">{error}</p>}

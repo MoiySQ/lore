@@ -370,6 +370,10 @@ def create_subject(
             _write_yaml(pending / "progress.yaml", _progress_payload({
                 "nodes": {}, "misconceptions": [], "project": {"current": ""},
             }))
+            from . import environment_runtime
+
+            for spec in facts.plan.project.environments:
+                environment_runtime.provision(pending, resolved, spec)
             pending.rename(target)
         return subject_summary(resolved)
 
@@ -397,5 +401,11 @@ def delete_subject(slug: str) -> bool:
     directory = subject_dir(slug)
     if not directory.exists():
         return False
+    from . import environment_runtime
+
+    facts = course_facts.load(directory)
+    if facts:
+        for spec in facts.plan.project.environments:
+            environment_runtime.stop(directory, slug, spec)
     shutil.rmtree(directory)
     return True

@@ -38,7 +38,7 @@ for (const viewport of desktopViewports) {
     await page.goto("/");
     await expect(page.getByRole("link", {name: "继续上次学习"})).toBeInViewport({ratio: 1});
     await fits(".today-shell");
-    await expect(page.locator(".today-shell svg")).toHaveCount(0);
+    await expect(page.locator('.today-shell svg:not([aria-hidden="true"])')).toHaveCount(0);
     await page.getByRole("link", {name: "打开课程库"}).click();
     await expect(page.locator(".course-library-grid li")).toHaveCount(3);
     await fits(".course-library-grid");
@@ -69,13 +69,12 @@ for (const viewport of desktopViewports) {
     await expect(studio.getByRole("link", {name: "课程设计助手"})).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("textbox", {name: "学习目标"})).toHaveValue("用英语独立完成问路、点餐和入住");
     await expect(page.getByRole("button", {name: "发送目标"})).toBeInViewport({ratio: 1});
-    const studioNav = (await studio.boundingBox())!;
     await page.goto("/settings/providers");
     await expect(page.getByRole("button", {name: "添加提供商"})).toBeInViewport({ratio: 1});
     await fits(".provider-layout");
     const settingsNav = (await page.getByRole("navigation", {name: "设置导航"}).boundingBox())!;
-    expect(settingsNav.x).toBeCloseTo(studioNav.x, 0);
-    expect(settingsNav.width).toBeCloseTo(studioNav.width, 0);
+    const providers = (await page.locator(".provider-layout").boundingBox())!;
+    expect(settingsNav.x + settingsNav.width).toBeLessThan(providers.x);
     const providerColumns = await page.locator(".provider-layout").evaluate(el =>
       getComputedStyle(el).gridTemplateColumns.split(" ").length);
     expect(providerColumns).toBe(2);

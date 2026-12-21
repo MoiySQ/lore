@@ -137,6 +137,22 @@ def test_openai_turn_omits_reasoning_when_switch_off(monkeypatch):
     assert "extra_body" not in captured
 
 
+def test_kimi_k3_omits_unsupported_temperature(monkeypatch):
+    captured = _capture_openai_turn(monkeypatch, {"model": "kimi-k3.1-pro", "api_format": "openai_chat"})
+    assert "temperature" not in captured
+
+
+def test_kimi_k3_relay_uses_complete_json_transport():
+    from app import provider_adapters
+
+    policy = provider_adapters.resolve({
+        "kind": "custom",
+        "base_url": "https://relay.example/v1",
+        "model": "kimi-k3.1-pro",
+    })
+    assert policy.json_streaming is False
+
+
 @pytest.mark.parametrize("route,expected", [
     (role, {"thinking": {"type": "disabled"}})
     for role in ("plan", "review", "contract", "project", "discipline", "teaching",

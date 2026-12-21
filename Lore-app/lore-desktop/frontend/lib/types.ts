@@ -263,6 +263,8 @@ export interface GraphNode {
   status: NodeStatus;
   notes: string;
   index: number;
+  milestone_id?: string;
+  stage_index?: number;
   next_statuses: NodeStatus[];
   lab_status?: string | null;
 }
@@ -303,6 +305,28 @@ export interface CourseDetail {
     evidence_chunks?: Array<{text: string; url: string; content_hash: string}>;
   } | null;
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
+  environments?: import("./learning").CourseEnvironment[];
+  validation?: {
+    status: "passed" | "partial" | "failed" | "blocked" | "unverified";
+    execution_status: "passed" | "partial" | "failed" | "skipped";
+    runs: number;
+    passed_actions: number;
+    failed_actions: number;
+    last_run_at?: string;
+  };
+  coherence?: {
+    lesson_count: number;
+    milestone_count: number;
+    score?: number;
+    milestones: {id: string; index: number; deliverable: string; lesson_ids: string[]}[];
+    stage_checks?: {id: string; index: number; first_lesson: string; prior_stage?: string | null;
+      deliverable: string; has_transition: boolean}[];
+    coverage?: {capabilities: number; interfaces: string[]; formats: string[]; checkpoints: number};
+    checks: {id: string; milestone_id: string; title: string; stage_index: number; teaches: string[]; requires: string[];
+      missing_prerequisites: string[]; checkpoint: boolean; status: "ok" | "needs_review"}[];
+    warnings: string[];
+    passed: boolean;
+  } | null;
   design?: import("./learning").CourseDesign | null;
 }
 
@@ -384,6 +408,13 @@ export interface AppSettings {
   providers: ProviderEntry[];
   active: ActiveProvider;
   system_prompt: string;
+  features?: {
+    project_command_execution: boolean;
+    web_container_runtime: boolean;
+    max_project_runtime_seconds: number;
+    max_project_output_bytes: number;
+    max_active_project_processes: number;
+  };
   /**
    * 后端内置的默认系统提示词（只读元信息，GET /api/settings 返回）。
    * 「恢复默认」以此为准，避免前端硬编码第二份、与后端口径漂移。
@@ -493,6 +524,9 @@ export type LessonReading = {
   concepts?: string[];
   prerequisites?: string[];
   task?: string;
+  terms?: GlossaryEntry[];
+  environments?: import("./learning").CourseEnvironment[];
+  embedded_tools?: import("./learning").EmbeddedTool[];
   exercises: {
     id: string;
     anchor: string;
@@ -513,6 +547,14 @@ export type LessonReading = {
     证据?: string;
   }[];
 };
+
+export interface GlossaryEntry {
+  term: string;
+  aliases: string[];
+  short_definition: string;
+  status?: string;
+  course_context?: string;
+}
 
 export interface LessonSignal {
   mode: "start" | "apply" | "challenge" | "review";

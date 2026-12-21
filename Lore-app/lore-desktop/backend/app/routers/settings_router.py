@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from ..config import (
     DEFAULT_SYSTEM_PROMPT,
@@ -20,6 +21,7 @@ from ..scope import account_id
 from ..models import ActiveRef, ProviderTestRequest, Settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
+
 
 KEY_MASK = "********"
 
@@ -48,6 +50,21 @@ def get_settings() -> dict[str, Any]:
     return _public_settings(load_settings())
 
 
+@router.post("/providers/{provider_id}/api-key")
+def reveal_provider_api_key(provider_id: str) -> dict[str, Any]:
+    """按用户明确操作读取单个已保存密钥，普通设置接口永远不返回明文。"""
+    provider = next(
+        (item for item in load_settings().get("providers") or [] if item.get("id") == provider_id),
+        None,
+    )
+    if provider is None:
+        raise HTTPException(404, "提供商不存在。")
+    api_key = str(provider.get("api_key") or "")
+    if not api_key:
+        raise HTTPException(404, "该提供商尚未保存 API Key。")
+    return {"api_key": api_key, "has_key": True}
+
+
 def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
     return {
         "revision": settings.get("revision", 0),
@@ -63,6 +80,7 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "system_prompt": settings.get("system_prompt", ""),
         "default_system_prompt": DEFAULT_SYSTEM_PROMPT,
         "ai_setup_completed": settings.get("ai_setup_completed", False),
+        "features": settings.get("features") or {},
     }
 
 
@@ -100,12 +118,16 @@ def update_settings(payload: Settings) -> dict[str, Any]:
                     provider["credential_ref"] = previous["credential_ref"]
                 if same_url and same_format and previous.get("credential_unavailable") and not previous.get("credential_ref"):
                     provider["_legacy_key"] = previous.get("_legacy_key", "")
-            if account_id.get() == "local" and not provider.get("api_key"):
-                provider["enabled"] = False
+            # `enabled` is the user's provider visibility choice. A newly created
+            # provider stays enabled while it is being configured, even before its
+            # credentials and model library are filled in. The UI only assigns it
+            # as the active provider after those requirements have been checked.
             providers.append(provider)
         current["revision"] = revision + 1
         current["providers"] = providers
         current["active"] = incoming.get("active") or {}
+        if "features" in payload.model_fields_set and payload.features is not None:
+            current["features"] = payload.features.model_dump()
         if set_prompt:
             current["system_prompt"] = str(incoming.get("system_prompt") or "")
         return current

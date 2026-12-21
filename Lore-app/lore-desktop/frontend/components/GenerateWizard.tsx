@@ -31,6 +31,7 @@ export function GenerateWizard() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [settingsError, setSettingsError] = useState(false);
   const [retryModel, setRetryModel] = useState<{id?: string; model: ActiveProvider}>();
+  const [retryBudget, setRetryBudget] = useState<{id?: string; value: string}>();
   const [attempt, setAttempt] = useState(0);
   const hydrated = useSyncExternalStore(() => () => {}, () => true, () => false);
 
@@ -54,6 +55,8 @@ export function GenerateWizard() {
   const selectedModel = modelIndex(draft.model) >= 0 ? draft.model : modelIndex(defaultModel) >= 0
     ? defaultModel : persistentJobs ? models[0]?.active : null;
   const jobModel = retryModel?.id === job?.id ? retryModel?.model : undefined;
+  const currentRetryBudget = retryBudget?.id === job?.id ? retryBudget : undefined;
+  const jobBudget = currentRetryBudget?.value ?? job?.budget_usd?.toString() ?? "";
   // Unbound retries use the service default, independently of the new course draft.
   const displayModel = jobModel ?? job?.model ?? defaultModel;
   const modelPlaceholder = settingsError ? "模型读取失败" : !settings ? "正在读取模型…"
@@ -98,7 +101,16 @@ export function GenerateWizard() {
         {modelNotice}
         <div className="course-retry">
           {persistentJobs && modelPicker("继续生成的模型", displayModel, model => setRetryModel({id: job.id, model}))}
-          <Action disabled={persistentJobs && modelIndex(displayModel) < 0} onClick={() => void retry(undefined, jobModel)}>
+          {persistentJobs && job.budget_usd != null && <label className="text-sm">
+            继续预算（美元）
+            <input type="number" min="0.01" max="1000" step="0.01" value={jobBudget}
+              onChange={event => setRetryBudget({id: job.id, value: event.target.value})}
+              className="ml-2 w-24 rounded border bg-transparent px-2 py-1"/>
+          </label>}
+          <Action disabled={persistentJobs && modelIndex(displayModel) < 0} onClick={() => {
+            const budget = jobBudget ? Number(jobBudget) : undefined;
+            void retry(undefined, jobModel, Number.isFinite(budget) && budget! > 0 ? budget : undefined);
+          }}>
             <RotateCw size={15} aria-hidden="true"/>
             {job.kind === "lesson" ? "继续准备课件" : job.all_lessons && job.course ? "继续生成剩余课时"
               : job.course ? "继续生成第一课" : "继续规划大纲"}
@@ -189,9 +201,24 @@ function CourseTask({children, hasModelNotice}: {children: ReactNode; hasModelNo
             ["对象缓存命中", metrics.hits ?? 0],
             ["前缀缓存 token", metrics.prompt_cache_hit_tokens ?? 0],
             ["累计耗时", `${Math.round(metrics.seconds ?? 0)} 秒`],
+            ["估算费用", metrics.pricing_status === "token_only" || metrics.estimated_cost_usd == null
+              ? "仅 token 统计" : `$${metrics.estimated_cost_usd.toFixed(4)}`],
           ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
         </div>
+        {job.budget_usd && <p className="mt-2 text-xs text-secondary">
+          费用预算 ${job.budget_usd.toFixed(2)} · {metrics.pricing_status === "token_only"
+            ? "当前模型未配置价格，仅统计 token"
+            : metrics.pricing_status === "partial"
+            ? `部分调用未配置价格，已估算约 $${((metrics.estimated_cost_usd ?? 0)).toFixed(4)}`
+            : `已用约 $${((metrics.estimated_cost_usd ?? 0)).toFixed(4)}`}
+        </p>}
       </section>}
+      {job.checkpoint && job.checkpoint.status !== "running" && job.checkpoint.status !== "ready" && <p className="mt-2 text-xs text-secondary">
+        {job.checkpoint.status === "retrying" ? "正在根据复核意见修订" : job.checkpoint.status === "failed" ? "失败节点已记录，可从已完成课时继续" : ""}
+        {job.checkpoint.lesson_index && job.checkpoint.total_lessons
+          ? ` · 第 ${job.checkpoint.lesson_index}/${job.checkpoint.total_lessons} 节`
+          : ""}
+      </p>}
       {metrics && <details className="my-3 rounded-xl border px-3 py-2">
         <summary className="min-h-8 cursor-pointer content-center text-sm font-medium">生成统计与质量检查</summary>
         <dl className="grid gap-2 text-sm sm:grid-cols-2">
@@ -254,7 +281,7 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
   selectedModel?: ActiveProvider | null; modelField: ReactNode; modelNotice: ReactNode; hydrated: boolean;
 }) {
   const {busy, start, draft, setDraft, persistentJobs, ask, asking} = useStudio();
-  const {goal, webSearch, allLessons, turns, brief, answer} = draft;
+  const {goal, webSearch, allLessons, budgetUsd, turns, brief, answer} = draft;
   const router = useRouter();
   const input = useRef<HTMLTextAreaElement>(null);
   const ready = !!brief && !brief.question;
@@ -317,7 +344,7 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
         </div>}
         <div className="course-input">
           <textarea ref={input} aria-label={brief ? "自定义回答" : "学习目标"} disabled={asking}
-            className="block w-full resize-y bg-transparent p-2 text-sm leading-6 outline-none"
+            className="block w-full resize-y bg-transparent p-2 text-sm leading-6"
             rows={brief ? 2 : 3} maxLength={600} placeholder={ready ? "还想调整什么？在这里补充" : brief ? "输入自己的回答…" : "例如，我会一点 Python，想学会自动整理每周的销售报表。"}
             value={text} onKeyDown={event => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -358,9 +385,21 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
               <option value="all">大纲和全部课时</option>
             </select>
           </label>}
+          {persistentJobs && <label className="block text-sm font-medium">
+            费用预算（美元）
+            <input type="number" min="0.01" max="1000" step="0.01" value={budgetUsd ?? ""}
+              placeholder="不设上限"
+              inputMode="decimal" aria-describedby="course-budget-description"
+              onChange={event => {
+                const value = event.target.value;
+                const parsed = value ? Number(value) : undefined;
+                setDraft(current => ({...current, budgetUsd: parsed && Number.isFinite(parsed) && parsed > 0 && parsed <= 1000 ? parsed : undefined}));
+              }}/>
+          </label>}
         </div>
-        <p className="mt-2 text-xs leading-5 text-secondary">
+        <p id="course-budget-description" className="mt-2 text-xs leading-5 text-secondary">
           课时与内容按目标规划。{allLessons ? "全部生成耗时较长，后续课件无法根据作答调整。" : "后续课时按需生成，可根据近期作答调整难度。"}
+          {budgetUsd ? ` 达到约 $${budgetUsd.toFixed(2)} 的可计价费用后会暂停，已完成课件会保留。未配置价格的模型仍以 token 统计。` : " 可设置费用上限，便于控制长课程成本。"}
         </p>
         <label className="studio-switch">
           <Globe size={18} aria-hidden="true"/>

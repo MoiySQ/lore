@@ -42,7 +42,8 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
   const router = useRouter();
   const {refreshSubjects} = useWorkspace();
   const target = {slug, id: nodeId, title: "", workspace, courseView};
-  const reading = readingURL(target, question && version ? {question, version} : undefined);
+  const reading = readingURL(target, question && version ? {question, version} : undefined,
+    anchor === "独立验收" ? anchor : undefined);
   const job = useStudio()?.job;
   const refreshed = job?.ready && job.course?.target.slug === slug && job.course?.target.id === nodeId;
   const [sheet, setSheet] = useState<PracticeState>();
@@ -150,10 +151,9 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
   return <div className="practice-board flex h-full min-w-0 flex-col bg-[var(--surface-canvas)]">
     {!embedded && <LessonNavigation target={{...target, title: sheet?.lesson.title || ""}} view="practice"/>}
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="practice-layout mx-auto grid max-w-[1450px] gap-4 px-4 py-5 sm:px-7">
-        {items.length > 0 && <nav aria-label="题号导航" className="min-w-0 self-start rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-4">
-          <p className="mb-3 text-sm font-semibold">已提交 {completed} / {items.length} 题</p>
-          <progress aria-label="答题进度" className="course-progress mb-3" max={items.length} value={completed}/>
+      <div className="practice-layout mx-auto grid max-w-4xl grid-cols-1 gap-4 px-4 py-5 sm:px-7">
+        {items.length > 0 && <nav aria-label="题号导航" className="flex min-w-0 flex-wrap items-center gap-3">
+          <p className="text-sm font-semibold tabular-nums" aria-live="polite">已提交 {completed} / {items.length} 题</p>
           <div className="flex flex-wrap gap-2">
             {items.map((item, i) => {
               const state = progress[item.id];
@@ -170,7 +170,10 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
               </button>;
             })}
           </div>
-          <p className="mt-3 text-xs opacity-70">圆点为草稿，勾号为已提交</p>
+          {sheet && selected?.anchor && <Link className="ml-auto inline-flex min-w-0 items-center gap-1 break-words text-sm text-[var(--link)] hover:underline"
+            href={readingURL(target, {question: selected.id, version: sheet.version}, selected.anchor)} scroll={false}>
+            <BookOpen size={16} className="shrink-0" aria-hidden="true"/><span className="min-w-0">查看原文 · {selected.anchor}</span>
+          </Link>}
         </nav>}
         <section aria-label="作答区" className="min-w-0 space-y-4">
           {error && <LearningError text={error}/>}
@@ -196,7 +199,7 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
               <div className="mt-2"><Markdown content={sheet.checkpoint.lab_task}/></div>
             </details>}
           </section>}
-          {sheet && items.map((item, i) => <div key={JSON.stringify([sheet.version, item.id])} hidden={item.id !== selected?.id}>
+          {sheet && items.map((item, i) => <div className="practice-item" key={JSON.stringify([sheet.version, item.id])} hidden={item.id !== selected?.id}>
             <PracticeQuestion slug={slug} nodeId={nodeId} workspace={workspace} item={item} version={sheet.version} number={i + 1}
               remoteDraft={sheet.drafts[item.id]} remoteResult={sheet.results[item.id]} outdated={outdated}
               onProgress={onProgress}
@@ -211,12 +214,7 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
             </Action>
           </div>}
         </section>
-        {sheet && <aside aria-label="课时资料" className="min-w-0 self-start rounded-2xl border border-[var(--border)] bg-[var(--surface-card)] p-4">
-          <h2 className="flex items-center gap-2 text-sm font-semibold"><BookOpen size={16} aria-hidden="true"/>课时资料</h2>
-          {sheet.lesson.objective && <div className="mt-3 text-sm"><Markdown content={sheet.lesson.objective}/></div>}
-          {selected?.anchor && <Link className="mt-3 block break-words border-t pt-3 text-sm text-[var(--link)] underline"
-            href={readingURL(target, {question: selected.id, version: sheet.version}, selected.anchor)} scroll={false}>查看原文 · {selected.anchor}</Link>}
-          {(sheet.history.length > 0 || localHistory.length > 0) && <details className="mt-4 border-t border-[var(--border)] pt-3 text-sm">
+        {sheet && (sheet.history.length > 0 || localHistory.length > 0) && <details className="border-t border-[var(--border)] pt-3 text-sm">
             <summary className="cursor-pointer text-[var(--link)]">旧版草稿和作答</summary>
             <ul className="mt-2 space-y-2">
               {sheet.history.map((entry, i) => <li key={i} className="rounded-lg bg-[var(--muted)] p-2">
@@ -229,7 +227,6 @@ function LessonPractice({slug, nodeId, workspace, question, version, anchor, emb
               </li>)}
             </ul>
           </details>}
-        </aside>}
       </div>
     </div>
   </div>;

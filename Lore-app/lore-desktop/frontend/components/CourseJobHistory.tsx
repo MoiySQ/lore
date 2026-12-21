@@ -73,7 +73,15 @@ export function CourseJobHistory({slug}: {slug: string}) {
         {currentHistory.map(entry => <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <div className="min-w-0">
             <p className="break-words font-medium">{entry.course?.target.title || entry.goal || "课程准备"}</p>
-            <p className="break-words opacity-75">{entry.stage}</p>
+            <p className="break-words opacity-75">{entry.stage}
+              {entry.phase ? ` · ${entry.phase}` : ""}
+              {entry.attempt && entry.attempt > 1 ? ` · 第 ${entry.attempt} 次` : ""}
+            </p>
+            {entry.metrics?.estimated_cost_usd != null &&
+              <p className="text-xs opacity-60">预计成本 ${entry.metrics.estimated_cost_usd.toFixed(4)}
+                {entry.metrics.routes ? ` · ${Object.entries(entry.metrics.routes).map(([key, value]) => `${key} ${value}`).join(" / ")}` : ""}
+              </p>}
+            {entry.fallback_model && <p className="text-xs text-[var(--link)]">已切换模型：{entry.fallback_model}</p>}
             {entry.error && <p className="break-words">{entry.error}</p>}
           </div>
           {entry.ready && entry.course

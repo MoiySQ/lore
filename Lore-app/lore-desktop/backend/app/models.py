@@ -63,11 +63,23 @@ class ActiveRef(BaseModel):
     model: str = ""
     reasoning_variant: str | None = None
 
+
+class FeatureFlags(BaseModel):
+    """本地高成本能力开关。默认关闭，避免生成课程时隐式消耗资源。"""
+
+    project_command_execution: bool = False
+    web_container_runtime: bool = False
+    max_project_runtime_seconds: int = Field(default=300, ge=30, le=3600)
+    max_project_output_bytes: int = Field(default=20000, ge=1024, le=200000)
+    max_active_project_processes: int = Field(default=1, ge=1, le=8)
+
+
 class Settings(BaseModel):
     expected_revision: int | None = Field(default=None, ge=0)
     providers: list[ProviderEntry] = Field(default_factory=list)
     active: ActiveRef = Field(default_factory=ActiveRef)
     system_prompt: str = ""
+    features: FeatureFlags | None = None
 
 
 class ProviderTestRequest(BaseModel):
@@ -158,6 +170,10 @@ class UpdateProgressRequest(BaseModel):
     checkpoint_criteria: list[int] = Field(default_factory=list, max_length=100)
     notes: str | None = None
     lab_status: str | None = None
+
+
+class ProjectRunRequest(BaseModel):
+    command: list[str] | None = Field(default=None, max_length=8)
 
 
 class MisconceptionCreateRequest(BaseModel):

@@ -423,6 +423,7 @@ export function Composer({
                     <img
                       src={p.previewUrl}
                       alt={p.file.name}
+                      width={32} height={32}
                       className="h-8 w-8 shrink-0 rounded-lg object-cover"
                     />
                   ) : (
@@ -439,10 +440,10 @@ export function Composer({
                   {p.status === "error" && <span className="shrink-0 text-danger">失败</span>}
                   <button
                     onClick={() => removePending(p.key)}
-                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md opacity-50 transition-opacity hover:bg-[var(--muted)] hover:opacity-100"
-                    title="移除"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                    title="移除" aria-label={`移除 ${p.file.name}`}
                   >
-                    <X className="h-3 w-3" />
+                    <X aria-hidden="true" className="size-4" />
                   </button>
                 </div>
               ))}
@@ -453,6 +454,7 @@ export function Composer({
           <div className="px-1">
             <textarea
               ref={textareaRef}
+              aria-label="对话消息" name="message" autoComplete="off"
               value={value}
               onChange={handleInput}
               onKeyDown={handleKeyDown}
@@ -465,7 +467,7 @@ export function Composer({
               }
               disabled={disabled}
               className={clsx(
-                "min-h-[38px] w-full resize-none bg-transparent py-1.5 text-sm text-[var(--foreground)] outline-none placeholder:text-muted disabled:cursor-not-allowed",
+                "min-h-[38px] w-full resize-none bg-transparent py-1.5 text-sm text-[var(--foreground)] placeholder:text-muted disabled:cursor-not-allowed",
                 elevated && "text-[15px]",
               )}
             />
@@ -488,10 +490,10 @@ export function Composer({
               <button
                 onClick={() => fileInputRef.current?.click()}
                 disabled={disabled}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted transition-all hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-30"
-                title="添加附件（图片或文档）"
+                className="flex size-10 shrink-0 items-center justify-center rounded-xl text-muted transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:cursor-not-allowed disabled:opacity-30"
+                title="添加附件（图片或文档）" aria-label="添加附件（图片或文档）"
               >
-                <Paperclip className="h-4 w-4" />
+                <Paperclip aria-hidden="true" className="size-[18px]" />
               </button>
               {onCourseGoal && !disabled && !streaming && !sendPending && !pending.length &&
                 !!value.trim() && value.trim().length <= 600 &&
@@ -521,19 +523,19 @@ export function Composer({
               {streaming ? (
                 <button
                   onClick={onStop}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--muted)] text-[var(--foreground)] transition-opacity hover:opacity-80"
-                  title="停止"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[var(--muted)] text-[var(--foreground)] transition-opacity hover:opacity-80"
+                  title="停止" aria-label="停止"
                 >
-                  <Square className="h-3.5 w-3.5" />
+                  <Square aria-hidden="true" className="size-4" />
                 </button>
               ) : (
                 <button
                   onClick={() => void submit()}
                   disabled={!canSend}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand text-white shadow-xs transition-all hover:bg-brand-light disabled:opacity-30"
-                  title="发送"
+                  className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand text-white shadow-xs transition-colors hover:bg-brand-light disabled:opacity-30"
+                  title="发送" aria-label="发送"
                 >
-                  <Send className="h-3.5 w-3.5" />
+                  <Send aria-hidden="true" className="size-4" />
                 </button>
               )}
             </div>
@@ -541,10 +543,10 @@ export function Composer({
         </div>
 
         {hint && (
-          <div className="mt-1.5 flex items-center gap-2 px-2 text-[11px] text-danger">
+          <div role="alert" className="mt-1.5 flex items-center gap-2 px-2 text-xs text-danger">
             <span className="min-w-0 flex-1">{hint}</span>
-            <button onClick={() => setHint(null)} className="shrink-0 opacity-50 hover:opacity-100">
-              <X className="h-3 w-3" />
+            <button onClick={() => setHint(null)} aria-label="关闭附件提示" className="grid size-10 shrink-0 place-items-center rounded-lg hover:bg-[var(--muted)]">
+              <X aria-hidden="true" className="size-4" />
             </button>
           </div>
         )}

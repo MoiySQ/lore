@@ -42,6 +42,7 @@ const API_FORMAT_LABEL: Record<ApiFormat, string> = {
   openai_responses: "OpenAI Responses",
   anthropic: "Anthropic Messages",
 };
+const API_KEY_MASK = "********";
 
 const API_FORMAT_BADGE: Record<ApiFormat, { label: string; className: string }> = {
   openai_chat: { label: "Chat", className: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" },
@@ -207,6 +208,8 @@ export function ProvidersView() {
   const [draft, setDraft] = useState<ProviderDraft | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
+  const [apiKeyRevealing, setApiKeyRevealing] = useState(false);
+  const [apiKeyRevealError, setApiKeyRevealError] = useState<string | null>(null);
   // 实时生效：所有编辑走防抖落盘，状态只用于头部反馈（无需「保存」按钮）
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -252,6 +255,8 @@ export function ProvidersView() {
     setEditingIndex(null);
     clearModelTests();
     setShowApiKey(false);
+    setApiKeyRevealing(false);
+    setApiKeyRevealError(null);
   }, [clearModelTests]);
 
   const load = useCallback(
@@ -429,6 +434,7 @@ export function ProvidersView() {
     setSelectedId(entry ? id : null);
     setDraft(entry ? toDraft(entry, false) : null);
     setApiKeyInput(entry?.api_key ?? "");
+    setApiKeyRevealError(null);
   };
 
   const openAdd = async () => {
@@ -456,7 +462,7 @@ export function ProvidersView() {
         api_format: "openai_chat",
         models: [],
         created_at: now,
-        enabled: false,
+        enabled: true,
       };
     } else {
       const preset = PROVIDER_PRESETS.find((p) => p.key === presetKey);
@@ -472,7 +478,7 @@ export function ProvidersView() {
         api_format: "openai_chat",
         models: [],
         created_at: now,
-        enabled: false,
+        enabled: true,
       };
     }
     setSettings((s) => (s ? { ...s, providers: [...s.providers, entry] } : s));
@@ -483,6 +489,7 @@ export function ProvidersView() {
     setDraft(nextDraft);
     setApiKeyInput("");
     setActionError(null);
+    setApiKeyRevealError(null);
     // 新提供商立即落盘（否则切换后本地状态与磁盘不一致）
     void saveDraft({ draftOverride: nextDraft, apiKey: "" });
   };
@@ -498,6 +505,28 @@ export function ProvidersView() {
     }
     setDraft(d => d ? {...d, ...patch, ...(endpointChanged ? {api_key: "", has_key: false, enabled: false} : {})} : d);
     scheduleSave();
+  };
+
+  const toggleApiKeyVisibility = async () => {
+    if (showApiKey) {
+      setShowApiKey(false);
+      return;
+    }
+    if (!draft?.has_key || (apiKeyInput && apiKeyInput !== API_KEY_MASK)) {
+      setShowApiKey(true);
+      return;
+    }
+    setApiKeyRevealing(true);
+    setApiKeyRevealError(null);
+    try {
+      const revealed = await api.revealProviderApiKey(draft.id);
+      setApiKeyInput(revealed.api_key);
+      setShowApiKey(true);
+    } catch (err) {
+      setApiKeyRevealError(err instanceof Error ? err.message : "无法显示已保存的 API Key。");
+    } finally {
+      setApiKeyRevealing(false);
+    }
   };
 
   const updateModels = (fn: (models: ProviderModel[]) => ProviderModel[]) => {
@@ -727,7 +756,7 @@ export function ProvidersView() {
       <div className="providers-shell">
         <header className="mb-5 flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold">模型提供商</h2>
+            <h2 className="settings-title">模型提供商</h2>
             <p className="mt-1 break-words text-sm opacity-75">
               {activeProvider ? `默认模型 · ${activeProvider.name} / ${settings.active.model}` : "AI 尚未启用"}
             </p>
@@ -738,22 +767,19 @@ export function ProvidersView() {
           </button>
         </header>
 
-        {settings.providers.some(provider => provider.credential_unavailable) && (
-          <p role="status" className="mb-4 rounded-xl border border-[var(--border)] bg-[var(--surface-card)] px-4 py-3 text-sm">
-            无法读取部分模型的 Windows 凭据。切换到原来的 Windows 用户，或为对应接口重新输入 API Key。
-          </p>
-        )}
-
         <div className="provider-layout">
-          <aside aria-label="切换提供商" className="min-w-0 rounded-2xl border bg-[var(--surface-subtle)] p-2">
-            <h2 className="provider-list-heading px-2 pb-1 pt-1.5 text-xs font-semibold opacity-70">提供商</h2>
-            {settings.providers.length > 6 && <div className="relative mb-2">
+          <aside aria-label="切换提供商" className="provider-rail min-w-0">
+            <div className="provider-rail-heading">
+              <h2 className="text-sm font-semibold">提供商</h2>
+              <span className="ml-2 text-xs tabular-nums text-secondary">{settings.providers.length}</span>
+            </div>
+            {settings.providers.length > 6 && <div className="relative mx-3 mt-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 opacity-50" aria-hidden="true"/>
               <input value={query} onChange={event => setQuery(event.target.value)}
                 aria-label="搜索提供商" placeholder="搜索提供商"
                 className="w-full rounded-lg border bg-[var(--surface-card)] py-2 pl-9 pr-3 text-sm"/>
             </div>}
-            <div className="provider-list flex gap-1 overflow-x-auto p-1">
+            <div className="provider-list grid gap-1 p-3">
               {filtered.length === 0 && (
                 <p className="px-1 py-2 text-xs opacity-40">
                   {settings.providers.length === 0 ? "还没有提供商" : "没有匹配的提供商"}
@@ -768,26 +794,28 @@ export function ProvidersView() {
                     title={p.name}
                     onClick={() => void selectProvider(p.id)}
                     className={clsx(
-                      "provider-item inline-flex min-h-10 max-w-[15rem] shrink-0 items-center gap-1.5 rounded-lg border px-2 text-left transition-colors",
+                      "provider-item inline-flex min-h-10 min-w-0 items-center gap-1.5 rounded-lg border px-2 text-left transition-colors",
                       selected ? "border-brand/40 bg-brand/10 text-[var(--link)]" : "border-transparent hover:bg-[var(--muted)]",
                     )}
                   >
                     <Cable size={15} className="shrink-0 opacity-65" aria-hidden="true"/>
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{p.name}</span>
-                    {isActive(p.id) && (
-                      <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
-                        style={{ background: "rgb(var(--brand-rgb) / 0.12)", color: "rgb(var(--brand-rgb))" }}
-                      >
+                    {p.enabled !== false && isActive(p.id) && (
+                      <span className="shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--link)]">
                         使用中
                       </span>
                     )}
                     {p.enabled === false && (
                       <span
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-secondary"
                         style={{ background: "var(--muted)" }}
                       >
                         已停用
+                      </span>
+                    )}
+                    {p.enabled !== false && !isActive(p.id) && (
+                      <span className="shrink-0 rounded bg-emerald-500/12 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                        已启用
                       </span>
                     )}
                   </button>
@@ -798,11 +826,9 @@ export function ProvidersView() {
 
           <div className="provider-editor min-w-0">
             {adding ? (
-              <section
-                className="panel-enter rounded-2xl border bg-[var(--surface-card)] p-5"
-                style={{ borderColor: "var(--border)" }}
-              >
-                <h2 className="mb-1 text-base font-semibold">添加提供商</h2>
+              <section className="panel-enter">
+                <header><h2 className="text-lg font-semibold">添加提供商</h2></header>
+                <div className="provider-presets">
                 <p className="mb-4 text-xs opacity-60">从预设中选择，或创建自定义提供商。</p>
                 <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
                   {PROVIDER_PRESETS.map((p) => (
@@ -837,16 +863,17 @@ export function ProvidersView() {
                     取消
                   </button>
                 </div>
+                </div>
               </section>
             ) : draft ? (
               <section aria-labelledby="provider-name" className="min-w-0">
-                <header className="mb-4 flex flex-wrap items-center gap-3">
+                <header className="flex-wrap gap-3">
                   <div className="flex min-w-0 flex-1 basis-48 items-center gap-3">
                     <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-[var(--link)]">
                       <Cable size={19} aria-hidden="true"/>
                     </span>
-                    <div className="min-w-0">
-                      <h2 id="provider-name" className="truncate text-xl font-semibold">{draft.name || "未命名提供商"}</h2>
+                    <div className="provider-identity flex min-w-0 items-center gap-x-2">
+                      <h2 id="provider-name" className="truncate text-lg font-semibold" title={draft.name}>{draft.name || "未命名提供商"}</h2>
                       <FormatBadge format={draft.api_format}/>
                     </div>
                   </div>
@@ -927,11 +954,11 @@ export function ProvidersView() {
                 {settingsConflict && <button type="button" className="mb-4 text-sm underline"
                   onClick={() => void load(undefined, true)}>读取最新配置，保留当前编辑</button>}
                 <div className="provider-detail-grid">
-                  <section aria-labelledby="provider-connection" className="min-w-0 rounded-2xl border bg-[var(--surface-card)] p-4">
-                    <h3 id="provider-connection" className="mb-4 flex items-center gap-2 text-base font-semibold">
+                  <section aria-labelledby="provider-connection" className="min-w-0">
+                    <h3 id="provider-connection" className="mb-3 flex min-h-9 items-center gap-2 text-base font-semibold">
                       <SlidersHorizontal className="size-4 text-[var(--link)]" aria-hidden="true"/>连接设置
                     </h3>
-                    <div className="grid gap-4">
+                    <div className="provider-fields">
                       <Field label="名称">
                         <input
                           value={draft.name}
@@ -965,14 +992,22 @@ export function ProvidersView() {
                           />
                           <button
                             type="button"
-                            onClick={() => setShowApiKey((v) => !v)}
-                            title={showApiKey ? "隐藏密钥" : "显示密钥"}
-                            aria-label={showApiKey ? "隐藏密钥" : "显示密钥"}
-                            className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md opacity-50 transition-colors hover:bg-[var(--muted)] hover:opacity-100"
+                            onClick={() => void toggleApiKeyVisibility()}
+                            title={apiKeyRevealing ? "读取密钥中" : showApiKey ? "隐藏密钥" : "显示密钥"}
+                            aria-label={apiKeyRevealing ? "读取密钥中" : showApiKey ? "隐藏密钥" : "显示密钥"}
+                            disabled={apiKeyRevealing}
+                            className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md opacity-50 transition-colors hover:bg-[var(--muted)] hover:opacity-100 disabled:cursor-wait disabled:opacity-40"
                           >
-                            {showApiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                            {apiKeyRevealing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> :
+                              showApiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                           </button>
                         </div>
+                        <p className="mt-1.5 text-[11px] text-secondary">
+                          {draft.has_key ? "已保存到本机，默认隐藏。点击眼睛查看明文。" : "尚未保存 API Key。"}
+                        </p>
+                        {apiKeyRevealError && (
+                          <p role="status" className="mt-1 text-[11px] text-danger">{apiKeyRevealError}</p>
+                        )}
                       </Field>
                       <Field label="API 格式">
                         <select
@@ -992,22 +1027,8 @@ export function ProvidersView() {
                     </div>
                   </section>
 
-                  <section aria-labelledby="provider-models" className="flex min-w-0 flex-col gap-3 rounded-2xl border bg-[var(--surface-card)] p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 id="provider-models" className="flex items-center gap-2 text-base font-semibold">
-                        <Layers3 className="size-4 text-[var(--link)]" aria-hidden="true"/>模型库
-                        <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-xs font-normal tabular-nums">{draft.models.length}</span>
-                      </h3>
-                      <button
-                        onClick={openModelDialog}
-                        className="flex min-h-9 items-center gap-1 rounded-lg px-2 text-sm text-[var(--link)] hover:bg-[var(--muted)]"
-                        title="添加模型"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        添加模型
-                      </button>
-                    </div>
-                    <ModelCatalog key={draft.id}
+                  <section aria-labelledby="provider-models" className="flex min-w-0 flex-col gap-3">
+                    <ModelCatalog key={draft.id} onAdd={openModelDialog}
                       connection={{base_url: draft.base_url, api_format: draft.api_format, provider_id: draft.id, api_key: apiKeyInput}}
                       existing={draft.models.map(model => model.name.trim())}
                       onImport={choices => updateModels(models => [
@@ -1040,11 +1061,11 @@ export function ProvidersView() {
                           <div className="flex flex-wrap items-center gap-2">
                             <div className="min-w-0 flex-1 basis-44">
                               <div className="flex items-center gap-1.5">
-                                <span className="truncate text-sm font-medium">
+                                <span className="truncate text-sm font-medium" title={m.display_name || m.name}>
                                   {m.display_name || m.name || "未命名模型"}
                                 </span>
                                 {m.display_name && m.display_name !== m.name && (
-                                  <span className="truncate text-[11px] opacity-50">{m.name}</span>
+                                  <span className="truncate text-[11px] text-secondary" title={m.name}>{m.name}</span>
                                 )}
                               </div>
                               <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -1145,10 +1166,7 @@ export function ProvidersView() {
                 </div>
               </section>
             ) : (
-              <div
-                className="flex flex-col items-center justify-center rounded-2xl border px-6 py-16 text-center"
-                style={{ borderColor: "var(--border)" }}
-              >
+              <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <Cable className="mb-3 h-8 w-8 opacity-30" />
                 <p className="text-sm opacity-60">选择一个提供商进行编辑</p>
                 <p className="mt-1 text-xs opacity-40">或点击「添加提供商」接入新的模型服务</p>

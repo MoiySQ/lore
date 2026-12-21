@@ -117,12 +117,12 @@ test("a model test surfaces an upstream failure for an unreachable address", asy
   await expect(page.getByText("连接成功")).toHaveCount(0);
 });
 
-test("a masked credential drives the connection test without revealing its value", async ({
+test("a masked credential can be revealed on demand and drives the connection test", async ({
   page,
 }) => {
   await page.goto("/settings/providers");
 
-  // 切换可见性也不能把已保存的密钥带回浏览器。
+  // 默认隐藏，用户明确点击后才读取已保存密钥。
   await page.getByRole("button", { name: /DeepSeek/ }).click();
   const keyInput = page.getByLabel(/API Key/);
   await expect(keyInput).toHaveAttribute("type", "password");
@@ -132,7 +132,8 @@ test("a masked credential drives the connection test without revealing its value
   // 眼睛切换明文 / 掩码
   await page.getByTitle("显示密钥").click();
   await expect(keyInput).toHaveAttribute("type", "text");
-  await expect(keyInput).toHaveValue("********");
+  await expect(keyInput).not.toHaveValue("********");
+  await expect(keyInput).not.toHaveValue("");
   await page.getByTitle("隐藏密钥").click();
   await expect(keyInput).toHaveAttribute("type", "password");
 

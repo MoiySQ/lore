@@ -60,6 +60,42 @@ def test_saving_provider_does_not_erase_first_run_choice(client):
     assert client.get("/api/settings").json()["ai_setup_completed"] is True
 
 
+def test_new_provider_keeps_enabled_state_before_credentials_are_entered():
+    from app import config
+    from app.models import Settings
+    from app.routers import settings_router
+    from app.scope import account_id
+
+    token = account_id.set("local")
+    try:
+        settings = config.default_settings()
+        config.save_settings(settings)
+        settings = settings_router.get_settings()
+    finally:
+        account_id.reset(token)
+
+    provider = {
+        "id": "new-provider",
+        "name": "新提供商",
+        "kind": "custom",
+        "preset_key": None,
+        "base_url": "https://example.invalid/v1",
+        "api_key": "",
+        "api_format": "openai_chat",
+        "models": [],
+        "created_at": "2026-12-21T00:00:00Z",
+        "enabled": True,
+    }
+    settings["providers"].append(provider)
+    token = account_id.set("local")
+    try:
+        response = settings_router.update_settings(Settings.model_validate(settings))
+    finally:
+        account_id.reset(token)
+    saved = next(item for item in response["settings"]["providers"] if item["id"] == provider["id"])
+    assert saved["enabled"] is True
+
+
 def test_connection_test_cannot_forward_a_saved_key_to_an_edited_endpoint(client):
     settings = config.default_settings()
     settings["providers"][0]["api_key"] = "fixture-private-key"

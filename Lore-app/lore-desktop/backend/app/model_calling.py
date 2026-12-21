@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
-from . import llm, model_runtime
+from . import course_model_router, llm, model_runtime
 
 
 @dataclass(frozen=True)
@@ -96,7 +96,12 @@ def policy_for(
         # A 120-lesson plan is materially larger than a short plan. Scale the
         # cap with the requested lesson count, while keeping a hard ceiling.
         count = _lesson_count(output_hint) or 8
-        output_tokens = min(24000, max(8000, 1800 + count * 180))
+        if count <= 12:
+            # Short plans should not receive a long-course output budget. A
+            # smaller cap also limits repeated malformed arrays during repair.
+            output_tokens = min(6000, max(3500, 1200 + count * 450))
+        else:
+            output_tokens = min(24000, max(8000, 1800 + count * 180))
     return GenerationPolicy(
         role=policy.role,
         max_output_tokens=output_tokens,
@@ -136,7 +141,11 @@ def prepare_provider(
     ``reasoning_variant`` 等用户显式设置继续由 ``model_runtime`` 保留。
     """
 
-    selected = model_runtime.course_provider(dict(provider), role)
+    selected = course_model_router.prepare(
+        model_runtime.course_provider(dict(provider), role),
+        role,
+        lesson_count=_lesson_count(output_hint),
+    )
     policy = policy_for(role, max_seconds=max_seconds, output_hint=output_hint)
     configured = selected.get("max_output_tokens")
     if isinstance(configured, int) and not isinstance(configured, bool) and configured > 0:
@@ -167,6 +176,8 @@ def prepare_provider(
         "timeout_seconds": policy.timeout_seconds,
         "max_attempts": policy.max_attempts,
         "retry_connect_only": policy.retry_connect_only,
+        "route": selected.get("_course_route", "balanced"),
+        "route_reason": selected.get("_route_reason", "balanced_default"),
     }
     return PreparedCall(selected, policy)
 

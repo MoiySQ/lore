@@ -72,12 +72,13 @@ test("model rows expose four actions, the edit dialog and the chat-side reasonin
   // 实时生效：无需再点「保存」，左侧列表里该提供商已在
   await expect(page.getByRole("button", { name: new RegExp(PROVIDER_NAME) })).toBeVisible();
 
-  // 保存后输入框只显示掩码，即使切换可见性也不能读回密钥。
+  // 保存后默认显示掩码，按需读取明文。
   const keyInput = page.getByLabel(/API Key/);
   await expect(keyInput).toHaveValue("********");
   await expect(keyInput).toHaveAttribute("type", "password");
   await page.getByTitle("显示密钥").click();
   await expect(keyInput).toHaveAttribute("type", "text");
+  await expect(keyInput).toHaveValue("sk-lab-test");
   await page.getByTitle("隐藏密钥").click();
   await expect(keyInput).toHaveAttribute("type", "password");
   await expect(page.getByPlaceholder("已保存，留空则不修改")).toHaveCount(0);

@@ -7,6 +7,7 @@ import pytest
 
 from app import course_compiler as compiler, course_facts as facts
 from app.course_fixtures import fixture
+from app.course_stages import StageLessons, row_card
 
 
 def course():
@@ -34,6 +35,27 @@ def test_graph_guards():
         course().scope(0)
 
 
+def test_embedded_lesson_survives_missing_registry_without_losing_integrity(tmp_path, monkeypatch):
+    from app import plugins
+    from app.plugin_runtime import Registry
+    raw = course().model_dump()
+    tool = dict(id="demo", plugin_id="python-runner", mode="code_runner", title="练习")
+    raw["plan"]["milestones"][0]["lessons"][0]["embedded_tools"] = [tool]
+    data = facts.CourseFacts.model_validate(raw)
+    facts.save(tmp_path, data)
+    spec = spec_for(data.scope(1))
+    asyncio.run(compiler.publish(tmp_path, data, 1, spec))
+    monkeypatch.setattr(plugins, "registry", Registry([]))
+    facts._parse.cache_clear()
+    with pytest.raises(ValueError, match="未注册"):
+        facts.CourseFacts.model_validate(raw)
+    assert compiler.verified(tmp_path, 1, spec.id)
+    tool["permissions"] = ["network"]
+    (tmp_path / facts.FILE).write_text(facts.canonical(raw), encoding="utf8")
+    assert facts.load(tmp_path).model_dump() == raw
+    assert not compiler.verified(tmp_path, 1, spec.id)
+
+
 def test_model_generated_human_ids_are_normalized_consistently():
     raw = course().model_dump()
     raw["plan"]["project"]["interfaces"] = [{
@@ -50,6 +72,141 @@ def test_model_generated_human_ids_are_normalized_consistently():
     assert interface_id == facts.normalize_key("读取日志接口")
     assert parsed.plan.capabilities[0].interfaces == [interface_id]
     assert interface_id[0].isalpha() and len(interface_id) <= 64
+
+
+def test_plan_shape_drift_is_coerced_before_strict_validation():
+    raw = course().plan.model_dump()
+    raw["project"]["environments"] = "本地 Python 运行环境"
+    raw["capabilities"][0]["requires"] = ""
+    raw["project"]["interfaces"] = [{
+        "id": "log-reader", "name": "日志读取", "input": "文本", "output": "记录", "error_policy": "记录坏行",
+    }]
+    raw["capabilities"][0]["interfaces"] = "log-reader"
+    raw["milestones"][0]["lessons"] = raw["milestones"][0]["lessons"][0]
+    normalized = facts.coerce_plan_payload(raw)
+    parsed = facts.MilestonePlan.model_validate(normalized)
+    assert parsed.project.environments[0].kind == "generic"
+    assert parsed.capabilities[0].requires == []
+    assert isinstance(parsed.capabilities[0].interfaces, list)
+    assert len(parsed.milestones[0].lessons) == 1
+
+
+def test_flattened_single_milestone_lessons_are_moved_without_invention():
+    raw = course().plan.model_dump()
+    raw["milestones"] = [raw["milestones"][0]]
+    raw["milestones"][0]["lessons"] = []
+    raw["lessons"] = [{
+        "title": "读取日志",
+        "teaches": [raw["capabilities"][0]["id"]],
+        "goal": "读取日志并解释结果",
+    }]
+    normalized = facts.coerce_plan_payload(raw)
+    assert "lessons" not in normalized
+    assert normalized["milestones"][0]["lessons"][0]["title"] == "读取日志"
+
+
+def test_qwen_flattened_milestone_shape_is_recovered_only_when_unambiguous():
+    raw = course().plan.model_dump()
+    capabilities = raw["capabilities"]
+    raw["milestones"] = [{
+        "id": "stage.recovered",
+        "deliverable": "完成日志核对",
+        "evidence": ["给出结果", "说明步骤"],
+        "variant": "替换输入",
+        "lessons": "teaches",
+        "goal": "读取第一类日志",
+    }, {
+        "title": "汇总第二类日志",
+        "teaches": capabilities[1]["id"],
+        "goal": "汇总并解释第二类日志",
+    }]
+    normalized = facts.coerce_plan_payload(raw)
+    assert len(normalized["milestones"]) == 1
+    lessons = normalized["milestones"][0]["lessons"]
+    assert [lesson["teaches"] for lesson in lessons] == [
+        [capabilities[0]["id"]],
+        [capabilities[1]["id"]],
+    ]
+    assert lessons[0]["goal"] == "读取第一类日志"
+
+
+def test_ambiguous_flattened_milestone_shape_is_not_guessed():
+    raw = course().plan.model_dump()
+    raw["milestones"] = [{
+        "id": "stage.ambiguous",
+        "deliverable": "完成日志核对",
+        "evidence": ["给出结果", "说明步骤"],
+        "variant": "替换输入",
+        "lessons": "teaches",
+        "goal": "读取第一类日志",
+    }, {
+        "title": "汇总第二类日志",
+        "teaches": raw["capabilities"][1]["id"],
+        "goal": "汇总并解释第二类日志",
+    }, {
+        "title": "额外日志",
+        "teaches": raw["capabilities"][1]["id"],
+        "goal": "重复教授第二类日志",
+    }]
+    normalized = facts.coerce_plan_payload(raw)
+    assert len(normalized["milestones"]) == 3
+    assert normalized["milestones"][0]["lessons"] == []
+
+
+def test_missing_final_checks_are_projected_only_from_contiguous_coverage():
+    raw = course().plan.model_dump()
+    raw.pop("final_checks")
+    normalized = facts.coerce_plan_payload(raw)
+    assert normalized["final_checks"] == [1]
+    raw["capabilities"][1]["covers"] = [3]
+    normalized = facts.coerce_plan_payload(raw)
+    assert "final_checks" not in normalized
+
+
+def test_stage_level_lesson_fields_are_moved_without_guessing_content():
+    raw = course().plan.model_dump()
+    stage = raw["milestones"][0]
+    lesson = stage["lessons"][0]
+    stage["lessons"] = "teaches"
+    stage["goal"] = lesson["goal"]
+    stage["teaches"] = lesson["teaches"][0]
+    stage.pop("id")
+    stage.pop("deliverable")
+    stage.pop("evidence")
+    stage.pop("variant")
+    normalized = facts.coerce_plan_payload(raw)
+    assert normalized["milestones"][0]["lessons"][0]["title"] == raw["capabilities"][0]["name"]
+    assert normalized["milestones"][0]["lessons"][0]["teaches"] == [raw["capabilities"][0]["id"]]
+
+
+def test_stage_environment_links_stay_on_lessons():
+    batch = StageLessons.model_validate({
+        "lessons": [{
+            "title": "运行脚本",
+            "goal": "运行脚本并核对输出",
+            "name": "脚本运行",
+            "requires": [],
+            "evidence": "输出与样本一致",
+            "transfer": "更换输入文件",
+            "covers": [1],
+            "kind": "procedure",
+            "verification": "exact_result",
+            "environments": ["python-runtime"],
+        }],
+    })
+    card = row_card(1, batch.lessons[0])
+    assert card.id == "cap.1"
+    assert not hasattr(card, "environments")
+
+
+def test_proposal_shape_drift_is_coerced_before_strict_validation():
+    proposal = {"capabilities": [{
+        "name": "日志读取", "prerequisites": "变量", "evidence": "能读取一行",
+        "transfer": "能处理陌生文件", "kind": "procedure",
+    }]}
+    normalized = facts.coerce_proposal_payload(proposal)
+    parsed = facts.Proposal.model_validate(normalized)
+    assert parsed.capabilities[0].prerequisites == ["变量"]
 
 
 def test_only_prose_can_define_additional_navigation():
@@ -107,6 +264,13 @@ def test_semantic_review_requires_evidence_from_the_target_field():
         review.grounded({"explain": spec.explain})
     review.findings.pop()
     assert review.grounded({"activities": spec.activities}).findings[0].blocking
+    assert review.grounded({"activities": {"apply": spec.activities.apply}}).findings[0].blocking
+    scalar = compiler.Review(findings=[dict(
+        target="explain", field="body", perspective="可执行性", blocking=True,
+        evidence=compiler.canonical({"body": spec.explain.body})[1:-1],
+        issue="格式需要确认", fix="核对格式",
+    )])
+    assert scalar.grounded({"explain": spec.explain}).findings[0].blocking
 
 
 def test_result_fields_define_submission_and_grading_together():

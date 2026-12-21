@@ -4,9 +4,10 @@ import {useCallback, useEffect, useState} from "react";
 import {useRouter, useSearchParams} from "next/navigation";
 import Link from "next/link";
 import {ArrowLeft, Download, ExternalLink, Loader2, PanelLeftClose, PanelLeftOpen} from "lucide-react";
-import {api} from "@/lib/api";
+import {api, ApiError} from "@/lib/api";
 import {courseURL, lessonURL, type CourseView, type LessonSection} from "@/lib/courseRoutes";
 import {openCourseSource} from "@/lib/learning";
+import type {CourseEnvironment} from "@/lib/learning";
 import {useWorkspace} from "@/lib/workspace";
 import {NodeDetail} from "./NodeDetail";
 import {LessonAction} from "./LessonMaterials";
@@ -21,7 +22,7 @@ import {useStudio} from "./CourseStudio";
 import type {CourseDetail, ExportResult, GraphNode, SubjectStatus} from "@/lib/types";
 
 const views: {id: CourseView; title: string}[] = [
-  {id: "outline", title: "课程大纲"}, {id: "graph", title: "路线图谱"}, {id: "resources", title: "实践环境与资料"},
+  {id: "outline", title: "课程大纲"}, {id: "graph", title: "路线图谱"}, {id: "resources", title: "课程环境"},
 ];
 const statuses: SubjectStatus[] = ["进行中", "暂停", "已完成"];
 
@@ -44,6 +45,7 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
 
   const [course, setCourse] = useState<CourseDetail>();
   const [outlineCollapsed, setOutlineCollapsed] = useState(false);
+  const toggleOutline = () => setOutlineCollapsed(value => !value);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [revision, refresh] = useState(0);
@@ -58,7 +60,12 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
     api.getCourse(slug, workspace).then(data => {
       if (current) {setCourse(data); setLoadError("");}
     }).catch(err => {
-      if (current) setLoadError(err instanceof Error ? err.message : "暂时无法读取课程。");
+      if (current) {
+        setCourse(undefined);
+        setLoadError(err instanceof ApiError && err.status === 404
+          ? "当前工作区找不到这门课程，请回到课程库检查已归档课程或确认工作区。"
+          : err instanceof Error ? err.message : "暂时无法读取课程。");
+      }
     }).finally(() => {
       if (current) setLoading(false);
     });
@@ -110,8 +117,17 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
   const completed = nodes.filter(node => node.status === "已学完").length;
   const courseGoal = course?.subject.goal;
   const learningView = view === "graph" ? "graph" : "outline";
+  if (!course && loadError) return <section className="m-5 rounded-2xl border bg-[var(--surface-card)] p-5">
+    <h1 className="mb-2 text-lg font-semibold">无法打开课程</h1>
+    <LearningError text={loadError}/>
+    <div className="mt-4 flex flex-wrap gap-2">
+      <ActionLink href="/courses">返回课程库</ActionLink>
+      <Action tone="subtle" busy={loading} onClick={() => {setLoading(true); refresh(value => value + 1);}}>重新读取</Action>
+    </div>
+  </section>;
   if (selected && selected.published !== false && view !== "resources" && section !== "overview") {
-    return <StudyShell target={{slug, workspace, id: selected.id, title: selected.title, courseView: learningView}}
+    return <StudyShell key={`${selected.id}:${section}`} target={{slug, workspace, id: selected.id, title: selected.title, courseView: learningView}}
+      outlineCollapsed={outlineCollapsed} onToggleOutline={toggleOutline}
       nodes={nodes.filter(node => node.published !== false)} total={nodes.length} section={section} anchor={params.get("anchor") ?? undefined}
       resume={question && practiceVersion ? {question, version: practiceVersion} : undefined} onProgress={recordProgress}/>;
   }
@@ -135,7 +151,7 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
       </div>
       <div className="course-route-controls">
         <nav aria-label="课程导航" className="flex flex-wrap gap-1">
-          {views.map(item => <Link key={item.id} href={courseURL(slug, workspace, null, item.id)}
+          {views.map(item => <Link key={item.id} href={courseURL(slug, workspace, selected?.id, item.id)}
             aria-current={view === item.id ? "page" : undefined} scroll={false}
             className={cn("inline-flex min-h-9 items-center rounded-lg px-3 text-sm",
               view === item.id ? "bg-brand/10 font-semibold text-[var(--link)]" : "hover:bg-[var(--muted)]")}>
@@ -143,7 +159,7 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
           </Link>)}
         </nav>
         {course && view === "outline" && <button type="button" className="inline-flex min-h-9 items-center gap-2 px-2 text-sm text-[var(--link)]"
-          aria-controls="course-outline-sidebar" aria-expanded={!outlineCollapsed} onClick={() => setOutlineCollapsed(value => !value)}>
+          aria-controls="course-outline-sidebar" aria-expanded={!outlineCollapsed} onClick={toggleOutline}>
           {outlineCollapsed ? <PanelLeftOpen size={16} aria-hidden="true"/> : <PanelLeftClose size={16} aria-hidden="true"/>}
           {outlineCollapsed ? "展开大纲" : "收起大纲"}
         </button>}
@@ -154,10 +170,9 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
       {exportResult && <p role="status" className="mt-2 break-all text-sm">已导出 {exportResult.pages} 个页面 · {exportResult.export_dir}</p>}
     </header>
     {loading && <p role="status" className="flex items-center gap-2 p-6 text-sm"><Loader2 size={16} className="animate-spin"/>正在读取课程…</p>}
-    {loadError && <div className="flex flex-wrap items-center gap-3 px-5 py-3">
-      <LearningError text={loadError}/><Action tone="subtle" onClick={() => refresh(value => value + 1)}>重新读取</Action>
-    </div>}
-    {course && (view === "resources" ? <CourseResources course={course}/> :
+    {course && (view === "resources" ? <CourseResources
+      key={(course.environments ?? []).map(item => `${item.id}:${item.status}:${item.health ?? ""}:${item.entry_url ?? ""}`).join("|")}
+      course={course} workspace={workspace}/> :
       <div data-view={view} data-selected={!!selected} data-outline-collapsed={view === "outline" && outlineCollapsed}
         className="course-learning-layout grid min-h-0 flex-1">
         <section id={view === "outline" ? "course-outline-sidebar" : undefined} hidden={view === "outline" && outlineCollapsed}
@@ -166,14 +181,16 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
             selectedNodeId={nodeId} onSelectNode={select} fixedView="graph"/> :
             <>
               <div className="course-outline-heading">
-                <h2>课时目录</h2><span>{completed} / {nodes.length}</span>
+                <h2>课时目录</h2>
+                {selected && <Link className="text-sm font-medium text-[var(--link)] hover:underline"
+                  href={courseURL(slug, workspace)} scroll={false}>课程总览</Link>}
               </div>
               <CourseOutline nodes={nodes} target={{slug, workspace, id: selected?.id ?? "", title: ""}}/>
             </>}
         </section>
         {selected ? <section aria-label={selected.title} data-testid="course-node-detail" className="flex min-h-0 min-w-0 flex-col overflow-hidden">
-          <header className="shrink-0 border-b bg-[var(--surface-card)] px-4 py-2 sm:px-6">
-            <h2 className="mb-1 break-words text-base font-semibold">{selected.title}</h2>
+          <header className="flex shrink-0 flex-wrap items-center gap-x-3 border-b bg-[var(--surface-card)] px-4 py-2 sm:px-6">
+            <h2 className="min-w-0 flex-auto break-words text-base font-semibold">{selected.title}</h2>
             <LessonTabs target={{slug, id: selected.id, title: selected.title, workspace, courseView: learningView}}
               view="overview" published={selected.published !== false} showPractice={!!selected.checkpoint_required}/>
           </header>
@@ -185,7 +202,6 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
         </section> : view === "outline" && <section className="course-overview min-h-0 min-w-0 overflow-y-auto px-5 py-6 sm:px-8">
           <div className="course-overview-content">
             <h2 className="text-2xl font-semibold">{!nodes.length ? "等待课程大纲" : completed === nodes.length ? "课程路线已完成" : "课程总览"}</h2>
-            {nodeId && <p role="status" className="text-sm">该课时已从大纲移除。请选择当前大纲中的课时。</p>}
             {courseGoal && <p className="text-sm leading-6 opacity-80">{courseGoal}</p>}
             {next && <section className="course-continue rounded-2xl border bg-[var(--surface-card)] p-4">
               <h3 className="mb-2 font-semibold">{next.published === false ? "下一课" : "继续学习"} · {next.title}</h3>
@@ -195,30 +211,164 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
                 : <LessonAction key={next.id} label="继续学习" target={{slug, id: next.id, title: next.title, workspace}}/>}
             </section>}
             {course.recommendation?.reason && !next && <p className="text-sm opacity-80">{course.recommendation.reason}</p>}
-            {course.design && <section className="course-design-group">
-              <h3 className="text-base font-semibold">课程设计</h3>
+            {course.design && <details className="course-design-group">
+              <summary className="cursor-pointer text-sm font-semibold">课程设计与贯通检查
+                {!!course.coherence?.warnings.length && <span className="ml-2 text-amber-700 dark:text-amber-300">{course.coherence.warnings.length} 项待修复</span>}
+              </summary>
               <ContractDetails contract={course.design.contract}/>
               {course.design.domain && <DomainDetails domain={course.design.domain}/>}
               <CourseDesignDetails {...course.design}/>
+                {course.coherence && <details className="my-3 rounded-xl border px-3 py-2" open={course.coherence.warnings.length > 0}>
+                  <summary className="min-h-8 cursor-pointer content-center text-sm font-medium">
+                    长课程贯通检查 · {course.coherence.passed ? "已通过" : `${course.coherence.warnings.length} 项待修复`}
+                  </summary>
+                  <div className="space-y-2 text-sm">
+                    <p className="text-secondary">
+                      按能力首次教授、前置依赖、阶段衔接和结课交付自动检查，贯通评分 {course.coherence.score ?? 0} 分，生成成本为零。
+                    </p>
+                    {course.coherence.warnings.length
+                      ? <ul className="list-disc space-y-1 pl-5 text-red-600">{course.coherence.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+                      : <p className="text-green-700">每个课时的前置能力都已在此前课时建立。</p>}
+                  </div>
+                </details>}
               {course.design.revision && <ContractEditor contract={course.design.contract} save={async contract => {
                 const result = await api.updateCourseContract(slug, course.design!.revision!, contract, workspace);
                 refresh(value => value + 1);
                 await refreshSubjects();
                 return result.invalidated.length;
               }}/>}
-            </section>}
+            </details>}
           </div>
         </section>}
       </div>)}
   </div>;
 }
 
-function CourseResources({course}: {course: CourseDetail}) {
+function CourseResources({course, workspace}: {course: CourseDetail; workspace?: string | null}) {
+  const [items, setItems] = useState(() => course.environments ?? []);
+  const [runResults, setRunResults] = useState<Record<string, {status: string; stdout: string; stderr: string; exit_code: number | null}>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  async function environmentAction(id: string, action: "provision" | "start" | "run" | "health" | "stop" | "cleanup") {
+    if (action === "cleanup" && !window.confirm("清理后将删除课程环境文件，之后需要重新创建。确定继续吗？")) return;
+    setBusy(`${id}:${action}`);
+    setError("");
+    try {
+      if (action === "cleanup") {
+        const result = await api.cleanupCourseEnvironment(course.subject.slug, id, workspace);
+        setItems(current => current.map(item => item.id === id ? result : item));
+        return;
+      }
+      if (action === "run") {
+        const runResult = await api.runCourseProject(course.subject.slug, id, undefined, workspace);
+        setRunResults(current => ({...current, [id]: runResult}));
+        const result = await api.healthCourseEnvironment(course.subject.slug, id, workspace);
+        setItems(current => current.map(item => item.id === id ? result : item));
+        return;
+      }
+      const result = action === "provision"
+        ? await api.provisionCourseEnvironment(course.subject.slug, id, workspace)
+        : action === "start"
+        ? await api.startCourseEnvironment(course.subject.slug, id, workspace)
+        : action === "health"
+          ? await api.healthCourseEnvironment(course.subject.slug, id, workspace)
+          : await api.stopCourseEnvironment(course.subject.slug, id, workspace);
+      setItems(current => current.map(item => item.id === id ? result : item));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "环境操作失败。");
+    } finally {
+      setBusy(null);
+    }
+  }
   const research = course.research;
   const contract = course.design?.contract;
+  const statusLabels: Record<string, string> = {
+    planned: "待生成", configured: "已配置", starting: "启动中", ready: "运行中",
+    completed: "已完成", offline: "未运行", error: "异常",
+  };
   return <section className="course-resources min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
     <div className="mx-auto max-w-3xl space-y-5">
-      <h2 className="text-xl font-semibold">实践环境与资料</h2>
+      <section className="rounded-2xl border bg-[var(--surface-card)] p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-xl font-semibold">课件验证</h2>
+          <span className={course.validation?.status === "passed" ? "text-sm text-green-700" : "text-sm text-secondary"}>
+            {course.validation?.status === "passed" ? "已验证" : course.validation?.status === "failed" ? "验证失败" : "尚未验证"}
+          </span>
+        </div>
+        <p className="mt-2 text-sm text-secondary">
+          课程示例会在生成时通过受控运行时检查，结果和可复核证据保存在本地课程目录。
+        </p>
+        {course.validation && <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+          <div><p className="text-secondary">运行次数</p><p className="mt-1 font-medium">{course.validation.runs}</p></div>
+          <div><p className="text-secondary">通过动作</p><p className="mt-1 font-medium">{course.validation.passed_actions}</p></div>
+          <div><p className="text-secondary">失败动作</p><p className="mt-1 font-medium">{course.validation.failed_actions}</p></div>
+          <div><p className="text-secondary">执行状态</p><p className="mt-1 font-medium">{course.validation.execution_status}</p></div>
+        </div>}
+      </section>
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-xl font-semibold">课程环境</h2>
+        <span className="text-sm text-secondary">{items.filter(item => item.status === "ready").length} / {items.length} 个环境运行中</span>
+      </header>
+      {!items.length && <p className="rounded-xl border p-4 text-sm text-secondary">本课程无需独立运行环境。</p>}
+      {!!items.length && <div className="space-y-3">
+        {items.map((item: CourseEnvironment) => <div key={item.id} className="rounded-2xl border bg-[var(--surface-card)] p-4 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold">{item.name}</h3>
+            <span className={item.health === "ready" ? "text-xs text-green-700" : "text-xs text-secondary"}>
+              {item.health === "ready" ? "可用" : statusLabels[item.status] ?? item.status}
+            </span>
+          </div>
+          <p className="mt-1 text-secondary">{item.purpose}</p>
+          {item.runtime && <p className="mt-2 text-xs text-secondary">运行时 · {item.runtime}</p>}
+          <p className="mt-2 text-xs text-secondary">课程环境按需准备</p>
+          {!!item.artifacts?.length && <details className="my-3 rounded-lg border px-3 py-2">
+            <summary className="min-h-8 cursor-pointer content-center font-medium">项目产物（{item.artifacts.length}）</summary>
+            <ul className="divide-y">
+              {item.artifacts.map(artifact => <li key={artifact.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
+                <span>{artifact.name}</span><code className="max-w-full break-all text-xs text-secondary">{artifact.path}</code>
+              </li>)}
+            </ul>
+          </details>}
+          {item.error && <p role="alert" className="mt-2 text-xs text-red-600">{item.error}</p>}
+          {runResults[item.id] && <div className="mt-3 rounded-lg border bg-[var(--surface-muted)] p-3 text-xs">
+            <p className={runResults[item.id].status === "passed" ? "font-medium text-green-700" : "font-medium text-red-700"}>
+              {runResults[item.id].status === "passed" ? "项目运行成功" : "项目运行失败"}
+              {runResults[item.id].exit_code !== null ? ` · 退出码 ${runResults[item.id].exit_code}` : ""}
+            </p>
+            {runResults[item.id].stdout && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">{runResults[item.id].stdout}</pre>}
+            {runResults[item.id].stderr && <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap text-red-700">{runResults[item.id].stderr}</pre>}
+          </div>}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {item.actions?.provision && <Action tone="subtle" busy={busy === `${item.id}:provision`}
+              disabled={!!busy}
+              onClick={() => void environmentAction(item.id, "provision")}>创建环境</Action>}
+            {item.actions?.start && <Action tone="subtle" busy={busy === `${item.id}:start`}
+              disabled={!!busy}
+              onClick={() => void environmentAction(item.id, "start")}>启动环境</Action>}
+            {item.actions?.run && <Action tone="subtle" busy={busy === `${item.id}:run`}
+              disabled={!!busy}
+              onClick={() => void environmentAction(item.id, "run")}>运行项目</Action>}
+            {item.actions?.health && <Action tone="subtle" busy={busy === `${item.id}:health`}
+              disabled={!!busy}
+              onClick={() => void environmentAction(item.id, "health")}>健康检查</Action>}
+            {item.actions?.stop && <Action tone="subtle" busy={busy === `${item.id}:stop`}
+              disabled={!!busy}
+              onClick={() => void environmentAction(item.id, "stop")}>停止</Action>}
+            {item.actions?.cleanup && <Action tone="subtle" busy={busy === `${item.id}:cleanup`}
+              disabled={!!busy}
+              aria-label={`清理 ${item.name}`}
+              onClick={() => void environmentAction(item.id, "cleanup")}>清理环境</Action>}
+          </div>
+          {item.can_open && item.entry_url
+            ? <a href={item.entry_url} className="mt-3 inline-flex text-[var(--link)] hover:underline"
+                onClick={event => {event.preventDefault(); openCourseSource(new URL(item.entry_url!));}}>
+                打开课程环境 <ExternalLink size={14} className="ml-1" aria-hidden="true"/>
+              </a>
+            : <p className="mt-3 text-xs text-secondary">环境会在需要时准备</p>}
+        </div>)}
+      </div>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      <h2 className="pt-2 text-lg font-semibold">参考资料</h2>
       {research?.research_summary && <p className="text-sm text-secondary">{research.research_summary}</p>}
       {contract?.environment && <div className="space-y-2 rounded-2xl border bg-[var(--surface-card)] p-4 text-sm">
         <h3 className="font-semibold">{contract.environment}</h3>

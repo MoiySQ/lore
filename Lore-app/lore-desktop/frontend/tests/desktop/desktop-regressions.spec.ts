@@ -175,6 +175,33 @@ test("an attached file and stopped chat are restored through the desktop entry",
   expect(stored.messages[0].attachments[0].filename).toBe("desktop-note.txt");
 });
 
+test("图片附件可以用键盘预览、关闭并恢复焦点", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const provider = settings.providers[0];
+  Object.assign(provider, {api_key: "fixture-only", enabled: true, models: [{name: "fixture-chat", enabled: true}]});
+  settings.active = {provider_id: provider.id, model: "fixture-chat"};
+  expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+  await page.goto("/chat");
+  const input = page.getByRole("textbox", {name: "对话消息"});
+  await expect(input).toBeEditable();
+  const image = {name: "sample.png", mimeType: "image/png", buffer: Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64")};
+  await page.locator('input[type="file"]').setInputFiles(image);
+  const remove = page.getByRole("button", {name: "移除 sample.png"});
+  await expect(remove).toBeVisible();
+  expect((await remove.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+  await input.fill("请查看图片");
+  await page.getByRole("button", {name: "发送", exact: true}).click();
+  const preview = page.getByRole("button", {name: "预览 sample.png"});
+  await preview.press("Enter");
+  const dialog = page.getByRole("dialog", {name: "图片预览"});
+  await expect(dialog.getByRole("button", {name: "关闭图片预览"})).toBeFocused();
+  await expect.poll(() => dialog.locator("img").evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(preview).toBeFocused();
+});
+
 test("editing and deleting chat turns persists across desktop reloads", async ({page, request}) => {
   const settings = await (await request.get("/api/settings")).json();
   const provider = settings.providers[0];

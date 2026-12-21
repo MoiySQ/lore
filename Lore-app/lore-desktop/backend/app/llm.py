@@ -55,6 +55,19 @@ LLM_RETRIES = max(1, int(os.getenv("LORE_LLM_RETRIES", "3") or 3))
 # 建课/产课等长派工由调用方显式传 max_seconds（实测单次可达 694s，owner 给 1800s）。
 MAX_SECONDS = float(os.getenv("LORE_LLM_MAX_SECONDS", "300") or 300.0)
 TEMPERATURE = 0.2
+
+
+def _sampling_kwargs(provider: dict[str, Any]) -> dict[str, Any]:
+    """Return sampling controls accepted by the selected OpenAI-compatible model.
+
+    Kimi K3 rejects the ``temperature`` field at the gateway boundary. Keep the
+    default temperature for other models, while allowing this family to use its
+    protocol default instead of failing every request before generation.
+    """
+    model = str(provider.get("model") or "").lower()
+    if "kimi-k3" in model:
+        return {}
+    return {"temperature": TEMPERATURE}
 _ERROR_TEXT_LIMIT = 2000
 # 档位表里有两类取值（2026-10-04 维护者指出）：`low/medium/high/max` 是**推理档位**，
 # 直接映射到协议的 effort 参数；`disabled/enabled`、`off/on` 是**思考开关**——"开"没有
@@ -660,9 +673,9 @@ async def _chat_openai_chat(
             response = await client.chat.completions.create(
                 model=provider.get("model") or "",
                 messages=_openai_wire_messages_safe(messages),  # type: ignore[arg-type]
-                temperature=TEMPERATURE,
                 stream=False,
                 **kwargs,
+                **_sampling_kwargs(provider),
             )
             choices = getattr(response, "choices", None) or []
             if not choices:
@@ -716,9 +729,9 @@ async def _chat_openai_chat(
         stream = await client.chat.completions.create(
             model=provider.get("model") or "",
             messages=_openai_wire_messages_safe(messages),  # type: ignore[arg-type]
-            temperature=TEMPERATURE,
             stream=True,
             **kwargs,
+            **_sampling_kwargs(provider),
         )
         async for chunk in stream:
             saw_chunk = True
@@ -1102,9 +1115,9 @@ async def _openai_chat_turn(
         stream = await client.chat.completions.create(
             model=provider.get("model") or "",
             messages=_openai_wire_messages_safe(messages),  # type: ignore[arg-type]
-            temperature=TEMPERATURE,
             stream=True,
             **kwargs,
+            **_sampling_kwargs(provider),
         )
         async for chunk in stream:
             saw_chunk = True

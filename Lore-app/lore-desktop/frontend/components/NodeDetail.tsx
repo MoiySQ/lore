@@ -70,7 +70,7 @@ export function NodeDetail({ slug, node, workspace, nodeTitles, courseView, onPr
 
   const target = {slug, id: node.id, title: node.title, workspace, courseView};
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="node-detail flex h-full flex-col overflow-hidden">
       <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-7">
         <div className="mb-1 flex items-center gap-2">
           <span className="text-xs opacity-50">#{node.index}</span>
@@ -90,9 +90,11 @@ export function NodeDetail({ slug, node, workspace, nodeTitles, courseView, onPr
         </div>
         <LessonAction key={JSON.stringify([workspace,slug,node.id])} target={target} showLinks={false}/>
 
-        <section className="mb-4 rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
-          <div className="mb-2 text-xs font-medium opacity-50">学习进度</div>
-          <div data-testid="node-next-statuses" className="flex flex-wrap gap-2">
+        {node.objective && <Section label="目标"><p className="text-sm leading-relaxed">{node.objective}</p></Section>}
+        {node.problem && <Section label="要解决的问题"><p className="text-sm leading-relaxed">{node.problem}</p></Section>}
+        <details className="mb-4 rounded-xl border p-3" open={!!node.notes}>
+          <summary className="cursor-pointer text-sm font-medium text-[var(--link)]">学习进度与笔记</summary>
+          <div data-testid="node-next-statuses" className="mt-3 flex flex-wrap gap-2">
             {node.next_statuses.map(status => (
               <button
                 key={status}
@@ -129,10 +131,7 @@ export function NodeDetail({ slug, node, workspace, nodeTitles, courseView, onPr
             {saved && <span role="status" className="text-xs text-emerald-600">已保存</span>}
             {error && <span role="alert" className="min-w-0 break-words text-xs text-danger">{error}</span>}
           </div>
-        </section>
-
-        {node.objective && <Section label="目标"><p className="text-sm leading-relaxed">{node.objective}</p></Section>}
-        {node.problem && <Section label="要解决的问题"><p className="text-sm leading-relaxed">{node.problem}</p></Section>}
+        </details>
 
         {node.prerequisites.length > 0 && (
           <Section label="前置节点">

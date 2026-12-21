@@ -26,8 +26,8 @@ test("首页在深色墨绿主题和窄窗下保持课程和进度可读", async
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.locator("html")).toHaveAttribute("data-palette", "green");
   const overview = page.getByRole("complementary", {name: "学习概览"});
-  await expect(overview).toContainText("我的课程3门");
-  await expect(overview).toContainText("累计已读15节");
+  await expect(overview).toContainText(/我的课程3\s*门/);
+  await expect(overview).toContainText(/累计已读15\s*节/);
   const progress = page.getByRole("region", {name: "继续学习"}).getByRole("progressbar");
   await expect(progress).toHaveAttribute("value", "5");
   for (const width of [1280, 760, 320]) {

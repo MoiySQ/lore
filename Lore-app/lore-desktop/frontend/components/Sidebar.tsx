@@ -368,8 +368,8 @@ export function Sidebar() {
 
   return <>
     <nav aria-label="主导航" className="workspace-rail">
-      <Link href={shared ? "/" : "/chat"} className="workspace-logo" aria-label="知序" title="知序">
-        <BookOpen size={20} strokeWidth={1.85} aria-hidden="true"/>
+      <Link href={shared ? "/" : "/chat"} className="workspace-logo" aria-label="知序工作台" title="知序工作台">
+        <span className="workspace-logo-mark"><BookOpen size={20} strokeWidth={1.85} aria-hidden="true"/></span>
       </Link>
       <div className="workspace-destinations">
         {navItems.filter(item => shared || item.href !== "/").map(({href, label, icon: Icon}) =>
@@ -387,7 +387,7 @@ export function Sidebar() {
           {theme === "dark" ? <Sun size={18} aria-hidden="true"/> : <Moon size={18} aria-hidden="true"/>}
           <span>主题</span>
         </button>
-        <Link href="/settings/providers" title="设置"
+        <Link href="/settings/providers" aria-label="设置" title="设置"
           aria-current={pathname.startsWith("/settings") ? "page" : undefined}>
           <Settings size={19} strokeWidth={1.8} aria-hidden="true"/><span>设置</span>
         </Link>

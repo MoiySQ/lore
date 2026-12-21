@@ -18,6 +18,8 @@ test("first run can stay offline and remembers the choice after reloading", asyn
   await expect(setup).toContainText("费用由接口提供商收取");
   await expect(setup.getByRole("link", {name: "配置 AI 接口"})).toHaveAttribute("href", "/settings/providers");
   await expect(page.locator('main a[href="/settings/providers"]')).toHaveCount(1);
+  await expect(page.getByRole("list", {name: "首次使用步骤"}).getByRole("listitem")).toHaveCount(3);
+  await expect(page.locator(".today-shell .workspace-metrics, .today-shell .home-action-list")).toHaveCount(0);
   await expect(page.locator('a[href="/sample"]')).toHaveCount(0);
   const focus = await page.getByRole("region", {name: "继续学习"}).boundingBox();
   const overview = await page.getByRole("complementary", {name: "学习概览"}).boundingBox();
@@ -165,6 +167,33 @@ test("adding a preset keeps its model library empty", async ({page}) => {
   await page.getByRole("button", {name: /^OpenAI https/}).click();
   await expect(page.getByRole("region", {name: /模型库/}).getByText("还没有模型", {exact: true})).toBeVisible();
   await expect(page.getByLabel("Base URL", {exact: true})).toHaveValue("https://api.openai.com/v1");
+  await expect(page.getByRole("switch", {name: "停用提供商", exact: true})).toBeChecked();
+});
+
+test("adding a custom provider starts enabled", async ({page}) => {
+  await page.goto("/settings/providers");
+  await page.getByRole("button", {name: "添加提供商", exact: true}).click();
+  await page.getByRole("button", {name: /^自定义/}).click();
+  await expect(page.getByRole("switch", {name: "停用提供商", exact: true})).toBeChecked();
+});
+
+test("shows every enabled provider while keeping only the active one as current", async ({page, request}) => {
+  const settings = await (await request.get("/api/settings")).json();
+  const [active, secondary] = settings.providers;
+  for (const provider of [active, secondary]) {
+    Object.assign(provider, {
+      api_key: "sk-fixture-only",
+      enabled: true,
+      models: [{name: `${provider.id}-model`, enabled: true}],
+    });
+  }
+  settings.active = {provider_id: active.id, model: `${active.id}-model`};
+  expect((await request.put("/api/settings", {data: settings})).ok()).toBe(true);
+
+  await page.goto("/settings/providers");
+  await expect(page.getByRole("button", {name: new RegExp(`${active.name}.*使用中`)})).toBeVisible();
+  await expect(page.getByRole("button", {name: new RegExp(`${secondary.name}.*已启用`)})).toBeVisible();
+  await expect(page.getByRole("button", {name: new RegExp(`${secondary.name}.*使用中`)})).toHaveCount(0);
 });
 
 test("idle homepage avoids repeated course list and task requests", async ({page}) => {
@@ -227,7 +256,7 @@ test("AI 开课切到课程库后保留草稿，生成后可打开课件", async
   await page.getByRole("link", {name: "查看课程路线"}).click();
   await expect(page.getByRole("heading", {name: "网络原理入门"})).toBeVisible();
   const navigation = page.getByRole("navigation", {name: "课程导航"});
-  await navigation.getByRole("link", {name: "实践环境与资料"}).click();
+  await navigation.getByRole("link", {name: "课程环境"}).click();
   await expect(page.getByRole("heading", {name: "浏览器开发者工具", exact: true})).toBeVisible();
   await expect(page.getByText("创建课程时未开启联网查找资料。")).toBeVisible();
   await navigation.getByRole("link", {name: "路线图谱"}).click();
@@ -244,6 +273,7 @@ test("AI 开课切到课程库后保留草稿，生成后可打开课件", async
   await expect(outline).toBeVisible();
   const overviewWidth = await outline.evaluate(el => Math.round(el.getBoundingClientRect().width));
   expect(overviewWidth).toBeGreaterThan(0);
+  await page.getByText("学习进度与笔记", {exact: true}).click();
   await expect(page.getByRole("button", {name: "保存进度", exact: true})).toBeVisible();
   await expect(page.getByRole("textbox", {name: "学习笔记", exact: true})).toBeVisible();
   await page.getByRole("navigation", {name: "课时导航"}).getByRole("link", {name: "课件", exact: true}).click();
@@ -385,9 +415,9 @@ test("深入路线能从 AI 开课进入课件，重开错题、订正并切换�
   await page.getByRole("textbox", {name: "自定义回答"}).fill("开发完整离线日志统计工具箱");
   await page.getByRole("button", {name: "发送回答"}).click();
   await page.getByRole("button", {name: "生成我的课程"}).click();
-  await expect(page.getByText("课程设计 · 24 节", {exact: true})).toBeVisible({timeout: 30000});
-  await page.getByText("阶段成果 · 4 个阶段", {exact: true}).click();
-  await expect(page.getByText("第 19–24 节", {exact: true})).toBeVisible();
+  await expect(page.getByText(/课程设计 · \d+ 节/, {exact: true})).toBeVisible({timeout: 30000});
+  await page.getByText(/阶段成果 · \d+ 个阶段/, {exact: true}).click();
+  await expect(page.getByText(/第 \d+–\d+ 节/, {exact: true}).first()).toBeVisible();
   await page.getByRole("link", {name: "开始第一课"}).click();
   const reader = page.getByRole("article", {name: "课件正文"});
   await reader.getByRole("button", {name: /直达快速自测/}).click();

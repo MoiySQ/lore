@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+import re
 
 from fastapi import HTTPException
 
-from . import course_research, curriculum_store as cs, llm
+from . import course_research, curriculum_store as cs, llm, plugins, course_validation_runtime
 from . import course_compiler as cc
 from .course_facts import (
     CourseFacts,
@@ -56,7 +57,7 @@ async def plan(intent, slug, provider, update, check):
     run.report(planning_strategy="staged" if (strategy.count or 0) > 12 else "parallel" if roles else "direct")
     if roles:
         update("并行分析作品、学科前置和教学跨度")
-    candidate_limit = strategy.candidate_limit
+    candidate_limit = min(strategy.candidate_limit, 10)
     data = dict(contract=contract, domain=domain, research=research.model_context(),
                 candidate_limit=candidate_limit,
                 proposal_rule=f"最多提出 {candidate_limit} 项本角色不可缺少的能力，名称和证据简洁，避免同义重复。")
@@ -84,7 +85,20 @@ async def plan(intent, slug, provider, update, check):
         model_plan = await plan_stages(run, provider, contract, domain, candidates.values(), update,
                                        research=data["research"])
     else:
-        model_plan = await _single_plan(run, provider, contract, domain, candidates, data, roles, validate)
+        try:
+            model_plan = await _single_plan(run, provider, contract, domain, candidates, data, roles, validate)
+        except ProposalRejected:
+            # A short course has one compact plan contract. If that contract
+            # still fails its bounded repair attempt, surface the failure
+            # instead of launching the much more expensive staged planner.
+            # Staged recovery is reserved for long-course planning where the
+            # roadmap can materially reduce scope and repair cost.
+            if count <= 12:
+                raise
+            from .course_stages import plan_stages
+            run.report(planning_strategy="staged_recovery")
+            model_plan = await plan_stages(run, provider, contract, domain, candidates.values(), update,
+                                           research=data["research"])
     facts = CourseFacts(contract=contract, plan=model_plan, domain=domain, research_hash=research_hash)
     quality = plan_quality(facts)
     run.report(plan_quality=quality)
@@ -115,12 +129,24 @@ async def _single_plan(run, provider, contract, domain, candidates, data, roles,
     return await run.call(provider, "plan", dict(contract=contract, domain=domain, **inputs,
                                  **slots,
                                  planning_rule=(f"所有里程碑合计必须恰好 {count} 课。先确定课序，再分配能力，每课可教授多项相互独立的能力。"
+                                                "每个 milestone 的 lessons 都是必填的对象数组，不能省略、不能返回空数组，"
+                                                "不能把课时数量写成整数或字符串；"
+                                                f"最终 lessons 数量必须恰好为 {count}。每个 lesson 必须包含 title、goal、teaches，"
+                                                "teaches 只能引用 capabilities 中真实存在的 ID，每项能力只能在一个 lesson 中教授。"
                                                 "每项能力恰好教授一次。requires 只能引用严格更早课时教授的能力，禁止同课依赖。"
                                                 "若依赖链过长，合并紧密相关的能力并保留需求覆盖和验收。"
-                                                "除非用户明确要求，短课程使用一个综合里程碑，长课程按独立作品阶段安排里程碑。"),
+                                                "仅当课程确实需要可运行的练习环境时，在 project.environments 声明环境，并在对应课时 environments 引用。"
+                                                "可运行环境为 web_lab、python_runtime、node_runtime、data_workspace。"
+                                                "web_lab 选择 web_request、web_access_control、web_forms 模板，分别用于请求、权限和表单实验。"
+                                                "环境使用 environment-orchestrator 和 project-scaffolder。禁止指定真实 URL、绝对路径或命令。"
+                                                + plugins.planning_rule()
+                                                + "除非用户明确要求，短课程使用一个综合里程碑，长课程按独立作品阶段安排里程碑。"),
                                  requirements={str(i): v for i, v in enumerate(contract.must_have, 1)}),
-                                 MilestonePlan, validate, max_repair_attempts=2,
+                                 MilestonePlan, validate, max_repair_attempts=1,
                                  repair_rule=(f"合计恰好 {count} 课，可调换课序、合并相关能力或拆分课时。"
+                                              f"补齐每个 milestone 的 lessons 数组，所有 milestone 合计必须恰好 {count} 个 lesson，"
+                                              "lessons 必须是对象数组，不能用整数、字符串或课时数量代替，"
+                                              "不得返回空 lessons，也不得用泛化标题代替真实课时。"
                                               "逐项检查 requires 的授课序号严格小于当前课序号，禁止同课依赖和环。"
                                               "保留项目接口和格式，covers 和 final_checks 均完整覆盖所有需求。"),
                                  stop_on_duplicate_failure=True)
@@ -201,11 +227,28 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     revisions = []
     reviews = []
 
-    async def inspect(objects, *, prior=None, max_repair_attempts=2,
-                      retry_transport=True):
+    async def inspect(objects, *, prior=None, review_fields=None,
+                      max_repair_attempts=2, retry_transport=True):
         review_scope = {k: v for k, v in scope.items() if k not in {"research_hash", "template", "minutes"}}
+        field_rule = ""
+        evidence_sources = {}
+        if review_fields:
+            field_rule = (
+                "本轮只检查 review_fields 指定的字段。field 必须从指定字段中选择，"
+                "evidence 必须是该字段值中的一个连续原文片段。"
+            )
+            for target, fields in review_fields.items():
+                value = objects.get(target)
+                for field in fields:
+                    if isinstance(value, dict):
+                        field_value = value.get(field)
+                    else:
+                        field_value = getattr(value, field, None)
+                    evidence_sources[f"{target}.{field}"] = cc.canonical(field_value)
         result = await call("review", dict(
             scope=review_scope, **objects, review_targets=[target for target in objects if target != "tasks"],
+            review_fields=review_fields or {},
+            evidence_sources=evidence_sources,
             prior_findings=prior or [],
             rubric="仅检查 review_targets 指定对象中的可复现错误。逐项核对题目是否有唯一明确的判定口径，"
                    "参考实现是否有对应输出，独立验收是否符合本课已教及已知能力。"
@@ -217,11 +260,33 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                    '数值可引用原始 JSON 片段，例如 "correct":1 或 "name":"总数","value":"2"。'
                    "找不到证据则仅作为建议。复审仅核对 prior_findings 及被修订字段实际引入的错误；"
                    "不要拓展任务或新增验收标准。已消除原错误即通过。issue 和 fix 各不超过120字。"
-                   "最多报告6项有证据的问题，无问题返回空数组。"),
+                   "最多报告6项有证据的问题，无问题返回空数组。" + field_rule),
             cc.Review, lambda review: review.grounded(objects), fresh=regenerate,
             max_repair_attempts=max_repair_attempts,
             repair_rule="阻断证据只取目标字段中一个字符串内的连续原文，不拼接字段、不加省略号或解释。请逐字核对。",
             retry_transport=retry_transport)
+        def evidence_matches(finding):
+            source = objects.get(finding.target)
+            if source is None:
+                return False
+            value = source.get(finding.field) if isinstance(source, dict) else getattr(source, finding.field, None)
+            if value is None:
+                return False
+            text = cc.canonical(value)
+            evidence = str(finding.evidence or "")
+            compact = lambda item: re.sub(r"\s+", "", str(item))
+            return evidence in text or compact(evidence) in compact(text)
+
+        # A reviewer can identify a plausible issue while quoting a paraphrase
+        # instead of the source text. Keep that information as a non-blocking
+        # suggestion so a provider's citation mistake cannot discard an
+        # otherwise valid lesson. Genuine blockers still require exact evidence.
+        normalized_findings = [
+            finding.model_copy(update={"blocking": False})
+            if finding.blocking and not evidence_matches(finding) else finding
+            for finding in result.findings
+        ]
+        result = cc.Review(findings=normalized_findings)
         run.report(findings=[f.model_dump() for f in result.findings])
         return result
 
@@ -251,27 +316,55 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
             ):
                 raise
             findings = []
-            if "activities" in objects:
-                activity = await inspect(
-                    {"activities": objects["activities"]},
+            error_text = str(exc.detail)
+            requested = {}
+            for target, field in re.findall(
+                r"\b(explain|example|activities)\.(quick|apply|challenge|assessment|title|body|uses)\b",
+                error_text,
+            ):
+                requested.setdefault(target, []).append(field)
+            if not requested:
+                for target in ("activities", "explain", "example"):
+                    if target not in objects:
+                        continue
+                    fields = (
+                        ("quick", "apply", "challenge", "assessment")
+                        if target == "activities" else ("title", "body", "uses")
+                    )
+                    requested[target] = [
+                        field for field in fields
+                        if getattr(objects[target], field, None) is not None
+                    ]
+            for target, fields in requested.items():
+                if target not in objects:
+                    continue
+                source = objects[target]
+                narrow = {
+                    target: {
+                        field: (
+                            source.get(field) if isinstance(source, dict)
+                            else getattr(source, field)
+                        )
+                        for field in dict.fromkeys(fields)
+                        if (
+                            source.get(field) if isinstance(source, dict)
+                            else getattr(source, field, None)
+                        ) is not None
+                    }
+                }
+                if target != "activities" and "tasks" in objects:
+                    narrow["tasks"] = objects["tasks"]
+                if not narrow[target]:
+                    continue
+                split = await inspect(
+                    narrow,
                     prior=prior,
+                    review_fields={target: list(narrow[target])},
                     max_repair_attempts=1,
                     retry_transport=False,
                 )
-                findings.extend(activity.findings)
-            section_targets = {
-                key: objects[key] for key in ("explain", "example") if key in objects
-            }
-            if section_targets:
-                section_targets["tasks"] = objects.get("tasks", [])
-                section = await inspect(
-                    section_targets,
-                    prior=prior,
-                    max_repair_attempts=1,
-                    retry_transport=False,
-                )
-                findings.extend(section.findings)
-            if not findings and "activities" not in objects and not section_targets:
+                findings.extend(split.findings)
+            if not findings and not requested:
                 raise
             # A split review can produce more findings than one review call.
             # Preserve blockers first so publication cannot hide an error.
@@ -328,6 +421,10 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     sections = await parallel(*(call(role, section_data, cc.Section, check_section,
                                          fresh=regenerate) for role in parts))
     objects = dict(zip(parts, sections))
+    if objects["explain"].title.strip() == objects["example"].title.strip():
+        objects["example"] = objects["example"].model_copy(
+            update={"title": f"{objects['example'].title.strip()} · 操作示例"}
+        )
     await emit(dict(event="stage", stage="讲解", status="done"))
     await emit(dict(event="stage", stage="检查", status="start"))
     objects = {"activities": activities, **objects}
@@ -359,6 +456,10 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                 cc.Section, check_section, fresh=regenerate)
         updates = await parallel(*(fix_section(target) for target in repairs if target != "activities"))
         objects.update(updates)
+        if objects["explain"].title.strip() == objects["example"].title.strip():
+            objects["example"] = objects["example"].model_copy(
+                update={"title": f"{objects['example'].title.strip()} · 操作示例"}
+            )
         activities = objects["activities"]
         review_targets = objects if "activities" in repairs else {target: objects[target] for target in repairs}
         review = await reviewed(review_targets |
@@ -373,18 +474,34 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                          review=cc.Review(findings=reviews[:6]), revisions=revisions)
     if run.check:
         run.check()
+    validation = course_validation_runtime.validate_lesson_spec(
+        base, facts.contract.subject, node_id, spec,
+    )
+    validation_status = "passed" if validation.status == "passed" else (
+        "failed" if validation.status in {"failed", "blocked"} else "partial"
+    )
+    execution_status = validation.execution_status
+    lesson_checks = [
+        {"id": "structure", "title": "结构与编译核验", "status": "passed"},
+        {"id": "coverage", "title": "能力引用与验收覆盖", "status": "passed"},
+        {"id": "facts", "title": "课时事实与语义复核", "status": "passed"},
+        {"id": "exercises", "title": "练习结构、答案与语义复核", "status": "passed"},
+        {"id": "examples", "title": "示例语法（支持的语言）与语义复核", "status": "passed"},
+        {"id": "execution", "title": "示例代码独立执行", "status": execution_status},
+    ]
+    run.report(lesson_quality={
+        "node_id": node_id,
+        "status": validation_status,
+        "validation_run_id": validation.id,
+        "checks": lesson_checks,
+    })
+    if validation.status in {"failed", "blocked"}:
+        detail = next((item.error for item in validation.evidence if item.error), "示例验证未通过")
+        raise HTTPException(422, f"{node_id} · 课件示例验证未通过。{detail}")
     await emit(dict(event="stage", stage="编译", status="start"))
     try:
         await cc.publish(base, facts, index, spec)
     except ValueError as exc:
         raise HTTPException(422, f"{node_id} 编译失败。{str(exc)[:300]}") from None
     await emit(dict(event="stage", stage="编译", status="done"))
-    run.report(lesson_quality={"node_id": node_id, "checks": [
-        {"id": "structure", "title": "结构与编译核验", "status": "passed"},
-        {"id": "coverage", "title": "能力引用与验收覆盖", "status": "passed"},
-        {"id": "facts", "title": "课时事实与语义复核", "status": "passed"},
-        {"id": "exercises", "title": "练习结构、答案与语义复核", "status": "passed"},
-        {"id": "examples", "title": "示例语法（支持的语言）与语义复核", "status": "passed"},
-        {"id": "execution", "title": "任意示例代码独立执行", "status": "skipped"},
-    ]})
     await emit(dict(event="done", artifacts=list(cc.paths(index, node_id))))

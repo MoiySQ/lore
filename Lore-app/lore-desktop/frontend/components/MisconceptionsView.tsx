@@ -259,7 +259,7 @@ export function MisconceptionsView() {
       <div className="notebook-workspace">
       <header className="concept-header">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="desk-title">概念本</h1>
+          <div><h1 className="desk-title">概念本</h1><p className="workspace-subtitle">按课程整理问题、误解和复习记录。</p></div>
           <button onClick={openCreate} className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-medium text-white hover:brightness-95">
             <Plus size={16} aria-hidden="true"/>记一条
           </button>
@@ -335,15 +335,18 @@ export function MisconceptionsView() {
           {!subjectSlug && (
             <div className="notebook-empty">
               <NotebookPen size={32} aria-hidden="true"/>
-              <p className="font-semibold">{subjects.length ? "选择一门科目，回顾学习笔记" : "还没有可关联的课程"}</p>
-              <p className="text-balance text-xs leading-5 opacity-75">
-                {subjects.length ? "在对话中点击「记入概念本」，也能把问答保存在这里。" : "先创建课程，就能按课时记录问题和解法。"}
-              </p>
-              {subjects.length ? <div className="notebook-subjects">
-                {subjects.slice(0, 6).map(subject => <button key={subject.slug} onClick={() => {
-                  setNodeId(""); setSubjectSlug(subject.slug);
-                }}>{subject.name}</button>)}
-              </div> : <Link className="mt-2 text-sm text-[var(--link)] hover:underline" href="/courses">打开课程库 →</Link>}
+              <div>
+                <h2 className="font-semibold">{subjects.length ? "选择一门课程，回顾学习笔记" : "还没有可关联的课程"}</h2>
+                <p className="mt-1 text-sm text-secondary">
+                  {subjects.length ? "在对话中点击「记入概念本」，也能把问答保存在这里。" : "先创建课程，就能按课时记录问题和解法。"}
+                </p>
+                {!!subjects.length && <div className="notebook-subjects">
+                  {subjects.slice(0, 6).map(subject => <button key={subject.slug} onClick={() => {
+                    setNodeId(""); setSubjectSlug(subject.slug);
+                  }}>{subject.name}</button>)}
+                </div>}
+              </div>
+              {!subjects.length && <Link className="inline-flex min-h-10 items-center text-sm text-[var(--link)] hover:underline" href="/courses">打开课程库 →</Link>}
             </div>
           )}
 
@@ -400,14 +403,14 @@ export function MisconceptionsView() {
                   <button
                     onClick={() => openEdit(item)}
                     className="grid h-8 w-8 place-items-center rounded-lg opacity-75 hover:bg-[var(--muted)] hover:opacity-100 focus-visible:opacity-100"
-                    title="编辑"
+                    title="编辑" aria-label={`编辑 ${item.topic}`}
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
                   <button
                     onClick={() => void handleDelete(item)}
                     className="grid h-8 w-8 place-items-center rounded-lg text-danger hover:bg-red-500/10"
-                    title="删除"
+                    title="删除" aria-label={`删除 ${item.topic}`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -446,7 +449,7 @@ export function MisconceptionsView() {
               <button
                 onClick={closeForm}
                 className="rounded-lg p-2 opacity-75 hover:bg-[var(--muted)] hover:opacity-100"
-                title="关闭"
+                title="关闭" aria-label="关闭概念编辑器"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -464,7 +467,7 @@ export function MisconceptionsView() {
                     setNodeId("");
                     setForm((f) => ({ ...f, node: "" }));
                   }}
-                  className="w-full truncate rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
+                  className="w-full truncate rounded-lg border bg-transparent px-2 py-1.5 text-sm"
                   style={{ borderColor: "var(--border)" }}
                 >
                   <option value="">选择科目…</option>
@@ -485,7 +488,7 @@ export function MisconceptionsView() {
                   value={form.topic}
                   onChange={(e) => setForm((f) => ({ ...f, topic: e.target.value }))}
                   placeholder="例如：把 TCP 三次握手记成了两次"
-                  className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm"
                   style={{ borderColor: "var(--border)" }}
                 />
               </FormField>
@@ -497,7 +500,7 @@ export function MisconceptionsView() {
                   onChange={(e) => setForm((f) => ({ ...f, question: e.target.value }))}
                   rows={3}
                   placeholder="你当时问的是什么？"
-                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm"
                   style={{ borderColor: "var(--border)" }}
                 />
               </FormField>
@@ -509,7 +512,7 @@ export function MisconceptionsView() {
                   onChange={(e) => setForm((f) => ({ ...f, misunderstanding: e.target.value }))}
                   rows={3}
                   placeholder="当时的错误理解是什么？"
-                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm"
                   style={{ borderColor: "var(--border)" }}
                 />
               </FormField>
@@ -521,7 +524,7 @@ export function MisconceptionsView() {
                   onChange={(e) => setForm((f) => ({ ...f, answer_summary: e.target.value }))}
                   rows={4}
                   placeholder="正确理解的一句话总结"
-                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  className="w-full resize-none rounded-lg border bg-transparent px-2.5 py-1.5 text-sm"
                   style={{ borderColor: "var(--border)" }}
                 />
               </FormField>
@@ -531,7 +534,7 @@ export function MisconceptionsView() {
                   value={form.follow_up}
                   onChange={(e) => setForm((f) => ({ ...f, follow_up: e.target.value }))}
                   placeholder="例如：下次用抓包验证一下 SYN/ACK"
-                  className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm outline-none"
+                  className="w-full rounded-lg border bg-transparent px-2.5 py-1.5 text-sm"
                   style={{ borderColor: "var(--border)" }}
                 />
               </FormField>
@@ -543,7 +546,7 @@ export function MisconceptionsView() {
                     onChange={(e) =>
                       setForm((f) => ({ ...f, importance: e.target.value as MisconceptionImportance }))
                     }
-                    className="w-full rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
+                    className="w-full rounded-lg border bg-transparent px-2 py-1.5 text-sm"
                     style={{ borderColor: "var(--border)" }}
                   >
                     {IMPORTANCE_OPTIONS.map((imp) => (
@@ -558,7 +561,7 @@ export function MisconceptionsView() {
                   <select
                     value={form.node}
                     onChange={(e) => setForm((f) => ({ ...f, node: e.target.value }))}
-                    className="w-full truncate rounded-lg border bg-transparent px-2 py-1.5 text-sm outline-none"
+                    className="w-full truncate rounded-lg border bg-transparent px-2 py-1.5 text-sm"
                     style={{ borderColor: "var(--border)" }}
                   >
                     <option value="">不关联节点</option>

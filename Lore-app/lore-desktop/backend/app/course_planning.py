@@ -22,6 +22,9 @@ class LearningIntent(BaseModel):
     web_search: bool = True
     depth: Literal["自动", "精简", "深入"] = "自动"
     contract: LearningContract | None = None
+    # Optional soft budget in USD. The runtime stops before starting another
+    # provider call once the accumulated estimate reaches this ceiling.
+    budget_usd: float | None = Field(default=None, gt=0, le=1000)
 
 
 class PlanningCancelled(Exception):

@@ -351,6 +351,33 @@ def test_settings_get_masks_api_keys(client):
     assert next(p for p in again["providers"] if p["id"] == "p-mask-test")["has_key"] is True
 
 
+def test_reveal_provider_api_key_requires_explicit_request(client):
+    current = client.get("/api/settings").json()
+    client.put(
+        "/api/settings",
+        json={
+            "providers": [
+                *[p for p in current["providers"] if p["id"] != "p-reveal-test"],
+                {
+                    "id": "p-reveal-test",
+                    "name": "查看密钥渠道",
+                    "base_url": "https://api.example.com/v1",
+                    "api_key": "sk-reveal-secret",
+                    "api_format": "openai_chat",
+                    "models": [],
+                },
+            ],
+            "active": current["active"],
+        },
+    )
+    public = client.get("/api/settings").json()
+    assert next(p for p in public["providers"] if p["id"] == "p-reveal-test")["api_key"] == "********"
+    revealed = client.post("/api/settings/providers/p-reveal-test/api-key")
+    assert revealed.status_code == 200
+    assert revealed.json() == {"api_key": "sk-reveal-secret", "has_key": True}
+    assert client.post("/api/settings/providers/missing/api-key").status_code == 404
+
+
 def test_explicit_empty_system_prompt_is_saved(client):
     current = client.get("/api/settings").json()
     resp = client.put(

@@ -7,6 +7,7 @@ from contextlib import closing
 from contextvars import ContextVar
 from functools import lru_cache
 import logging
+import json
 from pathlib import Path
 import sqlite3
 import time
@@ -15,8 +16,12 @@ from fastapi import HTTPException
 from openai import APIError
 from pydantic import ValidationError
 
-from . import config, errors, llm, model_calling, model_runtime, prompts
-from .course_facts import VERSION, canonical, digest
+from . import config, costing, course_model_router, errors, llm, model_calling, model_runtime, prompts
+from .course_facts import (
+    MilestonePlan, Proposal, VERSION, canonical, coerce_activities_payload, coerce_plan_payload,
+    coerce_proposal_payload, coerce_roadmap_payload, coerce_section_payload,
+    coerce_stage_lessons_payload, coerce_review_payload, digest,
+)
 from .scope import scoped
 
 _hot = OrderedDict()
@@ -35,7 +40,26 @@ class ProposalRejected(HTTPException):
 
 @lru_cache(maxsize=64)
 def schema_prompt(schema) -> str:
-    return canonical(schema.model_json_schema())
+    # Preserve field order and validation constraints. Inline references so
+    # providers don't mistake $defs or an unrelated optional plugin for data.
+    source = schema.model_json_schema()
+
+    def compact(node):
+        if isinstance(node, list):
+            return [compact(item) for item in node]
+        if not isinstance(node, dict):
+            return node
+        if "$ref" in node:
+            name = node["$ref"].rsplit("/", 1)[-1]
+            target = source["$defs"][name]
+            if name == "EnvironmentSpec":
+                target = {**target, "properties": {k: v for k, v in target["properties"].items()
+                          if k in {"id", "name", "purpose", "kind", "template", "runtime"}}}
+            return compact(target)
+        return {k: ({field: compact(spec) for field, spec in v.items()} if k == "properties" else compact(v))
+                for k, v in node.items() if k not in {"title", "$defs", "default", "description"}}
+
+    return json.dumps(compact(source), ensure_ascii=False, separators=(",", ":"))
 
 
 def cache_path() -> Path:
@@ -98,13 +122,16 @@ def discard(key: str) -> None:
 
 
 class Run:
-    def __init__(self, save=None, check=None, limits=None):
+    def __init__(self, save=None, check=None, limits=None, *, model: str | None = None):
         self.save = save
         self.check = check
         self.overrides = dict(limits or {})
         self.limits = {**LIMITS, **self.overrides}
+        self.model = model or ""
         self.stats = dict(requests=0, transport_requests=0, prompt_tokens=0, completion_tokens=0, hits=0, shared=0,
                           revisions=0, approved=0, schema_failures=0, fact_failures=0, calls=[], limits=self.limits)
+        self.stats.update(estimated_cost_usd=0.0, pricing_status="unknown",
+                          priced_calls=0, unpriced_calls=0)
         self.started = time.monotonic()
         self.unit()
 
@@ -114,12 +141,17 @@ class Run:
         self.unit_started = time.monotonic()
         self.stats.pop("missing", None)
 
-    def planning_budget(self, stages: int):
-        # Contract, three perspectives, roadmap, one batch per stage and
-        # up to one repair per batch. Keep the original timer and usage.
+    def planning_budget(self, stages: int, lessons: int | None = None):
+        # Allow one revision and two smaller batches per rejected stage.
         if not 1 <= stages <= 12:
             raise ValueError("阶段数超出范围")
-        self.limits.update(requests=max(LIMITS["requests"], 5 + stages * 2))
+        lesson_count = max(stages, lessons or stages)
+        self.limits.update(
+            requests=max(LIMITS["requests"], 12 + stages * 6),
+            prompt_tokens=max(LIMITS["prompt_tokens"], 160000 + lesson_count * 5000),
+            completion_tokens=max(LIMITS["completion_tokens"], 80000 + lesson_count * 2500),
+            seconds=max(LIMITS["seconds"], 1200 + lesson_count * 45),
+        )
         self.limits.update(self.overrides)
 
     def report(self, **values):
@@ -132,9 +164,15 @@ class Run:
         if self.check:
             self.check()
         remaining = self.limits["seconds"] - (time.monotonic() - self.unit_started)
-        if remaining <= 0 or (not waiting and any(self.stats[k]-v >= self.limits[k] for k, v in self.baseline.items())):
+        cost_limit = self.limits.get("budget_usd")
+        over_cost = (
+            cost_limit is not None
+            and self.stats.get("estimated_cost_usd", 0) >= float(cost_limit)
+        )
+        if remaining <= 0 or over_cost or (not waiting and any(self.stats[k]-v >= self.limits[k] for k, v in self.baseline.items())):
             self.report(missing=role)
-            raise HTTPException(429, f"当前生成预算已用尽。尚缺 {role}，继续时至少需 1 次请求，已核验对象已保存。")
+            reason = "费用上限" if over_cost else "时长或请求上限"
+            raise HTTPException(429, f"当前生成预算已用尽（{reason}）。尚缺 {role}，已核验对象已保存。")
         return remaining
 
     async def call(self, provider, role, data, schema, validate=None, *, fresh=False,
@@ -145,19 +183,41 @@ class Run:
         original_provider = provider
         request = model_calling.prepare_provider(provider, role, output_hint=data)
         provider = request.provider
+        fallback_queue = course_model_router.fallback_candidates(
+            provider, role, lesson_count=model_calling._lesson_count(data)
+        )
+        fallback_index = 0
+        route = provider.get("_course_route", "balanced")
+        self.stats.setdefault("routes", {})
+        self.stats["routes"][route] = self.stats["routes"].get(route, 0) + 1
         rules = prompts.skill_text("course-compiler")
         if not rules:
             raise HTTPException(500, "缺少课程编译角色规范")
         # Keep shared rules and the current role only; unrelated role
         # instructions increase the prompt and encourage unnecessary work.
-        role_lines = tuple(f"- {name} " for name in
-                           ("contract", "project", "discipline", "teaching",
-                            "plan", "roadmap", "stage_lessons", "activities", "explain", "review"))
         prefix = "- explain " if role == "example" else f"- {role} "
         rules = "\n".join(line for line in rules.splitlines()
-                          if not line.startswith(role_lines) or line.startswith(prefix))
+                          if (not line.startswith("- ") or line.startswith(prefix))
+                          and (role not in {"contract", "review"} or not line.startswith("能力候选")))
         system = (rules + "\n本轮角色 " + role + "。只输出符合如下 JSON Schema 的单个 JSON 对象，不加外壳。\n"
                   + schema_prompt(schema))
+        if role == "review":
+            system += (
+                "\n复核输出只允许 findings 数组。每条 finding 必须同时包含 target、field、"
+                "perspective、blocking、evidence、issue、fix 七个字段。evidence 必须逐字复制"
+                "本轮对象中的连续文本，不能改写、概括或使用字段外内容。没有明确错误时返回"
+                '{"findings":[]}。不要输出顶层 fix、suggestion、severity 或其他字段。'
+            )
+        elif role == "activities":
+            system += (
+                "\napply.outputs 最多 8 项。若一个任务有多个相关结果，请合并为少量可独立判定的字段，"
+                "不要把解释、过程、假设或同一结果的不同表述拆成额外输出。"
+            )
+        elif role == "roadmap":
+            system += (
+                "\nproject.plugins 必须返回空数组。课程环境的 plugin 与 project_plugin 固定由"
+                "Lore 运行时管理，不要填写自定义插件 ID、配置、命令或 URL。"
+            )
         raw = canonical(data)
         params = {k: provider.get(k) for k in ("provider_id", "id", "api_format", "base_url", "model",
                   "reasoning", "reasoning_variant", "_course_effort", "max_output_tokens")}
@@ -167,6 +227,29 @@ class Run:
                     repair_rule, stop_on_duplicate_failure, retry_transport)
 
         def parse(value):
+            # Real gateways frequently return valid JSON with small shape drift
+            # such as a one-item string where the contract requires a list.
+            # Normalize only the known milestone-plan boundary, then keep the
+            # normal Pydantic and graph validators authoritative.
+            if schema is MilestonePlan:
+                value = coerce_plan_payload(value)
+            elif schema is Proposal:
+                value = coerce_proposal_payload(value)
+            elif getattr(schema, "__name__", "") == "Activities":
+                value = coerce_activities_payload(value)
+            elif getattr(schema, "__name__", "") == "Section":
+                value = coerce_section_payload(value)
+            elif getattr(schema, "__name__", "") == "Roadmap":
+                value = coerce_roadmap_payload(value)
+            elif getattr(schema, "__name__", "") == "StageLessons":
+                value = coerce_stage_lessons_payload(
+                    value,
+                    used_titles=data.get("used_titles"),
+                    start=data.get("start"),
+                    allowed_covers=data.get("batch_covers"),
+                )
+            elif getattr(schema, "__name__", "") == "Review":
+                value = coerce_review_payload(value)
             # Some OpenAI-compatible gateways omit a deterministic reference
             # field from section JSON. It can be completed from the immutable
             # lesson scope without inventing content or weakening validation.
@@ -193,9 +276,7 @@ class Run:
 
         if not fresh and (cached := cache(key)):
             try:
-                obj = schema.model_validate_json(cached)
-                if validate:
-                    validate(obj)
+                obj = parse(json.loads(cached))
             except ValueError:
                 discard(key)
             else:
@@ -229,8 +310,15 @@ class Run:
                 self.stats["requests"] += 1
                 self.report(last_role=role)
                 began = time.monotonic()
+                # Keep the provider identity for this concrete attempt. A
+                # fallback is selected inside the exception handler, before
+                # ``finally`` runs, so reading ``request.provider`` there would
+                # incorrectly price the failed primary attempt as the fallback.
+                attempt_provider = dict(request.provider)
                 info = dict(role=role, attempt=attempt+1, output_limit=request.provider.get("max_output_tokens"),
-                            effort=request.provider.get("_course_effort") or provider.get("reasoning_variant") or "inherit")
+                            effort=request.provider.get("_course_effort") or provider.get("reasoning_variant") or "inherit",
+                            route=route, route_reason=provider.get("_route_reason", "balanced_default"),
+                            model=attempt_provider.get("model") or attempt_provider.get("provider_id") or "unknown")
                 usage = {}
                 parent = llm.request_observer.get()
                 prompt = raw + feedback
@@ -275,7 +363,11 @@ class Run:
                     else:
                         detail = str(exc)[:400] if text else "空回复"
                     info["status"] = "schema_failures" if isinstance(exc, ValidationError) or not text else "fact_failures"
-                    observe("validation_failure", detail=detail)
+                    # Keep a bounded proposal preview in the isolated trace.
+                    # It makes shape-drift failures diagnosable without
+                    # persisting the full model response or any credentials.
+                    observe("validation_failure", detail=detail,
+                            output_preview=text[:2000] if text else "")
                     self.stats[info["status"]] += 1
                     if info.get("finish_reason") == "length" and role == "review":
                         raise ProposalRejected(role, "复核输出已截断，需缩小复核范围") from None
@@ -304,12 +396,36 @@ class Run:
                     feedback = "\n仅修订当前对象。检查发现：" + detail
                     if repair_rule:
                         feedback += "\n修订规则：" + repair_rule
-                    feedback += "\n原提案：" + text[:12000]
+                    feedback += "\n不要复制原提案的字段形状，按当前 JSON Schema 从头生成完整对象。"
+                    # Plan and staged planning objects are large and prone to
+                    # repeating malformed arrays when the failed JSON is
+                    # echoed back. Their repair rules already contain the
+                    # required content, so omit the raw proposal to reduce
+                    # both cost and runaway repetition.
+                    if role not in {"plan", "roadmap", "stage_lessons"}:
+                        feedback += "\n原提案仅供保留有效教学内容参考：" + text[:4000]
                     attempt += 1
                     continue
                 except llm.UnexpectedReasoning as exc:
                     info["status"] = exc.code
                     self.stats["stream_aborts"] = self.stats.get("stream_aborts", 0) + 1
+                    if fallback_index < len(fallback_queue) and course_model_router.is_fallbackable(exc):
+                        next_provider = fallback_queue[fallback_index]
+                        fallback_index += 1
+                        request = model_calling.prepare_provider(
+                            next_provider, role, output_hint=data
+                        )
+                        provider = request.provider
+                        route = provider.get("_course_route", "balanced")
+                        self.stats["fallbacks"] = int(self.stats.get("fallbacks", 0)) + 1
+                        self.stats.setdefault("fallback_models", []).append(
+                            provider.get("model") or provider.get("provider_id") or "unknown"
+                        )
+                        info["fallback_model"] = provider.get("model") or provider.get("provider_id")
+                        info["status"] = "fallback"
+                        attempt += 1
+                        feedback = ""
+                        continue
                     if not attempt and not (role == "review" and max_repair_attempts == 0):
                         # Some relays ignore both DeepSeek thinking-off fields
                         # while still returning a complete non-stream response.
@@ -328,6 +444,23 @@ class Run:
                 except (llm.ProviderError, llm.ProviderTransientError, llm.LLMDeadlineExceeded,
                         APIError, llm.httpx.HTTPError) as exc:
                     info["status"] = type(exc).__name__
+                    if fallback_index < len(fallback_queue) and course_model_router.is_fallbackable(exc):
+                        next_provider = fallback_queue[fallback_index]
+                        fallback_index += 1
+                        request = model_calling.prepare_provider(
+                            next_provider, role, output_hint=data
+                        )
+                        provider = request.provider
+                        route = provider.get("_course_route", "balanced")
+                        self.stats["fallbacks"] = int(self.stats.get("fallbacks", 0)) + 1
+                        self.stats.setdefault("fallback_models", []).append(
+                            provider.get("model") or provider.get("provider_id") or "unknown"
+                        )
+                        info["fallback_model"] = provider.get("model") or provider.get("provider_id")
+                        info["status"] = "fallback"
+                        attempt += 1
+                        feedback = ""
+                        continue
                     # A bare SDK APIError can be raised by a gateway error
                     # frame after a successful streaming HTTP response.
                     if retry_transport and not attempt and (
@@ -356,7 +489,25 @@ class Run:
                         info["provider_over_limit"] = True
                     for name, count in usage.items():
                         self.stats[name] = self.stats.get(name, 0) + count
+                    estimate = costing.estimate_metrics(
+                        usage, str(attempt_provider.get("model") or self.model or "")
+                    )
+                    if estimate["estimated_cost"] is not None:
+                        self.stats["estimated_cost_usd"] = round(
+                            float(self.stats.get("estimated_cost_usd", 0.0)) + float(estimate["estimated_cost"]), 6
+                        )
+                        self.stats["priced_calls"] = int(self.stats.get("priced_calls", 0)) + 1
+                        self.stats["pricing_status"] = (
+                            "partial" if self.stats.get("unpriced_calls", 0) else "estimated"
+                        )
+                    else:
+                        self.stats["unpriced_calls"] = int(self.stats.get("unpriced_calls", 0)) + 1
+                        self.stats["pricing_status"] = (
+                            "partial" if self.stats.get("priced_calls", 0) else "token_only"
+                        )
                     info.update(usage, ms=round((time.monotonic()-began)*1000))
+                    if estimate["estimated_cost"] is not None:
+                        info["estimated_cost_usd"] = estimate["estimated_cost"]
                     self.stats["calls"].append(info)
                     self.report()
                 if self.check:
@@ -364,8 +515,25 @@ class Run:
                 research = data.get("research") or {}
                 ttl = 3600 if data.get("signal") or research.get("sources") else 7*86400
                 payload = canonical(obj)
+                # A fallback can succeed after the primary model fails. The
+                # original cache key then points at the primary model even
+                # though the payload was produced by the fallback. Persist a
+                # provider-specific key so a later primary call never silently
+                # reuses a fallback response.
+                final_params = {
+                    k: provider.get(k) for k in (
+                        "provider_id", "id", "api_format", "base_url", "model",
+                        "reasoning", "reasoning_variant", "_course_effort",
+                        "max_output_tokens",
+                    )
+                }
+                final_key = digest([
+                    VERSION, llm.is_fixture_mode(),
+                    model_runtime.profile_cache_key(provider),
+                    final_params, llm.TEMPERATURE, system, raw,
+                ])
                 if not provider.get("api_key") or provider["api_key"] not in payload:
-                    cache(key, (role, provider.get("model"), digest(raw), payload, usage, ttl))
+                    cache(final_key, (role, provider.get("model"), digest(raw), payload, usage, ttl))
                 future.set_result(obj.model_dump())
                 self.report(approved=self.stats["approved"]+1)
                 return obj

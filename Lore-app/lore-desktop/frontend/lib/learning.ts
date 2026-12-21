@@ -9,6 +9,23 @@ export type LearningContract = {
   must_have: string[]; acceptance: string[]; constraints: string[]; assumptions: string[];
   out_of_scope: string[]; minutes_per_lesson: number; lessons?: number | null; route: string;
 };
+export type CourseEnvironment = {
+  id: string; name: string; kind: string; purpose: string; runtime: string;
+  status: "planned" | "configured" | "starting" | "ready" | "offline" | "completed" | "error";
+  entry_url?: string | null; entry_path?: string | null; setup: string[]; verify: string[];
+  cleanup: string[]; network: string; resources: Record<string, string>; plugin: string;
+  plugin_name?: string; project_plugin?: string; project_plugin_name?: string;
+  artifacts?: {id: string; name: string; kind: string; path?: string | null; produced_by: string; status: string}[];
+  can_open: boolean; warnings: string[]; course_slug?: string;
+  pid?: number | null; health?: "unknown" | "ready" | "unreachable" | "failed" | "stopped";
+  error?: string | null; last_health_check?: number | null;
+  actions?: {provision: boolean; start: boolean; run: boolean; health: boolean; stop: boolean; cleanup: boolean};
+};
+export type EmbeddedTool = {
+  id: string; plugin_id: string; mode: string; title: string;
+  ui?: {input_schema?: Record<string, unknown>; output_schema?: Record<string, unknown>; action?: string};
+  available?: boolean; disabled_reason?: string | null;
+};
 export type VerificationMode = "exact_result" | "tolerance_result" | "choice" | "artifact_evidence" | "rubric" | "hybrid";
 export type DomainProfile = {domain_id: string; artifact_mode: string; verification_mode: VerificationMode;
   risk_level: "low" | "medium" | "high"; source_policy: string[]; toolchain: string[]; common_misconceptions: string[]};
@@ -16,7 +33,7 @@ export type CourseCapability = {id: string; name: string; requires: string[]; ev
   kind: "concept" | "procedure" | "representation" | "decision" | "construction" | "verification" | "transfer";
   verification: VerificationMode; interfaces: string[]; formats: string[]};
 export type CourseMilestone = {id: string; deliverable: string; evidence: string[]; variant: string; lessons: {title: string; teaches: string[]; goal: string}[]};
-export type CourseDesign = {contract: LearningContract; domain?: DomainProfile; project: {files: string[]; interfaces: {id: string; name: string; input: string; output: string; error_policy: string}[]; formats: {id: string; name: string; fields: string[]}[]};
+export type CourseDesign = {contract: LearningContract; domain?: DomainProfile; project: {files: string[]; interfaces: {id: string; name: string; input: string; output: string; error_policy: string}[]; formats: {id: string; name: string; fields: string[]}[]; environments?: CourseEnvironment[]};
   capabilities: CourseCapability[]; milestones: CourseMilestone[]; final_checks: number[]; revision?: string};
 export type CourseOutlineNode = {id: string; title: string; objective: string; kind?: string; problem?: string; practice?: string;
   prerequisites?: string[]; teaches?: string[]; requires?: string[]; checkpoint?: {task: string; variant: string; evidence: string} | null};
@@ -39,6 +56,13 @@ export type CourseJob = {
   ticket?: string | null;
   stage: string;
   error: string;
+  budget_usd?: number | null;
+  checkpoint?: {status?: string; phase?: string; node_id?: string | null; lesson_index?: number | null;
+    total_lessons?: number; error?: string; error_code?: string; reason?: string} | null;
+  phase?: string;
+  attempt?: number;
+  fallback_model?: string;
+  resume_from?: string;
   ready: boolean;
   started: boolean;
   course: CourseJobCourse | null;
@@ -53,12 +77,23 @@ export type CourseJob = {
     limits?: Record<string, number>; last_role?: string;
     findings?: {target: string; perspective: string; blocking: boolean; issue: string; fix: string}[];
     repairs?: {target: string; perspective: string; blocking: boolean; issue: string; fix: string}[];
-    calls?: {role: string; status: string; ms: number; prompt_tokens?: number; completion_tokens?: number}[]};
+    calls?: {role: string; status: string; ms: number; prompt_tokens?: number; completion_tokens?: number}[];
+    estimated_cost_usd?: number; pricing_status?: "estimated" | "partial" | "token_only" | "unknown";
+    routes?: Record<string, number>;
+    priced_calls?: number; unpriced_calls?: number};
 };
 
 export function openCourseSource(url: URL) {
   const desktop = navigator.userAgent.includes(" LoreDesktop/");
-  window.open(url.href, desktop ? "lore-course-source" : "_blank", desktop ? undefined : "noopener,noreferrer");
+  if (desktop) {
+    void fetch(`/api/browser/open?url=${encodeURIComponent(url.href)}&browser=default`)
+      .then(response => {
+        if (!response.ok) throw new Error("browser handoff failed");
+      })
+      .catch(() => window.open(url.href, "lore-course-source"));
+    return;
+  }
+  window.open(url.href, "_blank", "noopener,noreferrer");
 }
 
 export async function prepareLesson(target: LessonTarget, update: (text: string) => void) {

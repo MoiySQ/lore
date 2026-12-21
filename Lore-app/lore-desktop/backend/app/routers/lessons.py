@@ -7,10 +7,12 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
+from pydantic import BaseModel, Field
 
-from .. import course_compiler, course_jobs, curriculum_store as cs, learning_activity, produce
+from .. import course_compiler, course_environments, course_facts, course_jobs, curriculum_store as cs, glossary, learning_activity, produce
 from ..common import require_node, require_subject
 from ..learning_contract import CHECKPOINT_ANCHOR, checkpoint_for
+from .. import plugin_runtime, plugins
 from ..quiz_bank import quiz_items
 from .courses import bound_workspace
 
@@ -52,6 +54,9 @@ def read_lesson(slug: str, node_id: str, workspace: str | None = None) -> dict[s
         exercises = [{key: item[key] for key in fields if key in item}
                      for item in items.values()
                      if not checkpoint or item["anchor"] != CHECKPOINT_ANCHOR]
+        facts = course_facts.load(base)
+        environment_ids = node.get("environments") or []
+        environment_specs = facts.plan.project.environments if facts else []
         return {
             "markdown": content.decode("utf-8-sig"),
             "version": hashlib.sha256(content).hexdigest(),
@@ -60,8 +65,62 @@ def read_lesson(slug: str, node_id: str, workspace: str | None = None) -> dict[s
             "concepts": node["concepts"],
             "prerequisites": [n["title"] for n in _node_map(slug).values() if n["id"] in node["prerequisites"]],
             "task": node["practice"],
+            "terms": glossary.for_lesson(glossary.load(base), node.get("concepts") or []),
+            "environments": course_environments.cards(base, slug, environment_specs, environment_ids),
+            "embedded_tools": [_embedded_tool_card(tool, slug) for tool in node.get("embedded_tools", [])],
             "exercises": exercises,
         }
+
+
+class EmbeddedExecution(BaseModel):
+    model_config = {"extra": "forbid"}
+    inputs: dict[str, Any] = Field(default_factory=dict, max_length=16)
+
+
+def _embedded_tool_card(tool: dict[str, Any], course: str) -> dict[str, Any]:
+    entry = plugins.registry.entries.get(tool["plugin_id"])
+    handler = entry.handler if entry else None
+    ui = handler.describe() if isinstance(handler, plugin_runtime.EmbeddedHandler) else {}
+    manifest = plugins.get_plugin(tool["plugin_id"])
+    allowed = bool(manifest and manifest.status in {"runtime", "scaffold_runtime"}
+                   and plugins.allowed(tool["plugin_id"], "embedded", course))
+    return {"id": tool["id"], "plugin_id": tool["plugin_id"], "mode": tool["mode"],
+            "title": tool["title"], "ui": ui, "available": allowed,
+            "disabled_reason": None if allowed else "插件当前已停用、缺失或未获课程授权"}
+
+
+@router.post("/courses/{slug}/nodes/{node_id}/plugins/{embed_id}/run")
+def execute_embed(slug: str, node_id: str, embed_id: str, payload: EmbeddedExecution,
+                  workspace: str | None = None) -> dict:
+    with bound_workspace(workspace):
+        reading = read_lesson(slug, node_id, workspace)
+        tool = next((item for item in reading["embedded_tools"] if item["id"] == embed_id), None)
+        if not tool:
+            raise HTTPException(404, "本课时未注册此插件")
+        entry = plugins.registry.entries.get(tool["plugin_id"])
+        manifest = plugins.get_plugin(tool["plugin_id"])
+        if (not entry or not manifest or manifest.kind != "embedded_tool"
+                or manifest.status not in {"runtime", "scaffold_runtime"}
+                or not plugins.allowed(tool["plugin_id"], "embedded", slug)):
+            raise HTTPException(409, "该插件未启用执行器")
+        handler = entry.handler
+        if not isinstance(handler, plugin_runtime.EmbeddedHandler):
+            raise HTTPException(409, "该插件没有课件执行接口")
+        try:
+            context = plugin_runtime.LessonContext(slug, node_id, embed_id, tool["mode"])
+            result = handler.invoke(payload.inputs, context, int(manifest.limits.get("output_bytes", 65536)))
+            return {"api_version": manifest.protocol, "plugin_id": manifest.id, "result": result}
+        except plugin_runtime.PluginInputError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except plugin_runtime.PluginUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+
+@router.get("/courses/{slug}/glossary")
+def get_glossary(slug: str, workspace: str | None = None) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        return {"entries": [entry.as_dict() for entry in glossary.load(cs.subject_dir(slug))]}
 
 
 def _node_map(slug: str) -> dict[str, dict[str, Any]]:

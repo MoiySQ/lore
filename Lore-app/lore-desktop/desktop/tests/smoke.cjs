@@ -71,8 +71,8 @@ async function verifyCourses(page) {
     await nav.getByRole("link", {name: "路线图谱"}).click();
     await page.getByTestId("course-graph-canvas").waitFor();
     await checkLayout(".course-learning-layout", `${index}-graph`);
-    await nav.getByRole("link", {name: "实践环境与资料"}).click();
-    await page.getByRole("heading", {name: "实践环境与资料"}).waitFor();
+    await nav.getByRole("link", {name: "课程环境"}).click();
+    await page.getByRole("heading", {name: "课程环境"}).waitFor();
     await checkLayout(".course-resources", `${index}-resources`);
     await nav.getByRole("link", {name: "课程大纲"}).click();
     await page.getByTestId(`outline-node-${node}`).click();

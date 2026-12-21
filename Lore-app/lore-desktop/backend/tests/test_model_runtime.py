@@ -108,7 +108,7 @@ def test_probe_cache_is_scoped_to_api_key(tmp_path, monkeypatch):
 def test_generation_policy_scales_plan_budget_and_caps_small_roles():
     short = model_calling.policy_for("plan", output_hint={"contract": {"lessons": 4}})
     long = model_calling.policy_for("plan", output_hint={"contract": {"lessons": 120}})
-    assert short.max_output_tokens == 8000
+    assert short.max_output_tokens == 3500
     assert long.max_output_tokens == 23400
     assert model_calling.policy_for("review").max_output_tokens == 3600
 

@@ -12,13 +12,16 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ValidationError
 
 from .. import concurrency, course_jobs, course_progress, course_research, curriculum_store as cs, learning_overview, produce
-from .. import course_facts, workspace_ctx
+from .. import course_environments, course_facts, workspace_ctx, plugins
+from .. import environment_runtime
+from .. import course_validation_runtime
 from ..scope import account_id
 from ..common import optional_workspace, require_subject
 from ..models import (
     CreateSubjectRequest,
     PatchSubjectRequest,
     UpdateProgressRequest,
+    ProjectRunRequest,
 )
 
 router = APIRouter(prefix="/api", tags=["courses"])
@@ -126,6 +129,12 @@ def get_course(slug: str, workspace: str | None = None, current: str | None = No
             for edge in (curriculum.get("edges") or [])
             if isinstance(edge, dict)
         ]
+        coherence = facts.coherence_report() if facts else None
+        environments = course_environments.cards(
+            cs.subject_dir(slug), slug, facts.plan.project.environments
+        ) if facts else []
+        from .. import course_plugins
+        plugin_state = course_plugins.load(cs.subject_dir(slug))
         return {
             "subject": {
                 "name": subject.get("name", ""),
@@ -135,10 +144,17 @@ def get_course(slug: str, workspace: str | None = None, current: str | None = No
                 "status": subject.get("status", ""),
             },
             "graph": {"nodes": nodes, "edges": edges},
+            "coherence": coherence,
+            "environments": environments,
+            "validation": course_validation_runtime.latest_summary(cs.subject_dir(slug)),
             "design": {"contract": facts.contract, "domain": facts.domain, **facts.plan.model_dump(),
                        "revision": course_facts.digest(facts)} if facts else None,
             "recommendation": learning_overview.recommend(slug, current, snapshot=(curriculum, entries)),
             "research": research.model_dump(mode="json", exclude={"sources": {"__all__": {"snippet"}}}) if research else None,
+            "plugins": {
+                "revision": plugin_state.revision,
+                "bindings": [item.model_dump(mode="json") for item in plugin_state.bindings],
+            },
         }
 
 
@@ -196,6 +212,100 @@ def get_recommendation(slug: str, current: str, workspace: str | None = None) ->
     with bound_workspace(workspace):
         require_subject(slug)
         return learning_overview.recommend(slug, current)
+
+
+def _environment_spec(slug: str, environment_id: str):
+    base = cs.subject_dir(slug)
+    facts = course_facts.load(base)
+    if facts is None:
+        raise HTTPException(404, "课程设计不存在")
+    spec = next((item for item in facts.plan.project.environments if item.id == environment_id), None)
+    if spec is None:
+        raise HTTPException(404, "课程环境不存在")
+    return base, spec
+
+
+@router.post("/courses/{slug}/environments/{environment_id}/provision")
+def provision_environment(slug: str, environment_id: str, workspace: str | None = None) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        base, spec = _environment_spec(slug, environment_id)
+        if not environment_runtime.plugin_allowed(spec, slug):
+            raise HTTPException(409, "课程环境插件已被停用或未获授权")
+        try:
+            environment_runtime.provision(base, slug, spec)
+        except environment_runtime.EnvironmentRuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return course_environments.environment_card(base, slug, spec)
+
+
+@router.post("/courses/{slug}/environments/{environment_id}/start")
+def start_environment(slug: str, environment_id: str, workspace: str | None = None) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        base, spec = _environment_spec(slug, environment_id)
+        if spec.kind == "web_lab":
+            from ..config import load_settings
+            if not (load_settings().get("features") or {}).get("web_container_runtime", False):
+                raise HTTPException(409, "Web 容器运行功能未开启，请先到设置中的实验功能开启")
+        if not environment_runtime.plugin_allowed(spec, slug):
+            raise HTTPException(409, "课程环境插件已被停用或未获授权")
+        try:
+            environment_runtime.start(base, slug, spec)
+            environment_runtime.health(base, slug, spec)
+        except environment_runtime.EnvironmentRuntimeError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return course_environments.environment_card(base, slug, spec)
+
+
+@router.post("/courses/{slug}/environments/{environment_id}/run")
+def run_environment_project(
+    slug: str,
+    environment_id: str,
+    payload: ProjectRunRequest,
+    workspace: str | None = None,
+) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        base, spec = _environment_spec(slug, environment_id)
+        if not environment_runtime.plugin_allowed(spec, slug):
+            raise HTTPException(409, "课程环境插件已被停用或未获授权")
+        entry = plugins.registry.entries.get(spec.project_plugin)
+        handler = entry.handler if entry else None
+        if handler is None or not getattr(handler, "run", None):
+            raise HTTPException(409, "课程项目运行能力不可用")
+        try:
+            root = base / ".lore" / "environments" / spec.id
+            return handler.run(base, root, spec, payload.command)
+        except (RuntimeError, OSError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/courses/{slug}/environments/{environment_id}/health")
+def health_environment(slug: str, environment_id: str, workspace: str | None = None) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        base, spec = _environment_spec(slug, environment_id)
+        environment_runtime.health(base, slug, spec)
+        return course_environments.environment_card(base, slug, spec)
+
+
+@router.post("/courses/{slug}/environments/{environment_id}/stop")
+def stop_environment(slug: str, environment_id: str, workspace: str | None = None) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        base, spec = _environment_spec(slug, environment_id)
+        environment_runtime.stop(base, slug, spec)
+        return course_environments.environment_card(base, slug, spec)
+
+
+@router.delete("/courses/{slug}/environments/{environment_id}")
+def cleanup_environment(slug: str, environment_id: str, workspace: str | None = None) -> dict[str, Any]:
+    with bound_workspace(workspace):
+        require_subject(slug)
+        base, spec = _environment_spec(slug, environment_id)
+        environment_runtime.cleanup(base, slug, spec)
+        return course_environments.environment_card(base, slug, spec)
 
 
 @router.patch("/courses/{slug}")

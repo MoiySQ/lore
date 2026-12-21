@@ -427,6 +427,11 @@ def course_provider(provider: dict[str, Any], route: str) -> dict[str, Any]:
     # Official endpoints keep the lower-latency streaming path.
     endpoint = provider_adapters.resolve(provider)
     selected.setdefault("_structured_streaming", endpoint.json_streaming)
+    if (endpoint.name == "aliyun_maas" and provider_adapters.supports_maas_thinking_switch(
+            str(provider.get("model") or "")) and not provider.get("reasoning_variant")
+            and not _settings(provider, "reasoning").get("default_variant")):
+        selected["_course_effort"] = "none"
+        return selected
     if endpoint.name == "relay" and profile.family == "deepseek":
         # Some relays ignore thinking-off fields but still return a complete
         # non-stream response. Preserve the answer and let schema/quality

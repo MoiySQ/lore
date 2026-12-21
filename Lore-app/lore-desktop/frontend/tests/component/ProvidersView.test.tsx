@@ -12,6 +12,7 @@ const { api } = vi.hoisted(() => ({
     getSettings: vi.fn(),
     saveSettings: vi.fn(),
     testConnection: vi.fn(),
+    revealProviderApiKey: vi.fn(),
   },
 }));
 vi.mock("@/lib/api", async importOriginal => ({...await importOriginal<typeof import("@/lib/api")>(), api}));
@@ -47,6 +48,23 @@ describe("ProvidersView 空 key 分支（E2E 从未观测「有 key」状态，�
     expect(input.value).toBe("********");
     // 默认以密码点显示（另有「显示密钥」切换明文）
     expect(input.type).toBe("password");
+    expect(screen.getByText("已保存到本机，默认隐藏。点击眼睛查看明文。")).toBeInTheDocument();
+    expect(screen.queryByText(/无法读取部分模型的 Windows 凭据/)).not.toBeInTheDocument();
+  });
+
+  it("点击显示密钥时按需读取明文，返回界面时默认仍为隐藏", async () => {
+    api.getSettings.mockResolvedValue(makeSettings([makeProvider()]));
+    api.revealProviderApiKey.mockResolvedValue({api_key: "sk-real-key", has_key: true});
+    await renderView();
+    const user = userEvent.setup();
+    const input = screen.getByLabelText("API Key") as HTMLInputElement;
+    await user.click(screen.getByTitle("显示密钥"));
+    await waitFor(() => expect(api.revealProviderApiKey).toHaveBeenCalledWith("p1"));
+    expect(input.value).toBe("sk-real-key");
+    expect(input.type).toBe("text");
+    await user.click(screen.getByTitle("隐藏密钥"));
+    expect(input.type).toBe("password");
+    expect(api.revealProviderApiKey).toHaveBeenCalledTimes(1);
   });
 
   it("清空 Key 输入后防抖落盘：提交掩码（后端口径=保持已存 Key），不会把 key 清没", async () => {

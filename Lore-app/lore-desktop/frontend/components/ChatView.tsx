@@ -164,6 +164,10 @@ export function ChatView() {
   const [settingsRequest, setSettingsRequest] = useState(0);
   const [nodes, setNodes] = useState<GraphNode[]>([]);
   const [preview, setPreview] = useState<MessageAttachment | null>(null);
+  const previewDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (preview) previewDialog.current?.showModal();
+  }, [preview]);
   // 「选择文件夹…」目录浏览弹窗（会话级工作区绑定，零全局副作用）
   const [browseOpen, setBrowseOpen] = useState(false);
   // 右侧边栏折叠态：新对话默认折叠；已有会话按 id 恢复其持久化值
@@ -659,7 +663,7 @@ export function ChatView() {
                 }}
                 aria-label="重命名会话"
                 data-testid="chat-title-input"
-                className="min-w-0 flex-1 rounded-md border bg-transparent px-2 py-0.5 text-sm outline-none focus:border-brand-light"
+                className="min-w-0 flex-1 rounded-md border bg-transparent px-2 py-0.5 text-sm focus:border-brand-light"
                 style={{ borderColor: "var(--border)" }}
               />
             ) : (
@@ -688,6 +692,7 @@ export function ChatView() {
             onClick={toggleRight}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg opacity-60 transition-opacity hover:bg-[var(--muted)] hover:opacity-100"
             title={rightOpen ? "折叠右侧边栏" : "展开右侧边栏"}
+            aria-label={rightOpen ? "折叠右侧边栏" : "展开右侧边栏"}
           >
             {rightOpen ? (
               <PanelRightClose className="h-4 w-4" />
@@ -712,8 +717,9 @@ export function ChatView() {
               {!hasMessages && (
                 <div className={clsx("flex flex-col items-center text-center", shared ? "chat-welcome" : "py-12")}>
                   <h1 className="mb-2.5 text-balance font-serif text-[clamp(1.5rem,9cqw,2.25rem)] font-medium leading-tight tracking-tight text-[var(--foreground)]">
-                    {shared ? "今天想弄懂什么？" : greeting}
+                    {shared ? "学习对话" : greeting}
                   </h1>
+                  {shared && <p className="mb-3 max-w-md text-sm leading-relaxed text-secondary">提问、分析课件、推演解题过程，或探索一个新的知识点。</p>}
                   {shared ? <div className="chat-prompts">
                     {studyPrompts.map(({title, prompt}) => <button key={title} type="button"
                       onClick={() => composerFillRef.current?.fill(prompt)}>
@@ -967,8 +973,8 @@ export function ChatView() {
                   <span className="min-w-0 flex-1">{notice}</span>
                   <button
                     onClick={() => setNotice(null)}
-                    className="shrink-0 opacity-50 hover:opacity-100"
-                    title="关闭"
+                    className="grid size-10 shrink-0 place-items-center rounded-lg hover:bg-[var(--muted)]"
+                    title="关闭" aria-label="关闭对话提示"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -1023,7 +1029,7 @@ export function ChatView() {
                     }}
                     title="关联科目"
                     data-testid="new-session-subject"
-                    className="min-w-0 max-w-[12rem] truncate rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 text-xs outline-none focus:border-brand"
+                    className="min-w-0 max-w-[12rem] truncate rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 text-xs focus:border-brand"
                   >
                     <option value="">不关联</option>
                     {subjects.map((s) => (
@@ -1052,7 +1058,7 @@ export function ChatView() {
                     }}
                     title="关联工作区"
                     data-testid="new-session-workspace"
-                    className="min-w-0 max-w-[18rem] truncate rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 text-xs outline-none focus:border-brand"
+                    className="min-w-0 max-w-[18rem] truncate rounded-lg border border-[var(--border)] bg-transparent px-2 py-1 text-xs focus:border-brand"
                   >
                     <option value="">默认工作区</option>
                     {/* 当前绑定不在候选里时补一条，保证选中态可见 */}
@@ -1123,20 +1129,17 @@ export function ChatView() {
         </div>
 
         {/* 图片放大预览 */}
-        {preview && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-8"
-            onClick={() => setPreview(null)}
-            title="点击关闭"
-          >
+        <dialog ref={previewDialog} aria-label="图片预览" onClose={() => setPreview(null)}
+          className="m-auto h-dvh max-h-none w-screen max-w-none overscroll-contain bg-transparent p-0 backdrop:bg-black/75">
+          {preview && <button type="button" aria-label="关闭图片预览" title="点击关闭"
+            className="relative grid h-full w-full cursor-zoom-out place-items-center p-8 focus-visible:-outline-offset-4"
+            onClick={() => previewDialog.current?.close()}>
+            <X aria-hidden="true" className="absolute right-4 top-4 size-10 rounded-full bg-black/60 p-2 text-white"/>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={api.attachmentFileUrl(preview.id)}
-              alt={preview.filename}
-              className="max-h-full max-w-full rounded-xl object-contain"
-            />
-          </div>
-        )}
+            <img src={api.attachmentFileUrl(preview.id)} alt={preview.filename} width={1280} height={960}
+              className="h-full min-h-0 w-full min-w-0 object-scale-down"/>
+          </button>}
+        </dialog>
 
         {/* 目录浏览弹窗：选定即设为会话级工作区（不写全局配置，目录由后端按需创建） */}
         <DirectoryBrowseDialog
@@ -1525,6 +1528,7 @@ function UserMessageEditor({
       <textarea
         ref={textareaRef}
         data-testid="message-edit-input"
+        aria-label="编辑消息"
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -1542,7 +1546,7 @@ function UserMessageEditor({
           }
         }}
         rows={2}
-        className="w-full resize-none bg-transparent text-sm outline-none"
+        className="w-full resize-none rounded-lg bg-transparent text-sm"
       />
 
       {attachments.length > 0 && (
@@ -1551,7 +1555,7 @@ function UserMessageEditor({
             <span
               key={attachment.id}
               data-testid="message-edit-attachment"
-              className="flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px]"
+              className="flex min-w-0 max-w-full items-center gap-1 rounded-lg border pl-2 text-xs"
               style={{ borderColor: "var(--border)" }}
             >
               <FileText className="h-3 w-3 shrink-0 opacity-60" />
@@ -1563,9 +1567,9 @@ function UserMessageEditor({
                 onClick={() =>
                   setAttachments((prev) => prev.filter((item) => item.id !== attachment.id))
                 }
-                className="flex h-4 w-4 items-center justify-center rounded opacity-50 hover:bg-[var(--muted)] hover:opacity-100"
+                className="flex size-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-[var(--muted)]"
               >
-                <X className="h-2.5 w-2.5" />
+                <X aria-hidden="true" className="size-4" />
               </button>
             </span>
           ))}
@@ -1590,8 +1594,8 @@ function UserMessageEditor({
             type="button"
             data-testid="message-edit-add-file"
             onClick={() => fileInputRef.current?.click()}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-            title="添加附件"
+            className="flex size-10 items-center justify-center rounded-lg text-muted hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            title="添加附件" aria-label="添加附件"
           >
             <Paperclip className="h-3.5 w-3.5" />
           </button>
@@ -1684,11 +1688,13 @@ function MessageAttachments({
             className="shrink-0 overflow-hidden rounded-lg border"
             style={{ borderColor: "var(--border)" }}
             title={`${a.filename}（点击放大）`}
+            aria-label={`预览 ${a.filename}`}
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={api.attachmentFileUrl(a.id)}
               alt={a.filename}
+              width={80} height={80} loading="lazy"
               className="h-20 w-20 object-cover"
             />
           </button>

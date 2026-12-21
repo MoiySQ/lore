@@ -5,7 +5,8 @@ import { defaultUrlTransform } from "react-markdown";
 import type { Parent, Root, RootContent } from "mdast";
 import Link from "next/link";
 import { ArrowUpRight, CheckCircle2, ClipboardList, Lightbulb, TriangleAlert } from "lucide-react";
-import type { LessonReading, LessonSignal } from "@/lib/types";
+import type { GlossaryEntry, LessonReading, LessonSignal } from "@/lib/types";
+import type { CourseEnvironment, EmbeddedTool } from "@/lib/learning";
 import { api } from "@/lib/api";
 import { usePracticeHelp } from "@/lib/usePracticeHelp";
 import { openCourseSource } from "@/lib/learning";
@@ -52,7 +53,7 @@ function lessonSections(source: string) {
       sections.push(section);
       continue;
     }
-    const directive = !fence && /^::: (quiz|practice|code|tip|warn|note|figure|svg|flow|resources|related)(?:\s+(.*))?$/.exec(line);
+    const directive = !fence && /^::: (quiz|practice|code|tip|warn|note|figure|svg|flow|resources|related|environment|plugin)(?:\s+(.*))?$/.exec(line);
     if (directive) {
       let end = i + 1;
       let innerFence = "";
@@ -115,6 +116,73 @@ function sectionLinks(titles: string[]) {
   return {resolve, plugin: () => (tree: Root) => visit(tree)};
 }
 
+function glossaryLinks(entries: GlossaryEntry[]) {
+  const candidates = entries.flatMap(entry => [
+    {text: entry.term, entry},
+    ...entry.aliases.map(alias => ({text: alias, entry})),
+  ]).filter(item => item.text.trim().length >= 2)
+    .sort((a, b) => b.text.length - a.text.length);
+  function visit(parent: Parent) {
+    parent.children = parent.children.flatMap((child): RootContent[] => {
+      if (child.type !== "text") {
+        // Code, links and headings are deliberately left untouched. This keeps
+        // copyable commands and anchors stable while terms in prose are marked.
+        if ("children" in child && !["link", "linkReference", "heading", "inlineCode", "code"].includes(child.type)) {
+          visit(child);
+        }
+        return [child];
+      }
+      const nodes: RootContent[] = [];
+      let cursor = 0;
+      const source = child.value;
+      while (cursor < source.length) {
+        let matchIndex = -1;
+        let match: {text: string; entry: GlossaryEntry} | undefined;
+        for (const candidate of candidates) {
+          const index = source.indexOf(candidate.text, cursor);
+          if (index >= 0 && (matchIndex < 0 || index < matchIndex ||
+              (index === matchIndex && candidate.text.length > (match?.text.length ?? 0)))) {
+            matchIndex = index;
+            match = candidate;
+          }
+        }
+        if (!match || matchIndex < 0) break;
+        if (matchIndex > cursor) nodes.push({type: "text", value: source.slice(cursor, matchIndex)});
+        nodes.push({
+          type: "link",
+          url: `#term:${encodeURIComponent(match.entry.term)}`,
+          title: match.entry.short_definition,
+          children: [{type: "text", value: match.text}],
+        });
+        cursor = matchIndex + match.text.length;
+      }
+      if (!nodes.length) return [child];
+      if (cursor < source.length) nodes.push({type: "text", value: source.slice(cursor)});
+      return nodes;
+    });
+  }
+  return () => (tree: Root) => visit(tree);
+}
+
+function GlossaryTerm({entry, children}: {entry: GlossaryEntry; children: ReactNode}) {
+  const [open, setOpen] = useState(false);
+  const tooltipId = useId();
+  return <span className="group relative inline-flex align-baseline">
+    <button type="button" className="cursor-help rounded-sm text-left text-[var(--link)] underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2"
+      aria-expanded={open} aria-describedby={open ? tooltipId : undefined}
+      aria-label={`${entry.term}：${entry.short_definition}`}
+      onClick={() => setOpen(value => !value)}
+      onKeyDown={event => {if (event.key === "Escape") setOpen(false);}}>
+      {children}
+    </button>
+    <span id={tooltipId} role="tooltip" className={`pointer-events-none invisible absolute bottom-full left-1/2 z-30 mb-2 w-64 -translate-x-1/2 rounded-lg border bg-[var(--surface-card)] p-3 text-left text-xs leading-5 text-[var(--foreground)] shadow-lg transition-opacity ${open ? "visible opacity-100" : "opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"}`}>
+      <strong className="mb-1 block">{entry.term}</strong>
+      {entry.short_definition}
+      {entry.aliases.length > 0 && <span className="mt-1 block text-secondary">别名：{entry.aliases.join("、")}</span>}
+    </span>
+  </span>;
+}
+
 function jumpTo(id: string) {
   const target = document.getElementById(id.slice(1));
   target?.scrollIntoView({block: "start"});
@@ -125,9 +193,145 @@ function output(value: string) {
   return value.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
 }
 
+function EnvironmentCards({items, target}: {items: CourseEnvironment[]; target?: ReaderTarget}) {
+  const [current, setCurrent] = useState(items);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => setCurrent(items), [items]);
+  if (!current.length) return null;
+  const labels: Record<string, string> = {
+    ready: "运行中", configured: "已配置", starting: "启动中", planned: "待生成", completed: "已完成",
+    offline: "未运行", error: "异常",
+  };
+  async function environmentAction(action: "provision" | "start" | "health" | "stop", item: CourseEnvironment) {
+    if (!target) return;
+    setBusy(`${item.id}:${action}`);
+    setError("");
+    try {
+      const updated = action === "provision"
+        ? await api.provisionCourseEnvironment(target.slug, item.id, target.workspace)
+        : action === "start"
+          ? await api.startCourseEnvironment(target.slug, item.id, target.workspace)
+          : action === "health"
+            ? await api.healthCourseEnvironment(target.slug, item.id, target.workspace)
+            : await api.stopCourseEnvironment(target.slug, item.id, target.workspace);
+      setCurrent(value => value.map(entry => entry.id === item.id ? updated : entry));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "环境操作失败。");
+    } finally {
+      setBusy("");
+    }
+  }
+  return <section className="mb-4 space-y-2 rounded-xl border bg-[var(--surface-subtle)] p-3" aria-label="课程配套环境">
+    <h2 className="text-sm font-semibold">课程配套环境</h2>
+    {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
+    <div className="grid gap-2 sm:grid-cols-2">
+      {current.map(item => <div key={item.id} className="rounded-lg border bg-[var(--surface-card)] p-3 text-sm">
+        <div className="flex items-center justify-between gap-2">
+          <strong>{item.name}</strong><span className="text-xs text-secondary">{labels[item.status] ?? item.status}</span>
+        </div>
+        <p className="mt-1 text-secondary">{item.purpose}</p>
+        {item.runtime && <p className="mt-1 text-xs text-secondary">运行时 · {item.runtime}</p>}
+        {item.can_open && item.entry_url
+          ? <a href={item.entry_url} className="mt-2 inline-flex text-[var(--link)] hover:underline"
+              onClick={event => {event.preventDefault(); openCourseSource(new URL(item.entry_url!));}}>
+              打开环境 <ArrowUpRight size={14} className="ml-1" aria-hidden="true"/>
+            </a>
+          : item.entry_path
+            ? <p className="mt-2 text-xs text-secondary">工作区入口 · {item.entry_path}</p>
+            : <p className="mt-2 text-xs text-secondary">课程环境会在需要时启动</p>}
+        {target && <div className="mt-2 flex flex-wrap gap-2 text-xs">
+          {item.actions?.provision && <button type="button" className="text-[var(--link)] disabled:opacity-50"
+            disabled={!!busy} onClick={() => void environmentAction("provision", item)}>创建</button>}
+          {item.actions?.start && <button type="button" className="text-[var(--link)] disabled:opacity-50"
+            disabled={!!busy} onClick={() => void environmentAction("start", item)}>启动</button>}
+          {item.actions?.health && <button type="button" className="text-[var(--link)] disabled:opacity-50"
+            disabled={!!busy} onClick={() => void environmentAction("health", item)}>检查</button>}
+          {item.actions?.stop && <button type="button" className="text-[var(--link)] disabled:opacity-50"
+            disabled={!!busy} onClick={() => void environmentAction("stop", item)}>停止</button>}
+        </div>}
+        {item.warnings.map(warning => <p key={warning} className="mt-1 text-xs text-amber-700">{warning}</p>)}
+      </div>)}
+    </div>
+  </section>;
+}
+
 type SaveAnswer = (question: string, value: string, assisted: boolean, operation: string) => Promise<void>;
 
 type ReaderTarget = {slug: string; node: string; workspace?: string | null};
+
+function EmbeddedRunner({tool, target, initialCode}: {tool: EmbeddedTool; target?: ReaderTarget; initialCode?: string}) {
+  const [code, setCode] = useState(initialCode || "# 在这里编写代码\nprint(2 + 3)");
+  const [language, setLanguage] = useState("python");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const id = useId();
+  if (!target) return null;
+  if (tool.available === false) {
+    return <section className="my-4 rounded-xl border border-dashed bg-[var(--surface-subtle)] px-4 py-3">
+      <p className="font-semibold">{tool.title}</p>
+      <p className="mt-1 text-sm text-secondary">{tool.disabled_reason ?? "运行能力暂不可用"}。课件内容仍可继续阅读。</p>
+    </section>;
+  }
+  const properties = (tool.ui?.input_schema?.properties ?? {}) as Record<string, {type?: string; title?: string}>;
+  const isCode = tool.mode === "code_runner";
+  const isForm = tool.mode === "form";
+  if (!isCode && !isForm) {
+    return <section className="my-4 rounded-xl border border-dashed bg-[var(--surface-subtle)] px-4 py-3">
+      <p className="font-semibold">{tool.title}</p>
+      <p className="mt-1 text-sm text-secondary">此练习组件当前只显示占位信息，待界面适配后启用。</p>
+    </section>;
+  }
+  const setValue = (key: string, value: string) => setValues(current => ({...current, [key]: value}));
+  async function execute() {
+    if (!target) return;
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      const inputs = isCode ? {code, language} : values;
+      const response = await api.runLessonPlugin(target.slug, target.node, tool.id, inputs, target.workspace);
+      setResult(response.result);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "代码运行失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="my-4 min-w-0 overflow-hidden rounded-xl border bg-[var(--surface-card)]">
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+      <div><label htmlFor={id} className="font-semibold">{tool.title}</label>
+        <p className="mt-1 text-xs text-secondary">支持 Python、JavaScript、TypeScript、Bash 基础示例</p></div>
+      <Action busy={busy} disabled={busy || (isCode ? !code.trim() : false)} onClick={() => void execute()}>{tool.ui?.action || "运行"}</Action>
+    </header>
+    {isCode ? <div>
+      <label className="flex items-center gap-2 border-b bg-[var(--surface-subtle)] px-4 py-2 text-xs text-secondary">
+        <span>语言</span>
+        <select value={language} onChange={event => setLanguage(event.target.value)}
+          className="rounded border bg-[var(--surface-card)] px-2 py-1 text-[var(--foreground)]">
+          <option value="python">Python</option>
+          <option value="javascript">JavaScript</option>
+          <option value="typescript">TypeScript</option>
+          <option value="bash">Bash</option>
+        </select>
+      </label>
+      <textarea id={id} value={code} onChange={event => setCode(event.target.value)} maxLength={4000}
+        spellCheck={false} className="block min-h-36 w-full resize-y bg-[var(--surface-subtle)] p-4 font-mono text-sm leading-6 focus-visible:outline-2"/>
+    </div>
+      : <div className="grid gap-3 p-4 sm:grid-cols-2">{Object.entries(properties).map(([key, field]) =>
+        <label key={key} className="text-sm">{field.title || key}
+          <input value={values[key] || ""} onChange={event => setValue(key, event.target.value)}
+            className="mt-1 block w-full rounded border bg-[var(--surface-subtle)] px-3 py-2"/>
+        </label>)}</div>}
+    <div className="border-t px-4 py-3 text-sm" aria-live="polite">
+      {error ? <p role="alert" className="text-red-600">{error}</p> : result !== null
+        ? <pre className="m-0 whitespace-pre-wrap break-words">{JSON.stringify(result, null, 2)}</pre>
+        : <p className="text-secondary">{busy ? "正在运行…" : "运行结果将显示在这里。"}</p>}
+    </div>
+  </section>;
+}
 
 function InlineQuestion({item, renderMarkdown, save, target, version, onSelfCheck}: {
   item: LessonReading["exercises"][number]; renderMarkdown: (text: string) => ReactNode;
@@ -218,6 +422,8 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref, targ
 }) {
   const sections = useMemo(() => lessonSections(reading.markdown), [reading.markdown]);
   const links = useMemo(() => sectionLinks(sections.map(section => section.title)), [sections]);
+  const terms = useMemo(() => reading.terms ?? [], [reading.terms]);
+  const glossary = useMemo(() => glossaryLinks(terms), [terms]);
   const dialog = useRef<HTMLDialogElement>(null);
   const [previewUrl, setPreviewUrl] = useState("");
   const [preview, setPreview] = useState<{url: string; text?: string; error?: boolean}>();
@@ -272,9 +478,12 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref, targ
   }
 
   function markdown(text: string, sourceUrl = fileUrl) {
-    return <Markdown content={text} remarkPlugins={sourceUrl === fileUrl ? [links.plugin] : []}
+    return <Markdown content={text} remarkPlugins={sourceUrl === fileUrl ? [links.plugin, glossary] : []}
       urlTransform={(value, key) => urlTransform(value, key, sourceUrl)} components={{
-      a: ({href, children}) => href ? <a href={href} onClick={event => {
+      a: ({href, title, children}) => href?.startsWith("#term:") ? <GlossaryTerm
+        entry={terms.find(entry => entry.term === decodeURIComponent(href.slice("#term:".length))) ?? {
+          term: title ?? String(children), aliases: [], short_definition: title ?? "", status: "",
+        }}>{children}</GlossaryTerm> : href ? <a href={href} onClick={event => {
         if (href.startsWith("#") && sourceUrl === fileUrl) {
           event.preventDefault();
           jumpTo(href);
@@ -291,11 +500,12 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref, targ
   }
 
   return <article aria-label="课件正文" className="lesson-document">
-    {!!(reading.concepts?.length || reading.prerequisites?.length || reading.task) && <div className="mb-4 rounded-xl border p-3 text-sm leading-6">
+    {reading.task && <p className="mb-3 text-sm leading-6"><strong>学习任务</strong> · {reading.task}</p>}
+    {!!(reading.concepts?.length || reading.prerequisites?.length) && <details className="mb-3 text-sm leading-6">
+      <summary className="cursor-pointer text-[var(--link)]">本课能力与前置课时</summary>
       {!!reading.concepts?.length && <p><strong>本课能力</strong> · {reading.concepts.join("、")}</p>}
       {!!reading.prerequisites?.length && <p><strong>前置课时</strong> · {reading.prerequisites.join("、")}</p>}
-      {reading.task && <p><strong>学习任务</strong> · {reading.task}</p>}
-    </div>}
+    </details>}
     {sections.length > 1 && <details className="lesson-contents">
       <summary>本课目录</summary>
       <nav aria-label="本课目录">
@@ -319,6 +529,15 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref, targ
       {section.title && <div className="lesson-section-title">{markdown(`## ${section.title}`)}</div>}
       {section.blocks.map((block, n) => {
         if (block.kind === "markdown") return <div key={n}>{markdown(block.text)}</div>;
+        if (block.name === "environment") {
+          const item = reading.environments?.find(environment => environment.id === block.label);
+          return item ? <EnvironmentCards key={n} items={[item]} target={target}/> : null;
+        }
+        if (block.name === "plugin") {
+          const tool = reading.embedded_tools?.find(embed => embed.id === block.label);
+          return tool ? <EmbeddedRunner key={n} tool={tool} target={target}
+            initialCode={reading.exercises.find(item => item.sample_code)?.sample_code}/> : null;
+        }
         if (block.name === "quiz") {
           const anchor = /锚点[：:]\s*(.+)$/.exec(block.label)?.[1].trim();
           if (!anchor) return null;

@@ -25,6 +25,8 @@ class EndpointPolicy:
 def resolve(provider: Mapping[str, Any]) -> EndpointPolicy:
     host = (urlsplit(str(provider.get("base_url") or "")).hostname or "").lower()
     model = str(provider.get("model") or "").lower()
+    if host.endswith(".maas.aliyuncs.com"):
+        return EndpointPolicy("aliyun_maas", include_stream_usage=True, token_parameter="max_tokens")
     if host in {"api.siliconflow.cn", "api.siliconflow.com"}:
         return EndpointPolicy("siliconflow", token_parameter="max_tokens")
     if host in {"api.deepseek.com", "api.openai.com", "api.anthropic.com",
@@ -33,7 +35,12 @@ def resolve(provider: Mapping[str, Any]) -> EndpointPolicy:
     if host and (provider.get("kind") == "custom" or host in {"buji.cc", "www.buji.cc"}):
         # A complete response avoids truncated JSON SSE on DeepSeek relays.
         # Keep streaming on other families; some relays limit non-stream duration.
-        return EndpointPolicy("relay", json_streaming="deepseek" not in model)
+        # Kimi K3 relays may send reasoning deltas without a text delta in
+        # structured streams. Use the complete response path for JSON calls.
+        return EndpointPolicy(
+            "relay",
+            json_streaming=("deepseek" not in model and "kimi-k3" not in model),
+        )
     return EndpointPolicy("generic")
 
 
@@ -45,6 +52,8 @@ def reasoning_fields(
         return {}
     endpoint = resolve(provider)
     model = str(provider.get("model") or "").lower()
+    if endpoint.name == "aliyun_maas" and supports_maas_thinking_switch(model):
+        return {"enable_thinking": effort != "none"}
     if endpoint.name == "siliconflow":
         # https://docs.siliconflow.cn/docs/api/chat-completions-post
         if family == "deepseek" and "v4" in model:
@@ -61,6 +70,12 @@ def reasoning_fields(
     if effort == "none":
         return {}
     return {"reasoning_effort": effort}
+
+
+def supports_maas_thinking_switch(model: str) -> bool:
+    # Only use this override on models verified to accept false. Some
+    # hosted variants require thinking and reject an explicit false with 400.
+    return model.lower() in {"qwen3.5-flash", "deepseek-v4.1-flash", "kimi-k2.5", "glm-5"}
 
 
 def json_mode_rejected(exc: Exception) -> bool:

@@ -209,10 +209,15 @@ class Review(Fact):
 
     def grounded(self, objects: dict) -> Self:
         """Only a finding grounded in the submitted object can block publication."""
+        ungrounded = []
         for finding in self.findings:
             if finding.target not in objects:
                 raise ValueError(f"评审目标 {finding.target} 不属于本次指定对象")
-            value = getattr(objects[finding.target], finding.field, None) if finding.target in objects else None
+            target = objects[finding.target]
+            if isinstance(target, dict):
+                value = target.get(finding.field)
+            else:
+                value = getattr(target, finding.field, None)
             def strings(item):
                 if isinstance(item, str):
                     yield item
@@ -223,10 +228,23 @@ class Review(Fact):
                     for child in item:
                         yield from strings(child)
             raw = value.model_dump() if isinstance(value, Fact) else value
-            verified = (any(finding.evidence in text for text in strings(raw))
-                        or isinstance(raw, (dict, list)) and finding.evidence in canonical(raw))
+            evidence = finding.evidence
+            compact = lambda text: re.sub(r"\s+", "", text)
+            verified = any(evidence in text for text in strings(raw))
+            if not verified and isinstance(raw, (dict, list, str, int, float, bool)):
+                serialized = canonical(raw)
+                verified = evidence in serialized or compact(evidence) in compact(serialized)
+            if not verified:
+                # Reviewers sometimes include the field name while quoting a
+                # scalar field. Accept that JSON fragment without accepting a
+                # paraphrase of the value.
+                wrapped = canonical({finding.field: raw})
+                verified = evidence in wrapped or compact(evidence) in compact(wrapped)
             if finding.blocking and not verified:
-                raise ValueError(f"{finding.target}.{finding.field} 的阻断意见必须逐字引用该字段原文，请重新核对证据")
+                ungrounded.append(f"{finding.target}.{finding.field}")
+        if ungrounded:
+            fields = "、".join(dict.fromkeys(ungrounded))
+            raise ValueError(f"{fields} 的阻断意见必须逐字引用该字段原文，请重新核对证据")
         return self
 
 
@@ -314,8 +332,10 @@ def compile_files(scope: dict, spec: LessonSpec) -> dict[str, str]:
     intro, demo = spec.explain, spec.example
     md = ["---\n" + dump_yaml({"title": row["title"], "goal": row["goal"]}).strip() + "\n---",
           f"## {intro.title}", render_body(intro.body), f"继续学习 [{demo.title}](#lesson-section-2)",
-          f"## {demo.title}", render_body(demo.body), "[进入随堂自测](#lesson-section-3)",
-          f"## {anchor}", f"::: quiz L1 锚点：{anchor}\n:::"]
+          f"## {demo.title}", render_body(demo.body)]
+    md.extend(f"::: environment {environment_id}\n:::" for environment_id in row.get("environments", []))
+    md.extend(f"::: plugin {tool.id}\n:::" for tool in row.get("embedded_tools", []))
+    md.extend(["[进入随堂自测](#lesson-section-3)", f"## {anchor}", f"::: quiz L1 锚点：{anchor}\n:::"])
     check = row["checkpoint"]
     if check:
         task = activities.assessment

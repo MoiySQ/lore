@@ -107,6 +107,15 @@ PERSONA_PROMPT = (
 )
 DEFAULT_SYSTEM_PROMPT = PERSONA_PROMPT
 
+DEFAULT_FEATURES: dict[str, Any] = {
+    "project_command_execution": False,
+    "web_container_runtime": False,
+    "max_project_runtime_seconds": 300,
+    "max_project_output_bytes": 20000,
+    "max_active_project_processes": 1,
+}
+
+
 def new_provider_id() -> str:
     return uuid.uuid4().hex[:12]
 
@@ -151,6 +160,7 @@ def default_settings() -> dict[str, Any]:
         "system_prompt": DEFAULT_SYSTEM_PROMPT,
         "ai_setup_completed": False,
         "preset_models_cleaned": True,
+        "features": dict(DEFAULT_FEATURES),
     }
 
 
@@ -194,6 +204,8 @@ def _load_settings_locked() -> dict[str, Any]:
     settings.setdefault("providers", [])
     settings.setdefault("active", {})
     settings.setdefault("system_prompt", DEFAULT_SYSTEM_PROMPT)
+    settings.setdefault("features", dict(DEFAULT_FEATURES))
+    settings["features"] = _normalize_features(settings.get("features"))
     if "ai_setup_completed" not in settings:
         # Older installations could have an active preset with no explicit opt-in.
         untouched = all(_untouched_preset(provider) for provider in settings["providers"])
@@ -224,6 +236,26 @@ def _load_settings_locked() -> dict[str, Any]:
                     provider["api_key"] = ""
                     provider["credential_unavailable"] = True
     return settings
+
+
+def _normalize_features(value: Any) -> dict[str, Any]:
+    """收敛实验能力设置，保留旧配置可读性并限制资源上限。"""
+    raw = value if isinstance(value, dict) else {}
+    result = dict(DEFAULT_FEATURES)
+    for key in ("project_command_execution", "web_container_runtime"):
+        if key in raw:
+            result[key] = bool(raw[key])
+    for key, minimum, maximum in (
+        ("max_project_runtime_seconds", 30, 3600),
+        ("max_project_output_bytes", 1024, 200000),
+        ("max_active_project_processes", 1, 8),
+    ):
+        try:
+            number = int(raw.get(key, result[key]))
+        except (TypeError, ValueError):
+            number = result[key]
+        result[key] = max(minimum, min(maximum, number))
+    return result
 
 
 def _untouched_preset(provider: dict[str, Any]) -> bool:

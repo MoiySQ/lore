@@ -406,6 +406,89 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getCourse,
+  getPlugins: () =>
+    jsonFetch<{api_version: string; plugins: Array<{
+      id: string; version: string; capabilities: string[]; permissions: string[];
+      limits: Record<string, number | string>; status: string; protocol?: string;
+      kind: string; display_name: string; description: string; supported_environment_kinds: string[];
+      surfaces: string[]; artifact_types: string[]; embedded_surfaces: string[];
+      policy: {enabled: boolean; design_enabled: boolean; scopes: string[]; courses: string[]; excluded_courses: string[]};
+    }>}>("/api/plugins"),
+  runLessonPlugin: (slug: string, node: string, embed: string, inputs: Record<string, unknown>, workspace?: WorkspaceParam) =>
+    jsonFetch<{api_version: string; plugin_id: string; result: Record<string, unknown>}>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/nodes/${encodeURIComponent(node)}/plugins/${encodeURIComponent(embed)}/run`, workspace),
+      {method: "POST", body: JSON.stringify({inputs})},
+    ),
+  getPluginHealth: (pluginId: string) =>
+    jsonFetch<{id: string; version?: string; status: string; ok: boolean; checks: Record<string, boolean>; capabilities?: string[]}>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/health`,
+    ),
+  updatePluginPolicy: (pluginId: string, patch: Record<string, unknown>) =>
+    jsonFetch<{revision: number; policy: {enabled: boolean; design_enabled: boolean; scopes: string[]; courses: string[]; excluded_courses: string[]}}>(
+      `/api/plugins/${encodeURIComponent(pluginId)}/policy`, {method: "PATCH", body: JSON.stringify(patch)},
+    ),
+  getCoursePluginBindings: (slug: string, workspace?: WorkspaceParam) =>
+    jsonFetch<{revision: number; bindings: Array<Record<string, unknown>>; candidates: Array<Record<string, unknown>>}>(
+      withWorkspace(`/api/plugins/courses/${encodeURIComponent(slug)}/bindings`, workspace),
+    ),
+  getCourseEnhancements: (slug: string, workspace?: WorkspaceParam) =>
+    jsonFetch<{course: string; model_calls: number; candidates: Array<Record<string, unknown>>; safe_to_apply: boolean; note: string; preview?: Record<string, unknown>}>(
+      withWorkspace(`/api/plugins/courses/${encodeURIComponent(slug)}/enhancements`, workspace),
+    ),
+  getCourseVersions: (slug: string, workspace?: WorkspaceParam) =>
+    jsonFetch<{course: string; versions: Array<Record<string, unknown>>}>(
+      withWorkspace(`/api/plugins/courses/${encodeURIComponent(slug)}/versions`, workspace),
+    ),
+  previewCourseVersion: (slug: string, changes: Array<Record<string, unknown>>, workspace?: WorkspaceParam) =>
+    jsonFetch<Record<string, unknown>>(
+      withWorkspace(`/api/plugins/courses/${encodeURIComponent(slug)}/versions/preview`, workspace),
+      {method: "POST", body: JSON.stringify({changes})},
+    ),
+  createCourseVersion: (slug: string, changes: Array<Record<string, unknown>>, workspace?: WorkspaceParam) =>
+    jsonFetch<Record<string, unknown>>(
+      withWorkspace(`/api/plugins/courses/${encodeURIComponent(slug)}/versions`, workspace),
+      {method: "POST", body: JSON.stringify({changes})},
+    ),
+  bindCoursePlugin: (slug: string, pluginId: string, payload: Record<string, unknown>, workspace?: WorkspaceParam) =>
+    jsonFetch<{revision: number; bindings: Array<Record<string, unknown>>}>(
+      withWorkspace(`/api/plugins/courses/${encodeURIComponent(slug)}/bindings/${encodeURIComponent(pluginId)}`, workspace),
+      {method: "PUT", body: JSON.stringify(payload)},
+    ),
+  toggleCoursePlugin: (slug: string, pluginId: string, enabled: boolean, workspace?: WorkspaceParam) =>
+    jsonFetch<{revision: number; bindings: Array<Record<string, unknown>>}>(
+      withWorkspace(`/api/plugins/courses/${encodeURIComponent(slug)}/bindings/${encodeURIComponent(pluginId)}`, workspace),
+      {method: "PATCH", body: JSON.stringify({enabled})},
+    ),
+  provisionCourseEnvironment: (slug: string, environmentId: string, workspace?: WorkspaceParam) =>
+    jsonFetch<import("./learning").CourseEnvironment>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/environments/${encodeURIComponent(environmentId)}/provision`, workspace),
+      {method: "POST"},
+    ),
+  startCourseEnvironment: (slug: string, environmentId: string, workspace?: WorkspaceParam) =>
+    jsonFetch<import("./learning").CourseEnvironment>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/environments/${encodeURIComponent(environmentId)}/start`, workspace),
+      {method: "POST"},
+    ),
+  runCourseProject: (slug: string, environmentId: string, command?: string[], workspace?: WorkspaceParam) =>
+    jsonFetch<{status: string; stdout: string; stderr: string; exit_code: number | null; timed_out: boolean}>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/environments/${encodeURIComponent(environmentId)}/run`, workspace),
+      {method: "POST", body: JSON.stringify({command})},
+    ),
+  healthCourseEnvironment: (slug: string, environmentId: string, workspace?: WorkspaceParam) =>
+    jsonFetch<import("./learning").CourseEnvironment>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/environments/${encodeURIComponent(environmentId)}/health`, workspace),
+      {method: "POST"},
+    ),
+  stopCourseEnvironment: (slug: string, environmentId: string, workspace?: WorkspaceParam) =>
+    jsonFetch<import("./learning").CourseEnvironment>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/environments/${encodeURIComponent(environmentId)}/stop`, workspace),
+      {method: "POST"},
+    ),
+  cleanupCourseEnvironment: (slug: string, environmentId: string, workspace?: WorkspaceParam) =>
+    jsonFetch<import("./learning").CourseEnvironment>(
+      withWorkspace(`/api/courses/${encodeURIComponent(slug)}/environments/${encodeURIComponent(environmentId)}`, workspace),
+      {method: "DELETE"},
+    ),
   updateCourseContract: (slug: string, revision: string, contract: import("./learning").LearningContract, workspace?: WorkspaceParam) =>
     jsonFetch<{revision: string; invalidated: string[]}>(
       withWorkspace(`/api/courses/${encodeURIComponent(slug)}/design/contract`, workspace),
@@ -611,9 +694,11 @@ export const api = {
       method: "POST", body: JSON.stringify({goal, level, turns, model}),
     }),
   createCourseJob: (id: string, goal: string, level: string, webSearch: boolean,
-    allLessons = false, model: import("./types").ActiveProvider | null = null, depth = "自动", contract?: import("./learning").LearningContract | null) =>
+    allLessons = false, model: import("./types").ActiveProvider | null = null, depth = "自动",
+    contract?: import("./learning").LearningContract | null, budgetUsd?: number | null) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}`, {
-      method: "PUT", body: JSON.stringify({goal, level, web_search: webSearch, all_lessons: allLessons, model, depth, contract}),
+      method: "PUT", body: JSON.stringify({goal, level, web_search: webSearch, all_lessons: allLessons, model, depth, contract,
+        ...(budgetUsd ? {budget_usd: budgetUsd} : {})}),
     }),
   createLessonJob: (id: string, slug: string, nodeId: string) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${id}`, {
@@ -623,9 +708,9 @@ export const api = {
     jsonFetch<import("./learning").CourseJob[]>(`/api/course-jobs/history/${encodeURIComponent(slug)}`, {cache: "no-store", signal}),
   cancelCourseJob: (id: string) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${id}/cancel`, {method: "POST"}),
-  retryCourseJob: (id: string, model?: import("./types").ActiveProvider) =>
+  retryCourseJob: (id: string, model?: import("./types").ActiveProvider, budgetUsd?: number) =>
     jsonFetch<import("./learning").CourseJob>(`/api/course-jobs/${encodeURIComponent(id)}/retry`, {
-      method: "POST", ...(model && {body: JSON.stringify({model})}),
+      method: "POST", ...((model || budgetUsd) && {body: JSON.stringify({model, ...(budgetUsd ? {budget_usd: budgetUsd} : {})})}),
     }),
   getPracticeState: (slug: string, node: string, signal?: AbortSignal) =>
     jsonFetch<import("./learning").PracticeState>(`${practicePath(slug, node)}/practice-state`, {signal, cache: "no-store"}),
@@ -656,6 +741,11 @@ export const api = {
       method: "PUT", ...(bookmark && {body: JSON.stringify(bookmark), keepalive: true}),
     }),
   getSettings: (signal?: AbortSignal) => jsonFetch<AppSettings>("/api/settings", {cache: "no-store", signal}),
+  revealProviderApiKey: (providerId: string) =>
+    jsonFetch<{api_key: string; has_key: boolean}>(
+      `/api/settings/providers/${encodeURIComponent(providerId)}/api-key`,
+      {method: "POST", cache: "no-store"},
+    ),
   completeOnboarding: () => jsonFetch<{ok: boolean}>("/api/settings/onboarding", {method: "POST"}),
   getToday: (workspace: WorkspaceParam, signal: AbortSignal) =>
     jsonFetch<{
@@ -678,7 +768,7 @@ export const api = {
     jsonFetch<{ ok: boolean; settings: AppSettings }>("/api/settings/active", {
       method: "PUT", body: JSON.stringify(active),
     }),
-  saveSettings: (settings: Pick<AppSettings, "active" | "providers"> & {system_prompt?: string; expected_revision?: number}) =>
+  saveSettings: (settings: Pick<AppSettings, "active" | "providers"> & {system_prompt?: string; features?: AppSettings["features"]; expected_revision?: number}) =>
     jsonFetch<{ ok: boolean; settings: AppSettings }>("/api/settings", {
       method: "PUT",
       body: JSON.stringify(settings),

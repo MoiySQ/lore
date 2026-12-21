@@ -1,17 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Download, Loader2 } from "lucide-react";
+import { Download, Layers3, Loader2, Plus } from "lucide-react";
 import { api } from "@/lib/api";
 import type { TestConnectionPayload } from "@/lib/types";
 
 export type CatalogModel = {id: string; display_name: string};
 type Connection = Omit<TestConnectionPayload, "model">;
 
-export function ModelCatalog({connection, existing, onImport}: {
+export function ModelCatalog({connection, existing, onImport, onAdd}: {
   connection: Connection;
   existing: string[];
   onImport: (models: CatalogModel[]) => void;
+  onAdd: () => void;
 }) {
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.discoverModels>>>();
   const [query, setQuery] = useState("");
@@ -53,12 +54,22 @@ export function ModelCatalog({connection, existing, onImport}: {
   const matches = catalog?.models.filter(model => `${model.id} ${model.display_name}`.toLowerCase().includes(term)) ?? [];
   const choices = catalog?.models.filter(model => selected.includes(model.id) && !existing.includes(model.id)) ?? [];
 
-  return <div className="space-y-2">
-    <button type="button" disabled={loading || !base_url.trim()} onClick={() => void pull()}
-      className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] px-3 py-2 text-xs hover:bg-[var(--muted)] disabled:opacity-50">
-      {loading ? <Loader2 size={15} className="animate-spin"/> : <Download size={15}/>}
-      {loading ? "正在拉取模型…" : catalog ? "刷新上游模型" : "拉取上游模型"}
-    </button>
+  return <div className="space-y-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <h3 id="provider-models" className="mr-auto flex items-center gap-2 text-base font-semibold">
+        <Layers3 className="size-4 text-[var(--link)]" aria-hidden="true"/>模型库
+        <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-xs font-normal tabular-nums">{existing.length}</span>
+      </h3>
+      <button type="button" disabled={loading || !base_url.trim()} onClick={() => void pull()}
+        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-sm hover:bg-[var(--muted)] disabled:opacity-50">
+        {loading ? <Loader2 size={15} className="animate-spin"/> : <Download size={15}/>}
+        {loading ? "正在拉取模型…" : catalog ? "刷新上游模型" : "拉取上游模型"}
+      </button>
+      <button type="button" onClick={onAdd} title="添加模型"
+        className="inline-flex min-h-9 items-center gap-1 rounded-lg border px-2.5 text-sm text-[var(--link)] hover:bg-[var(--muted)]">
+        <Plus size={15} aria-hidden="true"/>添加模型
+      </button>
+    </div>
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
     {catalog && <div className="space-y-3 rounded-xl border border-[var(--border)] p-3">
       <p className="text-xs opacity-70">{catalog.models.length ? `上游返回 ${catalog.models.length} 个模型。添加后可测试所选接口是否支持。` : "上游没有返回可选模型。"}

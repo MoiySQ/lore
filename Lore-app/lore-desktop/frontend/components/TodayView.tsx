@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { ArrowUpRight, CheckCircle2, GraduationCap, MessagesSquare, NotebookPen, Sparkles } from "lucide-react";
 import { api } from "@/lib/api";
 import { COURSE_CREATE_URL, COURSE_TASK_URL, courseURL } from "@/lib/courseRoutes";
 import { lessonURL, practiceReviewURL } from "@/lib/learning";
@@ -12,9 +13,9 @@ import { useStudio } from "./CourseStudio";
 import { ActionLink, LearningError, LearningPage } from "./LearningUI";
 
 const shortcuts = [
-  {href: COURSE_CREATE_URL, name: "设计一门课", hint: "从目标生成分步学习路线"},
-  {href: "/chat", name: "向 AI 提问", hint: "用例子理解陌生的概念"},
-  {href: "/misconceptions", name: "整理概念", hint: "记录疑问、答案和易错点"},
+  {href: COURSE_CREATE_URL, name: "设计一门课", hint: "从目标生成分步学习路线", icon: Sparkles},
+  {href: "/chat", name: "向 AI 提问", hint: "用例子理解陌生的概念", icon: MessagesSquare},
+  {href: "/misconceptions", name: "整理概念", hint: "记录疑问、答案和易错点", icon: NotebookPen},
 ];
 
 function LocalDate() {
@@ -79,6 +80,7 @@ export function TodayView() {
   const practice = data?.recommendation?.practice;
   const ready = data?.recommendation?.availability?.state === "ready";
   const courses = data?.courses ?? subjects.filter(subject => subject.status !== "暂停").slice(0, 6);
+  const starting = !!data && !course && !courses.length && !subjects.length;
   const hasJob = busy || job?.ready || (job?.error && (job.id || job.course));
   const sameLesson = job?.course?.target.slug === course?.slug && job?.course?.target.id === lesson?.id;
   const showJob = hasJob && (!job?.ready || !lesson || !sameLesson);
@@ -101,14 +103,14 @@ export function TodayView() {
   </section>;
   return <LearningPage className="today-shell">
       <header className="home-header mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <div>
           <h1 aria-label="首页" className="desk-title">今日学习</h1>
           <LocalDate/>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {data && !(showSetup && starting) && <div className="flex flex-wrap gap-2">
           <ActionLink tone="subtle" href="/courses">打开课程库</ActionLink>
-          <ActionLink href={COURSE_CREATE_URL}>AI 开课</ActionLink>
-        </div>
+          {!starting && <ActionLink href={COURSE_CREATE_URL}>AI 开课</ActionLink>}
+        </div>}
       </header>
       <div className="today-grid">
         <section aria-label="继续学习" className="today-focus relative min-w-0 overflow-hidden" aria-busy={pending}>
@@ -146,36 +148,42 @@ export function TodayView() {
             </>}
           </div>
         </section>
-        <aside aria-label="学习概览" className="grid min-w-0 content-start gap-4">
-          <section aria-labelledby="today-progress" className="today-stat-card">
-            <h2 id="today-progress" className="font-semibold">学习概览</h2>
-            <dl>
-              <div><dt>我的课程</dt><dd>{subjectsLoaded && !subjectsError ? subjects.length : "—"}<small>门</small></dd></div>
-              <div><dt>累计已读</dt><dd>{data?.lessons_read ?? "—"}<small>节</small></dd></div>
-              <div><dt>待复习</dt>
-                <dd>{data?.next_review ? <Link className="inline-flex items-center text-[var(--link)] hover:underline" aria-label={`复习 ${data.review_due} 题`}
-                    href={practiceReviewURL(data.next_review)}>{data.review_due}<small>题</small></Link>
-                    : <>{data ? data.review_due ?? 0 : "—"}<small>题</small></>}</dd></div>
-            </dl>
-          </section>
-          {course && setup}
-          {showJob && <Link href={job?.ready && job.course ? lessonURL(job.course.target) : COURSE_TASK_URL}
-            className="flex items-center gap-3 rounded-2xl border bg-[var(--surface-card)] p-4 transition-colors hover:border-brand/50">
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold">{job?.ready ? "打开课件" : "查看开课任务"}</span>
-              <span className="mt-1 block break-words text-xs opacity-75">{job?.stage}</span>
-            </span>
-          </Link>}
+        <aside aria-label="学习概览" className="today-side min-w-0">
+          {!starting && <div className="workspace-metrics">
+            <div><GraduationCap aria-hidden="true"/><span>我的课程</span><strong>{subjectsLoaded && !subjectsError ? subjects.length : "—"}<small> 门</small></strong></div>
+            <div><CheckCircle2 aria-hidden="true"/><span>累计已读</span><strong>{data?.lessons_read ?? "—"}<small> 节</small></strong></div>
+            <div><NotebookPen aria-hidden="true"/><span>待复习</span><strong>{data?.next_review ? <Link href={practiceReviewURL(data.next_review)} aria-label={`复习 ${data.review_due} 题`}>{data.review_due}<small> 题</small></Link> : <>{data ? data.review_due ?? 0 : "—"}<small> 题</small></>}</strong></div>
+          </div>}
+          <div className="home-actions grid min-w-0 content-start gap-4">
+            {starting && <ol className="home-steps" aria-label="首次使用步骤">
+              <li><span>1</span><div><strong>{modelReady ? "模型已连接" : "连接模型"}</strong><small className="mt-1 block text-secondary">启用对话和开课</small></div></li>
+              <li><span>2</span><div><strong>写下学习目标</strong><small className="mt-1 block text-secondary">按你的节奏安排课程</small></div></li>
+              <li><span>3</span><div><strong>开始第一课</strong><small className="mt-1 block text-secondary">课程会保存学习进度</small></div></li>
+            </ol>}
+            {course && setup}
+            {showJob && <Link href={job?.ready && job.course ? lessonURL(job.course.target) : COURSE_TASK_URL}
+              className="flex items-center gap-3 rounded-2xl border bg-[var(--surface-card)] p-4 transition-colors hover:border-brand/50">
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">{job?.ready ? "打开课件" : "查看开课任务"}</span>
+                <span className="mt-1 block break-words text-xs opacity-75">{job?.stage}</span>
+              </span>
+            </Link>}
+            {!starting && <div className="home-action-list">
+              {shortcuts.map(({href, name, hint, icon: Icon}) => <Link key={href} href={href}>
+                <Icon size={19} aria-hidden="true"/><span><strong>{name}</strong><small>{hint}</small></span><ArrowUpRight size={15} aria-hidden="true"/>
+              </Link>)}
+            </div>}
+          </div>
         </aside>
       </div>
-      <section aria-labelledby="home-courses-title" className="mt-8">
+      {!!courses.length && <section aria-labelledby="home-courses-title" className="mt-8">
         <div className="mb-3 flex items-center justify-between gap-3">
-          <h2 id="home-courses-title" className="text-lg font-semibold">{courses.length ? "近期课程" : "快速开始"}</h2>
-          {!!courses.length && <Link href="/courses" className="inline-flex min-h-9 items-center gap-2 text-sm text-[var(--link)] hover:underline">
+          <h2 id="home-courses-title" className="text-lg font-semibold">近期课程</h2>
+          <Link href="/courses" className="inline-flex min-h-9 items-center gap-2 text-sm text-[var(--link)] hover:underline">
             查看全部
-          </Link>}
+          </Link>
         </div>
-        {courses.length ? <ul className="home-course-list divide-y rounded-2xl border bg-[var(--surface-card)]">
+        <ul className="home-course-list divide-y rounded-2xl border bg-[var(--surface-card)]">
           {courses.map(item => <li key={item.slug}>
             <Link href={courseURL(item.slug, activeWorkspace)} className="home-course-row">
               <span className="min-w-0">
@@ -189,11 +197,7 @@ export function TodayView() {
               </span>
             </Link>
           </li>)}
-          </ul> : data && <div className="desk-shortcuts">
-            {shortcuts.map(({href, name, hint}) => <Link key={href} href={href}>
-              <strong>{name}</strong><span>{hint}</span>
-            </Link>)}
-          </div>}
-      </section>
+        </ul>
+      </section>}
   </LearningPage>;
 }

@@ -23,6 +23,7 @@ test("status transitions follow the state machine and persist notes", async ({ p
   await expect(next.getByRole("button", { name: "学习中" })).toHaveCount(0);
   await expect(next.getByRole("button", { name: "未开始" })).toHaveCount(0);
 
+  await detail.getByText("学习进度与笔记", {exact: true}).click();
   await detail.getByPlaceholder("记录你的理解、卡点…").fill("E2E 进度笔记：三次握手的时间轴已画完");
   await detail.getByRole("button", { name: "保存进度" }).click();
   await expect(detail.getByText("已保存")).toBeVisible();
