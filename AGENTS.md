@@ -7,6 +7,7 @@
 ## 自动同步
 
 - 每次完成用户要求的代码或文档修改后，使用 `$github-auto-sync` 将当前工作区中可提交的修改快速提交并推送到当前分支。
+- 该技能的定义与脚本在仓库 `.dsh/skills/github-auto-sync/`（同时安装于用户级技能目录）。在仓库根执行 `python .dsh/skills/github-auto-sync/scripts/auto_sync.py --message "<type>: <摘要>"`，指定 `--paths` 可只提交本次改动的文件；脚本完成后核验远端分支提交与本地 HEAD 一致。
 - 自动同步只执行轻量的 `git diff --check`，不默认运行完整测试或构建。
 - 自动同步不得修改版本号，不创建标签、GitHub Release、安装包或其他发布产物。
 - 不提交密钥、凭据、依赖目录、缓存、数据目录、构建目录和 release 产物。
