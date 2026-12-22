@@ -485,7 +485,7 @@ class Run:
                     # echoed back. Their repair rules already contain the
                     # required content, so omit the raw proposal to reduce
                     # both cost and runaway repetition.
-                    if role not in {"plan", "roadmap", "stage_lessons"}:
+                    if role not in {"plan", "roadmap", "stage_lessons", "reverse_outline"}:
                         feedback += "\n原提案仅供保留有效教学内容参考：" + text[:4000]
                     attempt += 1
                     continue

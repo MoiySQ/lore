@@ -250,6 +250,24 @@ def test_malformed_reply_still_has_one_repair(calls, monkeypatch):
     assert not runtime._pending
 
 
+def test_large_reverse_outline_repair_omits_truncated_proposal(calls, monkeypatch):
+    seen = []
+
+    async def malformed(*args, **kwargs):
+        seen.append(args[1])
+        return '{"n":1,"title":"课程路线","lessons":[' + '"x",' * 2000
+
+    monkeypatch.setattr(runtime.llm, "chat_once", malformed)
+    run = runtime.Run()
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(run.call(PROVIDER, "reverse_outline", {}, Review))
+    assert failure.value.status_code == 502
+    assert len(seen) == 2
+    repair_prompt = seen[1][-1]["content"]
+    assert "仅修订当前对象" in repair_prompt
+    assert "原提案仅供保留" not in repair_prompt
+
+
 def test_plan_can_use_two_fact_repairs_and_keeps_rule_in_prompt(calls, monkeypatch):
     finding = {
         "target": "activities", "field": "apply", "perspective": "可作答性",

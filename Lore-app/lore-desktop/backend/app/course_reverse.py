@@ -849,6 +849,14 @@ async def reverse_plan(
             if hasattr(result, "__await__"):
                 await result
 
+    review_rounds = 5
+    # A reverse plan can spend up to `review_rounds` rounds of (outline + review),
+    # and each round carries the whole outline in its prompt. Seed the run budget
+    # from the lesson count before the first call; the default 120k prompt-token
+    # cap was hit mid-review on a 30-lesson course.
+    if hasattr(run, "planning_budget"):
+        run.planning_budget(review_rounds, int(contract.lessons or 0))
+
     async def call_role(role: str, data: dict[str, Any], schema, validate, repair_rule: str):
         from . import course_runtime as runtime_module
 
@@ -926,7 +934,6 @@ async def reverse_plan(
         "每条 blocking 都要解决，不能为修复一条而引入新的前置缺口、术语缺失或内容超载。"
     )
     await emit_event(stage="讲解", status="start", message="由验收动作反推逐课能力路线")
-    review_rounds = 5
     feedback = ""
     outline: ReverseOutline | None = None
     review: ReverseReview | None = None

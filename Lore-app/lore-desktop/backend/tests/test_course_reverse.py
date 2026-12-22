@@ -345,3 +345,30 @@ def test_outline_revision_converges_on_fifth_attempt_with_capacity_priority():
     assert "不得把新知识点堆进已经排满的课" in revision_rule
     assert "修订后本课不得新增演示步骤" in revision_rule
     assert compiled["review"] == {"findings": []}
+
+
+def test_reverse_plan_seeds_planning_budget_for_review_rounds():
+    from app.course_reverse import reverse_plan
+
+    class _BudgetStubRun(_MultiRoundStubRun):
+        def __init__(self):
+            super().__init__(blocking_rounds=0)
+            self.budget_args = None
+
+        def planning_budget(self, stages, lessons=None):
+            self.budget_args = (stages, lessons)
+
+    run = _BudgetStubRun()
+    asyncio.run(reverse_plan(run, {}, _reverse_contract(), SimpleNamespace(model_dump=lambda: {}), ""))
+    assert run.budget_args == (5, 3)
+
+
+def test_planning_budget_scales_for_long_reverse_review_rounds():
+    from app.course_runtime import Run
+
+    run = Run()
+    run.planning_budget(5, 30)
+    assert run.limits["requests"] == max(18, 12 + 5 * 6)
+    assert run.limits["prompt_tokens"] == 160000 + 30 * 5000
+    assert run.limits["completion_tokens"] == 80000 + 30 * 2500
+    assert run.limits["seconds"] == max(900, 1200 + 30 * 45)
