@@ -17,17 +17,23 @@ def spec():
     )
 
 
+def wait_ready(base: Path, slug: str, item: EnvironmentSpec, timeout: float = 10.0):
+    """Poll health while the spawned loopback server finishes booting."""
+    deadline = time.monotonic() + timeout
+    checked = health(base, slug, item)
+    while checked["health"] != "ready" and time.monotonic() < deadline:
+        time.sleep(0.05)
+        checked = health(base, slug, item)
+    return checked
+
+
 def test_environment_lifecycle(tmp_path: Path):
     item = spec()
     configured = provision(tmp_path, "demo", item)
     assert configured["status"] == "configured"
     running = start(tmp_path, "demo", item)
     assert running["entry_url"].startswith("http://127.0.0.1:")
-    for _ in range(10):
-        checked = health(tmp_path, "demo", item)
-        if checked["health"] == "ready":
-            break
-        time.sleep(0.1)
+    checked = wait_ready(tmp_path, "demo", item)
     assert checked["health"] == "ready"
     with urlopen(running["entry_url"], timeout=2) as response:
         assert response.status == 200
@@ -49,8 +55,8 @@ def test_same_environment_id_isolated_by_course_root(tmp_path: Path):
     second_started = start(second, "course-b", item)
     assert first_started["entry_url"] != second_started["entry_url"]
 
-    assert health(first, "course-a", item)["health"] == "ready"
-    assert health(second, "course-b", item)["health"] == "ready"
+    assert wait_ready(first, "course-a", item)["health"] == "ready"
+    assert wait_ready(second, "course-b", item)["health"] == "ready"
     stop(first, "course-a", item)
     stop(second, "course-b", item)
 
