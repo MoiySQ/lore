@@ -61,17 +61,18 @@ def test_engine_plan_projects_to_valid_lore_facts():
     assert len(facts.plan.milestones) == 3
     assert facts.contract.lessons == 3
     assert facts.contract.must_have == ["完成需求 a", "完成需求 b", "完成需求 c"]
-    # 反推引擎的逐课设计随课程事实保存，逐课生成链路按它示范、实操与纠错。
-    assert facts.plan.capabilities[0].demo == "演示a操作"
-    assert facts.plan.capabilities[0].practice == "独立完成a并核对结果"
-    assert facts.plan.capabilities[0].recover == "检查a的输入"
-    assert outlines[0]["design"]["demo"] == "演示a操作"
-    assert outlines[0]["design"]["practice"] == "独立完成a并核对结果"
-    assert outlines[0]["design"]["evidence"] == "检查a结果"
-    assert outlines[0]["design"]["recover"] == "检查a的输入"
-    scope = facts.scope(1, outlines=outlines)
-    assert scope["lesson"]["design"]["demo"] == "演示a操作"
-    assert scope["lesson"]["design"]["practice"] == "独立完成a并核对结果"
+    # 反推引擎的逐课设计保存在 CourseFacts.designs，不扩展 Capability 形状。
+    assert facts.designs["a"]["demo"] == "演示a操作"
+    assert facts.designs["a"]["practice"] == "独立完成a并核对结果"
+    assert facts.designs["a"]["recover"] == "检查a的输入"
+    # 设计只随生成提示传递，不进入 outline/scope，避免旧课的 source_hash 失效。
+    assert "design" not in outlines[0]
+    assert "design" not in facts.scope(1, outlines=outlines)["lesson"]
+    design = facts.lesson_design(1, outlines=outlines)
+    assert design["demo"] == "演示a操作"
+    assert design["practice"] == "独立完成a并核对结果"
+    assert design["evidence"] == "检查a结果"
+    assert design["recover"] == "检查a的输入"
 
 
 def test_engine_plan_bridge_refuses_plan_that_fails_engine_evaluation():

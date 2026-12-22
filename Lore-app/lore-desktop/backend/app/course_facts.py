@@ -827,13 +827,6 @@ class Capability(Fact):
     verification: VerificationMode
     interfaces: list[Key] = Field(default_factory=list)
     formats: list[Key] = Field(default_factory=list)
-    # 反推引擎为每一课给出的教学设计。旧课程与旧计划没有这些字段，
-    # 因此默认为空，由逐课生成链路在存在时按设计示范、实操与纠错。
-    demo: str = Field(default="", max_length=1600)
-    practice: str = Field(default="", max_length=1600)
-    recover: str = Field(default="", max_length=1600)
-    why: str = Field(default="", max_length=1600)
-
     @model_validator(mode="after")
     def distinct_links(self) -> Self:
         if len(set(self.requires)) != len(self.requires):
@@ -895,6 +888,9 @@ class CourseFacts(Fact):
     plan: MilestonePlan
     domain: DomainProfile = Field(default_factory=DomainProfile)
     research_hash: str = ""
+    # 反推引擎逐课设计（按能力 ID 索引）。独立于 capabilities，避免扩展 Capability
+    # 的序列化形状而改变既有已核验课件的 scope 摘要。
+    designs: dict[str, dict[str, str]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_graph(self) -> Self:
@@ -953,22 +949,10 @@ class CourseFacts(Fact):
                         checks.extend(self.contract.must_have[i - 1] for i in self.plan.final_checks)
                     checkpoint = {"task": stage.deliverable, "variant": stage.variant,
                                   "evidence": "\n".join(dict.fromkeys(checks))}
-                caps = [cards[c] for c in lesson.teaches]
-                design: dict[str, str] = {}
-                for name in ("demo", "practice", "recover", "why"):
-                    values = list(dict.fromkeys(
-                        getattr(cap, name).strip() for cap in caps if getattr(cap, name).strip()
-                    ))
-                    if values:
-                        design[name] = "；".join(values)[:1600]
-                evidence = list(dict.fromkeys(cap.evidence for cap in caps if cap.evidence))
-                if evidence:
-                    design["evidence"] = "；".join(evidence)[:1600]
                 result.append(dict(id=key, sequence=seq, milestone_id=stage.id, title=lesson.title,
                                    goal=lesson.goal, teaches=lesson.teaches, requires=requires,
                                    environments=lesson.environments, embedded_tools=lesson.embedded_tools,
-                                   prerequisites=prereqs, checkpoint=checkpoint,
-                                   design=design))
+                                   prerequisites=prereqs, checkpoint=checkpoint))
                 owners.update(dict.fromkeys(lesson.teaches, key))
         return result
 
@@ -1125,6 +1109,31 @@ class CourseFacts(Fact):
         from .course_templates import select
         scope["template"] = select(scope).context()
         return scope
+
+    def lesson_design(self, index: int, *, outlines: list[dict] | None = None) -> dict[str, str]:
+        """反推引擎逐课设计：只供逐课生成提示，不进入 scope 摘要。
+
+        既有已核验课件的 source_hash 由 digest(scope) 计算；把设计塞进 outline
+        行会改变所有旧课程的摘要，使升级后的续跑误以为课件失效而整课重做。
+        """
+        rows = outlines if outlines is not None else self.outlines()
+        if not 1 <= index <= len(rows):
+            return {}
+        row = rows[index - 1]
+        cards = indexed(self.plan.capabilities)
+        caps = [cards[key] for key in row["teaches"] if key in cards]
+        design: dict[str, str] = {}
+        for name in ("demo", "practice", "recover", "why"):
+            values = list(dict.fromkeys(
+                self.designs.get(cap.id, {}).get(name, "").strip()
+                for cap in caps if self.designs.get(cap.id, {}).get(name, "").strip()
+            ))
+            if values:
+                design[name] = "；".join(values)[:1600]
+        evidence = list(dict.fromkeys(cap.evidence for cap in caps if cap.evidence))
+        if evidence:
+            design["evidence"] = "；".join(evidence)[:1600]
+        return design
 
 
 @lru_cache(maxsize=32)

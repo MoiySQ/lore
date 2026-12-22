@@ -269,6 +269,7 @@ def facts_from_plan(
                 bucket.append(index_of[key])
 
     capability_rows = []
+    designs: dict[str, dict[str, str]] = {}
     for cap in request.get("capabilities", []):
         practice = str(cap.get("practice") or "")
         title = str(cap.get("title") or "")
@@ -278,6 +279,13 @@ def facts_from_plan(
             kind = "verification"
         else:
             kind = "procedure" if cap.get("requires") else "concept"
+        design = {
+            "demo": str(cap.get("demo") or "").strip()[:1600],
+            "practice": str(cap.get("practice") or "").strip()[:1600],
+            "recover": str(cap.get("recover") or "").strip()[:1600],
+            "why": str(cap.get("why") or "").strip()[:1600],
+        }
+        designs[cap["id"]] = {name: value for name, value in design.items() if value}
         capability_rows.append({
             "id": cap["id"],
             "name": clip(title, 300, cap["id"]),
@@ -287,10 +295,6 @@ def facts_from_plan(
             "covers": covers_of.get(cap["id"], []),
             "kind": kind,
             "verification": "hybrid",
-            "demo": str(cap.get("demo") or "").strip()[:1600],
-            "practice": str(cap.get("practice") or "").strip()[:1600],
-            "recover": str(cap.get("recover") or "").strip()[:1600],
-            "why": str(cap.get("why") or "").strip()[:1600],
         })
     if not capability_rows:
         raise ValueError("反推引擎计划没有能力卡")
@@ -436,5 +440,6 @@ def facts_from_plan(
         },
         "domain": profile_payload,
         "research_hash": research_hash,
+        "designs": designs,
     })
     return facts

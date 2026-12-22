@@ -128,10 +128,15 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         return result
 
     scope = facts.scope(index, outlines=rows)
+    # 逐课设计只作生成提示，不参与 scope 摘要；旧课已核验摘要保持稳定。
+    design = facts.lesson_design(index, outlines=rows)
+    teaching_scope = (
+        {**scope, "lesson": {**scope["lesson"], "design": design}} if design else scope
+    )
     research = course_research.load(base)
     research_context = research.model_context() if research and research.evidence_hash() == facts.research_hash else {}
     signal = previous_signal(slug, index, rows)
-    data = dict(scope=scope, signal=signal, research=research_context,
+    data = dict(scope=teaching_scope, signal=signal, research=research_context,
                 assessment_required=scope["lesson"]["checkpoint"] is not None,
                 assessment_rule=("assessment 必须提供独立验收任务。" if scope["lesson"]["checkpoint"]
                                  else "assessment 必须为 JSON null，本课不是里程碑末课。"),
