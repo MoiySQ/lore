@@ -7,6 +7,7 @@ import type {
   ChatMessage,
   MessageAttachment,
   CourseDetail,
+  CourseQualityResponse,
   CourseRecords,
   ErrorInfo,
   HealthInfo,
@@ -653,6 +654,14 @@ export const api = {
   listRecords: (slug: string, workspace?: WorkspaceParam) =>
     jsonFetch<CourseRecords>(
       withWorkspace(`/api/courses/${encodeURIComponent(slug)}/records`, workspace),
+    ),
+  getCourseQuality: (slug: string, workspace?: WorkspaceParam, sampleSize = 5) =>
+    jsonFetch<CourseQualityResponse>(
+      withWorkspace(
+        `/api/quality/courses/${encodeURIComponent(slug)}?sample_size=${Math.max(1, Math.min(20, Math.round(sampleSize)))}`,
+        workspace,
+      ),
+      { cache: "no-store" },
     ),
   generateSessionSummary: (slug: string, sessionId: string, workspace?: WorkspaceParam) =>
     jsonFetch<SummaryResponse>(

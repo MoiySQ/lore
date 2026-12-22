@@ -231,7 +231,23 @@ function CourseTask({children, hasModelNotice}: {children: ReactNode; hasModelNo
         {metrics.planning_strategy === "staged" && <p className="mt-2 text-sm">
           {metrics.milestones ? `按 ${metrics.milestones} 个阶段规划课程。` : "按阶段安排课时与验收。"}
         </p>}
+        {metrics.planning_strategy === "reverse" && <p className="mt-2 text-sm" data-testid="reverse-strategy">
+          课程反推引擎：从结课目标与可观察证据出发，反推能力、里程碑与课时路线。
+          {typeof metrics.engine_score === "number" && ` 引擎校验评分 ${(metrics.engine_score * 100).toFixed(0)} 分`}
+          {typeof metrics.engine_findings === "number" && `，未通过项 ${metrics.engine_findings} 个`}
+          {!!metrics.milestones && `，共 ${metrics.milestones} 个阶段`}。
+        </p>}
         {!!metrics.proposals && <p className="mt-2 text-sm">并行分析提出 {metrics.proposals} 项能力候选。</p>}
+        {!!metrics.output_budget_bumps && <p className="mt-2 text-xs text-secondary">
+          因模型输出被截断，已自动放宽输出预算 {metrics.output_budget_bumps} 次。
+        </p>}
+        {metrics.last_failure && <p className="mt-2 text-xs text-secondary" data-testid="last-failure">
+          {metrics.last_failure.kind === "truncated" ? "输出被截断"
+            : metrics.last_failure.kind === "empty" ? "模型空回复"
+            : metrics.last_failure.kind === "schema" ? "结构校验未通过" : "事实校验未通过"}
+          （第 {metrics.last_failure.attempt} 次{metrics.last_failure.model ? ` · ${metrics.last_failure.model}` : ""}）：
+          {metrics.last_failure.detail}
+        </p>}
         {[
           {label: "规划质量", report: metrics.plan_quality},
           {label: "最近发布课时质量", report: metrics.lesson_quality},

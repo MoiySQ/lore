@@ -122,6 +122,25 @@ def test_budget_keeps_valid_proposals_and_stops_new_requests(calls):
     assert len(calls) == 3
 
 
+def test_reasoning_heavy_lesson_fits_completion_budget(tmp_path, monkeypatch):
+    async def reply(provider, messages, **options):
+        observe = runtime.llm.request_observer.get()
+        observe("model_usage", prompt_tokens=3000, completion_tokens=18000)
+        return '{"findings":[]}'
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    run.unit()
+    for index in range(4):
+        result = asyncio.run(run.call(PROVIDER, "review", {"index": index}, Review))
+        assert result.findings == []
+    # 4 次推理调用共 72000 completion tokens；旧上限 60000 会在第 4 次误报预算耗尽。
+    assert run.stats["completion_tokens"] == 72000
+    assert run.unit() is None and run.limits["completion_tokens"] == runtime.LIMITS["completion_tokens"]
+
+
 def test_invalid_proposals_not_cached_and_validated_again_on_read(calls, monkeypatch):
     def reject(_):
         raise ValueError("无效引用")
@@ -266,4 +285,53 @@ def test_plan_can_use_two_fact_repairs_and_keeps_rule_in_prompt(calls, monkeypat
     assert "禁止环依赖" in seen[2][1][-1]["content"]
     assert run.stats["fact_failures"] == 2
     assert run.stats["revisions"] == 2
+    assert not runtime._pending
+
+def test_truncated_reply_widens_output_budget_and_recovers(tmp_path, monkeypatch):
+    seen = []
+
+    async def reply(provider, messages, **options):
+        seen.append(provider.get("max_output_tokens"))
+        observe = runtime.llm.request_observer.get()
+        if len(seen) == 1:
+            observe("model_stream_summary", finish_reason="length")
+            return '{"findings":[]}'
+        observe("model_stream_summary", finish_reason="stop")
+        return '{"findings":[]}'
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    result = asyncio.run(run.call(PROVIDER, "plan", {"lessons": 0}, Review))
+    assert result.findings == []
+    assert len(seen) == 2 and seen[0] > 0 and seen[1] > seen[0]
+    assert run.stats["output_budget_bumps"] == 1
+    assert run.stats["fact_failures"] == 1
+    assert run.stats["last_failure"]["kind"] == "truncated"
+    assert run.stats["last_failure"]["finish_reason"] == "length"
+    assert not runtime._pending
+
+
+def test_empty_reasoning_exhaustion_widens_budget_and_explains(tmp_path, monkeypatch):
+    seen = []
+
+    async def always_empty(provider, messages, **options):
+        seen.append(provider.get("max_output_tokens"))
+        observe = runtime.llm.request_observer.get()
+        observe("model_stream_summary", finish_reason="length")
+        raise runtime.llm.EmptyModelResponse()
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", always_empty)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(run.call(PROVIDER, "plan", {"lessons": 0}, Review))
+    assert failure.value.status_code == 502
+    assert "深度思考" in failure.value.detail
+    assert len(seen) == 3 and seen[1] > seen[0] and seen[2] > seen[1]
+    assert run.stats["output_budget_bumps"] == 2
+    assert run.stats["last_failure"]["kind"] == "truncated"
+    assert "仅修订当前对象" not in json.dumps(run.stats, ensure_ascii=False)
     assert not runtime._pending

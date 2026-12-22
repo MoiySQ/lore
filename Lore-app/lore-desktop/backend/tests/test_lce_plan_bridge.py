@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import copy
 
@@ -61,6 +61,17 @@ def test_engine_plan_projects_to_valid_lore_facts():
     assert len(facts.plan.milestones) == 3
     assert facts.contract.lessons == 3
     assert facts.contract.must_have == ["完成需求 a", "完成需求 b", "完成需求 c"]
+    # 反推引擎的逐课设计随课程事实保存，逐课生成链路按它示范、实操与纠错。
+    assert facts.plan.capabilities[0].demo == "演示a操作"
+    assert facts.plan.capabilities[0].practice == "独立完成a并核对结果"
+    assert facts.plan.capabilities[0].recover == "检查a的输入"
+    assert outlines[0]["design"]["demo"] == "演示a操作"
+    assert outlines[0]["design"]["practice"] == "独立完成a并核对结果"
+    assert outlines[0]["design"]["evidence"] == "检查a结果"
+    assert outlines[0]["design"]["recover"] == "检查a的输入"
+    scope = facts.scope(1, outlines=outlines)
+    assert scope["lesson"]["design"]["demo"] == "演示a操作"
+    assert scope["lesson"]["design"]["practice"] == "独立完成a并核对结果"
 
 
 def test_engine_plan_bridge_refuses_plan_that_fails_engine_evaluation():
@@ -78,4 +89,3 @@ def test_bridge_is_deterministic():
     second = lce_adapter.facts_from_plan(plan, subject="文本报告入门").model_dump(mode="json")
 
     assert first == second
-

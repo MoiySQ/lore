@@ -20,6 +20,7 @@ from .course_facts import VERSION, CourseFacts, Fact, Key, LessonKey, Text, cano
 from .learning_contract import CHECKPOINT_ANCHOR
 from .lesson_paths import lab_rel, lab_solution_rel, lesson_rel
 from .yaml_out import dump_yaml
+from . import embedded_python
 
 
 class Choice(Fact):
@@ -61,7 +62,9 @@ class Task(Fact):
 class OutputField(Fact):
     name: str = Field(min_length=1, max_length=50, pattern=r"^[^\r\n=]+$")
     meaning: Text
-    value: str = Field(min_length=1, max_length=500, pattern=r"^[^\r\n]+$")
+    # 程序的标准输出可以是多行文本（多个 print 或循环输出），因此 value 允许换行；
+    # 单行数字/标签题仍只占一行，长度上限保持有界。
+    value: str = Field(min_length=1, max_length=2000)
 
 
 class ResultTask(Fact):
@@ -80,6 +83,26 @@ class ResultTask(Fact):
             raise ValueError("输出字段名称不能重复")
         if not self.fixture.strip() or any(not field.value.strip() for field in self.outputs):
             raise ValueError("输入与输出不能为空")
+        if self.sample_code.strip():
+            if len(self.outputs) != 1:
+                raise ValueError(
+                    "编程任务（sample_code 非空）的 outputs 只能有 1 个字段，"
+                    "其 value 是示例程序的完整标准输出；不要把 stdout 与 exit_code 或标签拆成多项"
+                )
+            try:
+                actual = embedded_python.run(self.sample_code)
+            except (SyntaxError, embedded_python.RunnerError):
+                actual = None
+            if actual is not None:
+                expected = self.outputs[0].value
+                same = (actual.strip().replace("\r\n", "\n")
+                        == expected.strip().replace("\r\n", "\n"))
+                if not same:
+                    raise ValueError(
+                        f"apply.sample_code 实际输出为 {actual!r}，但 outputs 中 "
+                        f"{self.outputs[0].name!r} 的标准值为 {expected!r}；"
+                        "请把标准值改为程序完整标准输出（不含 output_text=、exit_code 等标签），并同步修订解析"
+                    )
         # Reconcile explicit numeric assignments in the final explanation.
         # Do not infer answers from examples or run model-supplied code.
         for field in self.outputs:

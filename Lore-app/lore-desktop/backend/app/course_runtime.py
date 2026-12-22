@@ -18,9 +18,8 @@ from pydantic import ValidationError
 
 from . import config, costing, course_model_router, errors, llm, model_calling, model_runtime, prompts
 from .course_facts import (
-    MilestonePlan, Proposal, VERSION, canonical, coerce_activities_payload, coerce_plan_payload,
-    coerce_proposal_payload, coerce_roadmap_payload, coerce_section_payload,
-    coerce_stage_lessons_payload, coerce_review_payload, digest,
+    MilestonePlan, VERSION, canonical, coerce_activities_payload, coerce_plan_payload,
+    coerce_section_payload, coerce_review_payload, digest,
 )
 from .scope import scoped
 
@@ -28,7 +27,9 @@ _hot = OrderedDict()
 _pending = {}
 logger = logging.getLogger(__name__)
 current: ContextVar[Run | None] = ContextVar("course_run", default=None)
-LIMITS = dict(requests=18, prompt_tokens=120000, completion_tokens=60000, seconds=900)
+# 推理模型的隐藏思考 token 与正文共用 completion 计数，单课 4–5 次调用
+# 各按 24k 输出上限计算需要约 12 万预算；预算只作异常熔断，不应误伤正常慢课。
+LIMITS = dict(requests=18, prompt_tokens=120000, completion_tokens=120000, seconds=900)
 
 
 class ProposalRejected(HTTPException):
@@ -36,6 +37,16 @@ class ProposalRejected(HTTPException):
 
     def __init__(self, role, detail):
         super().__init__(502, f"{role} 对象未通过检查，已保留其他结果。{detail[:280]}")
+
+
+EMPTY_REPLY_HINT = (
+    "模型返回空回复（可能开启了推理模式或输出预算被推理耗尽）。"
+    "请在模型选择中关闭深度思考或降低推理强度，也可以切换模型后继续；已通过的内容会保留。"
+)
+TRUNCATED_REPLY_HINT = (
+    "输出达到上限被截断。"
+    "已在后续尝试中放宽输出预算；若仍然不足，请压缩字段说明并优先保证完整 JSON。"
+)
 
 
 @lru_cache(maxsize=64)
@@ -207,14 +218,31 @@ class Run:
                 "perspective、blocking、evidence、issue、fix 七个字段。evidence 必须逐字复制"
                 "本轮对象中的连续文本，不能改写、概括或使用字段外内容。没有明确错误时返回"
                 '{"findings":[]}。不要输出顶层 fix、suggestion、severity 或其他字段。'
+                "\n若 scope.lesson.design 非空，它是反推引擎给出的逐课设计：再核对 apply 是否落实"
+                " design.practice、explain 与 example 是否围绕 design.demo 示范；偏离设计只在导致"
+                "无法执行、答案错误或真实矛盾时才阻断。"
             )
         elif role == "activities":
             system += (
                 "\napply.outputs 最多 8 项。若一个任务有多个相关结果，请合并为少量可独立判定的字段，"
                 "不要把解释、过程、假设或同一结果的不同表述拆成额外输出。"
+                "\n当 apply.sample_code 非空时，apply.outputs 必须且只能有 1 个字段，"
+                "其 value 就是运行该示例代码得到的完整标准输出（例如 print('ok') 的值就是 ok）；"
+                "多行输出用 \\n 换行逐行原样写出，不要省略空行或用逗号拼接；"
+                "不要写 output_text=、exit_code= 等标签，不要把输出值与退出码拆成多个字段。"
                 "\nquick 和 challenge 的 options 必须至少有两个语义不同的可见选项。"
                 "不得通过大小写、空白、标点或同义改写制造重复选项。"
                 "先核对 correct 指向的唯一正确项，再填写其 0 起始下标。"
+                "\n若 scope.lesson.design 非空，它是反推引擎给出的逐课设计："
+                "apply 必须落实 design.practice，quick/challenge 只考 design.demo 与已教能力；"
+                "不得引入设计未包含的新工具、新规则或新前置知识。"
+            )
+        elif role in ("explain", "example"):
+            system += (
+                "\n若 scope.lesson.design 非空，它来自反推引擎的逐课设计："
+                "demo 是本课示范步骤，practice 是实操任务，evidence 是可观察验收证据，"
+                "recover 是纠错策略。explain 围绕 design.demo 的关键步骤与原理展开，"
+                "example 给出与 design.demo 一致的完整可运行示范；不得偏离设计引入新前置知识。"
             )
         elif role == "roadmap":
             system += (
@@ -236,21 +264,10 @@ class Run:
             # normal Pydantic and graph validators authoritative.
             if schema is MilestonePlan:
                 value = coerce_plan_payload(value)
-            elif schema is Proposal:
-                value = coerce_proposal_payload(value)
             elif getattr(schema, "__name__", "") == "Activities":
                 value = coerce_activities_payload(value)
             elif getattr(schema, "__name__", "") == "Section":
                 value = coerce_section_payload(value)
-            elif getattr(schema, "__name__", "") == "Roadmap":
-                value = coerce_roadmap_payload(value)
-            elif getattr(schema, "__name__", "") == "StageLessons":
-                value = coerce_stage_lessons_payload(
-                    value,
-                    used_titles=data.get("used_titles"),
-                    start=data.get("start"),
-                    allowed_covers=data.get("batch_covers"),
-                )
             elif getattr(schema, "__name__", "") == "Review":
                 value = coerce_review_payload(value)
             elif getattr(schema, "__name__", "") == "ReverseAssessment":
@@ -311,6 +328,7 @@ class Run:
             attempt = 0
             repair_attempts = 0
             empty_attempts = 0
+            output_bumps = 0
             last_failure_detail = ""
             while True:
                 remaining = self.remaining(role)
@@ -331,6 +349,24 @@ class Run:
                 usage = {}
                 parent = llm.request_observer.get()
                 prompt = raw + feedback
+
+                def widen_output_budget() -> None:
+                    """Give truncated/empty answers more completion room, within a hard cap.
+
+                    Reasoning tokens share the completion budget. Providers do not
+                    report how many tokens the hidden reasoning consumed, so a
+                    single bump of 50% (capped at 30000) is the safest recovery.
+                    """
+                    nonlocal request, output_bumps
+                    current = int(request.provider.get("max_output_tokens") or 0)
+                    if current <= 0 or current >= 30000 or output_bumps >= 2:
+                        return
+                    widened = min(30000, max(current + 4000, int(current * 1.5)))
+                    if widened <= current:
+                        return
+                    request = request._replace(provider={**request.provider, "max_output_tokens": widened})
+                    output_bumps += 1
+                    self.stats["output_budget_bumps"] = int(self.stats.get("output_budget_bumps", 0)) + 1
 
                 def observe(event, **fields):
                     if event == "model_request":
@@ -367,11 +403,26 @@ class Run:
                     obj = parse(llm.extract_json(text))
                     info["status"] = "approved"
                 except (ValueError, llm.EmptyModelResponse) as exc:
+                    truncated = info.get("finish_reason") == "length"
                     if isinstance(exc, ValidationError):
                         detail = str(exc.errors(include_input=False, include_url=False, include_context=False)[:4])
                     else:
                         detail = str(exc)[:400] if text else "空回复"
+                    if truncated:
+                        detail = TRUNCATED_REPLY_HINT
+                    failure_kind = "truncated" if truncated else (
+                        "empty" if not text else (
+                            "schema" if isinstance(exc, ValidationError) else "fact"
+                        )
+                    )
                     info["status"] = "schema_failures" if isinstance(exc, ValidationError) or not text else "fact_failures"
+                    info["failure_kind"] = failure_kind
+                    info["failure_detail"] = detail[:400]
+                    self.stats["last_failure"] = {
+                        "role": role, "kind": failure_kind, "detail": detail[:240],
+                        "attempt": attempt + 1, "model": info.get("model"),
+                        "finish_reason": info.get("finish_reason"),
+                    }
                     # Keep a bounded proposal preview in the isolated trace.
                     # It makes shape-drift failures diagnosable without
                     # persisting the full model response or any credentials.
@@ -389,10 +440,12 @@ class Run:
                         if empty_attempts < min(3, max_repair_attempts + 2) and not (
                             role == "review" and (max_repair_attempts == 0 or info.get("reasoning_chunks"))
                         ):
+                            if truncated:
+                                widen_output_budget()
                             feedback = ""
                             attempt += 1
                             continue
-                        raise ProposalRejected(role, detail) from None
+                        raise ProposalRejected(role, EMPTY_REPLY_HINT) from None
                     # A repeated validation error means the repair did not
                     # change the failing fact. Stop before sending another
                     # identical request and consuming the remaining budget.
@@ -400,12 +453,16 @@ class Run:
                         raise ProposalRejected(role, detail) from None
                     if repair_attempts >= max_repair_attempts:
                         raise ProposalRejected(role, detail) from None
+                    if truncated:
+                        widen_output_budget()
                     repair_attempts += 1
                     last_failure_detail = detail
                     feedback = "\n仅修订当前对象。检查发现：" + detail
                     if repair_rule:
                         feedback += "\n修订规则：" + repair_rule
                     feedback += "\n不要复制原提案的字段形状，按当前 JSON Schema 从头生成完整对象。"
+                    if truncated:
+                        feedback += "\n上次因达到输出上限被截断：请显著压缩各字段的说明文字，优先保证完整、合法的 JSON。"
                     # Plan and staged planning objects are large and prone to
                     # repeating malformed arrays when the failed JSON is
                     # echoed back. Their repair rules already contain the

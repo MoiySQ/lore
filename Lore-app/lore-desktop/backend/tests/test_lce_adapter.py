@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from app.lce_adapter import request_from_course_facts, shadow_design_for_facts
+from app.lce_adapter import request_from_course_facts
 
 
 def _facts():
@@ -62,11 +62,3 @@ def test_request_mapping_uses_real_environment_lesson_and_final_checks():
     assert payload["capabilities"][0]["environment"] == "python"
     assert payload["environments"][0]["at"] == "create"
     assert payload["environments"][0]["directory"] == "workspace/main.py"
-
-
-def test_shadow_design_loads_sibling_engine_and_validates_once():
-    result = shadow_design_for_facts(_facts())
-
-    assert result["version"] == "lce.3"
-    assert result["shadow_source"] == "course-compiler.4"
-    assert result["validation"]["passed"] is True

@@ -62,3 +62,43 @@ def test_invalid_full_project_example_still_fails_static_validation(tmp_path):
     assert result.status == "blocked"
     assert result.execution_status == "failed"
     assert "语法错误" in (result.evidence[0].error or "")
+
+
+def test_programming_example_failure_reports_actual_and_expected(tmp_path):
+    result = runtime.validate_lesson_spec(
+        tmp_path,
+        "测试课程",
+        "cap.1",
+        _spec('print("hello toolbox")', "output_text=hello toolbox\nexit_code=0"),
+    )
+
+    assert result.status == "failed"
+    assert result.execution_status == "failed"
+    error = result.evidence[0].error or ""
+    assert "实际" in error and "hello toolbox" in error and "期望" in error
+
+
+def test_legacy_multi_output_payload_compares_stdout_like_field(tmp_path):
+    task = SimpleNamespace(
+        sample_code='print("hello toolbox")',
+        expected="output_text=hello toolbox\nexit_code=0",
+        outputs=[
+            SimpleNamespace(name="output_text", value="hello toolbox"),
+            SimpleNamespace(name="exit_code", value="0"),
+        ],
+    )
+    result = runtime.validate_lesson_spec(
+        tmp_path, "测试课程", "cap.1", SimpleNamespace(activities=SimpleNamespace(apply=task)),
+    )
+
+    assert result.status == "passed"
+
+
+def test_multiline_programming_output_passes_execution(tmp_path):
+    result = runtime.validate_lesson_spec(
+        tmp_path, "测试课程", "cap.1",
+        _spec('print("line one")\nprint("line two")', "line one\nline two"),
+    )
+
+    assert result.status == "passed"
+    assert result.evidence[0].stdout == "line one\nline two"

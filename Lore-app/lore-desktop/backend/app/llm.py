@@ -1472,16 +1472,6 @@ def _fixture_chat(fixture_kind: str | None) -> str:
         course["data"] = {"nodes": rows, "edges": edges}
         course["report"]["knowledge"][0]["apply"] = size
         return json.dumps(course, ensure_ascii=False)
-    if fixture_kind and fixture_kind.startswith("course_stages:"):
-        course = json.loads(_fixture_chat("course_plan_setup"))
-        course["data"] = {}
-        course["report"]["stages"] = [f"阶段 {i+1} 的独立交付" for i in range(int(fixture_kind.split(":")[1]))]
-        course["report"]["handoffs"] = ["独立交付"] * len(course["report"]["stages"])
-        course["report"]["knowledge"] = [
-            {"name": f"样本分析{i+1}", "stage": i+1, "requires": [f"样本分析{i}"] if i else []}
-            for i in range(len(course["report"]["stages"]))]
-        course["report"]["brief"]["contract"] = "输入样本每行一条记录，独立交付时按有效记录计数。"
-        return json.dumps(course, ensure_ascii=False)
     if fixture_kind and fixture_kind.startswith("course_stage:"):
         index, size, install, diagnostic = map(int, fixture_kind.split(":")[1:])
         rows = []

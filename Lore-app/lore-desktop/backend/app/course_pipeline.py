@@ -142,8 +142,15 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         "规则已确定的小样本，只考其中可观察的具体结果；开放设计证据放在 assessment。"
         "apply.instruction 只写操作目标和步骤，不写提交格式。outputs 每项定义一个有唯一答案的字段，"
         "meaning 明确取值来源、单位、排序等判定口径；编译器统一生成提交格式和答案。"
+        "若 apply.sample_code 非空，outputs 只能有 1 个字段，其 value 是程序完整标准输出："
+        "多行输出用 \\n 逐行原样写出（保留每个 print 的行序，不写 output_text=、exit_code= 等标签或退出码字段）。"
+        "若 scope.lesson.design 非空，它是反推引擎给出的逐课设计：explain/example 按 design.demo 示范，"
+        "apply 落实 design.practice 的实操，checkpoint 验收对应 design.evidence，常见错误与纠错参考 design.recover，"
+        "不要另起无关任务或引入未规划的新工具、新规则、新前置知识。"
         "先核算样本再填写 outputs，解析只给最终依据，不要写自我修正或试算过程。"
         "单字段只提交 value，多字段按 outputs 顺序每行 name=value；参考实现须产生这些结果。"
+        "编程任务（sample_code 非空）的 outputs 必须且只能有 1 个字段，其 value 是程序完整标准输出，"
+        "不要添加 output_text=、exit_code= 等标签或拆分退出码。"
         "只有一个有限数值且题目明确允许绝对误差时，可使用 tolerance_result 并给出正数 tolerance。"
         "assessment 的每项证据必须有对应操作和可观察结果，使用已知与当前可用的能力。"
         "需要学习者确认的设计决定按其证据评估，不预设唯一的政策或文字结论。"
@@ -362,52 +369,81 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     review = await reviewed(objects | {"tasks": directions(activities)["tasks"]})
     blocked = [f for f in review.findings if f.blocking]
     repair_round = 0
-    while blocked and repair_round < 2:
-        repair_round += 1
-        revisions.extend(blocked)
-        run.report(revisions=run.stats["revisions"] + len({f.target for f in blocked}),
-                   repairs=[f.model_dump() for f in blocked])
-        await emit(dict(event="retry", code="local_revision"))
-        repairs = sorted({f.target for f in blocked})
-        # The activity specification is the source of truth for both sections.
-        # Repair it before writing any dependent section and review both
-        # unchanged and changed sections against the new task definitions.
-        if "activities" in repairs:
-            activities = await fix_activities(activities, [f for f in blocked if f.target == "activities"])
-            objects["activities"] = activities
+    spec = None
+    validation = None
+    while True:
+        if blocked:
+            if repair_round >= 2:
+                finding = blocked[0]
+                raise HTTPException(422, f"{node_id} · {finding.target} 复审未通过。{finding.fix}")
+            repair_round += 1
+            revisions.extend(blocked)
+            run.report(revisions=run.stats["revisions"] + len({f.target for f in blocked}),
+                       repairs=[f.model_dump() for f in blocked])
+            await emit(dict(event="retry", code="local_revision"))
+            repairs = sorted({f.target for f in blocked})
+            # The activity specification is the source of truth for both sections.
+            # Repair it before writing any dependent section and review both
+            # unchanged and changed sections against the new task definitions.
+            if "activities" in repairs:
+                activities = await fix_activities(activities, [f for f in blocked if f.target == "activities"])
+                objects["activities"] = activities
 
-        async def fix_section(target):
-            target_findings = [f for f in blocked if f.target == target]
-            return target, await call(target, dict(directions(activities),
-                original=objects[target], repair=target_findings,
-                revise_only=target,
-                repair_rule="只修订指出的字段。对涉及事实、计算、代码行为或示例的意见，"
-                            "先按题面输入逐步重算，再同步改写解释和示例，确保二者描述同一结果；"
-                            "不得保留已指出的矛盾，也不得引入新的规则或前置要求。"),
-                cc.Section, check_section, fresh=regenerate)
-        updates = await parallel(*(fix_section(target) for target in repairs if target != "activities"))
-        objects.update(updates)
-        if objects["explain"].title.strip() == objects["example"].title.strip():
-            objects["example"] = objects["example"].model_copy(
-                update={"title": f"{objects['example'].title.strip()} · 操作示例"}
-            )
-        activities = objects["activities"]
-        review_targets = objects if "activities" in repairs else {target: objects[target] for target in repairs}
-        review = await reviewed(review_targets |
-                                {"tasks": directions(activities)["tasks"]}, prior=blocked)
+            async def fix_section(target):
+                target_findings = [f for f in blocked if f.target == target]
+                return target, await call(target, dict(directions(activities),
+                    original=objects[target], repair=target_findings,
+                    revise_only=target,
+                    repair_rule="只修订指出的字段。对涉及事实、计算、代码行为或示例的意见，"
+                                "先按题面输入逐步重算，再同步改写解释和示例，确保二者描述同一结果；"
+                                "不得保留已指出的矛盾，也不得引入新的规则或前置要求。"),
+                    cc.Section, check_section, fresh=regenerate)
+            updates = await parallel(*(fix_section(target) for target in repairs if target != "activities"))
+            objects.update(updates)
+            if objects["explain"].title.strip() == objects["example"].title.strip():
+                objects["example"] = objects["example"].model_copy(
+                    update={"title": f"{objects['example'].title.strip()} · 操作示例"}
+                )
+            activities = objects["activities"]
+            review_targets = objects if "activities" in repairs else {target: objects[target] for target in repairs}
+            review = await reviewed(review_targets |
+                                    {"tasks": directions(activities)["tasks"]}, prior=blocked)
+            blocked = [f for f in review.findings if f.blocking]
+            continue
+        spec = cc.LessonSpec(id=node_id, source_hash=digest(scope), **objects,
+                             review=cc.Review(findings=(reviews + review.findings)[:6]),
+                             revisions=revisions)
+        if run.check:
+            run.check()
+        validation = course_validation_runtime.validate_lesson_spec(
+            base, facts.contract.subject, node_id, spec,
+        )
+        if validation.status not in {"failed", "blocked"}:
+            break
+        if repair_round >= 2:
+            break
+        repair_round += 1
+        detail = next((item.error for item in validation.evidence if item.error), "示例验证未通过")
+        actual = next((item.stdout for item in validation.evidence if item.error), "")
+        finding = cc.Finding(
+            target="activities", field="apply", perspective="示例代码执行验证",
+            blocking=True, evidence=(str(actual).strip() or "apply")[:200],
+            issue=detail[:200],
+            fix="核对 apply.sample_code 的运行输出与 outputs 标准值：编程任务只能有一个输出字段，"
+                "其标准值为程序完整标准输出（不含 output_text=、exit_code= 等标签），并同步修订解析与示例。",
+        )
+        revisions.append(finding)
+        run.report(revisions=run.stats["revisions"] + 1, repairs=[finding.model_dump()])
+        await emit(dict(event="retry", code="local_revision"))
+        activities = await fix_activities(activities, [finding])
+        objects["activities"] = activities
+        review = await reviewed(objects | {"tasks": directions(activities)["tasks"]}, prior=[finding])
         blocked = [f for f in review.findings if f.blocking]
     if blocked:
         finding = blocked[0]
         raise HTTPException(422, f"{node_id} · {finding.target} 复审未通过。{finding.fix}")
     reviews.extend(review.findings)
     await emit(dict(event="stage", stage="检查", status="done"))
-    spec = cc.LessonSpec(id=node_id, source_hash=digest(scope), **objects,
-                         review=cc.Review(findings=reviews[:6]), revisions=revisions)
-    if run.check:
-        run.check()
-    validation = course_validation_runtime.validate_lesson_spec(
-        base, facts.contract.subject, node_id, spec,
-    )
     validation_status = "passed" if validation.status == "passed" else (
         "failed" if validation.status in {"failed", "blocked"} else "partial"
     )

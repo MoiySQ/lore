@@ -249,6 +249,9 @@ test("AI 开课切到课程库后保留草稿，生成后可打开课件", async
   await expect(page.getByRole("link", {name: "开始第一课"})).toBeVisible({timeout: 30000});
   await expect(page.getByRole("progressbar", {name: "生成进度"})).toHaveAttribute("value", "4");
   await expect(page.getByText("课程设计 · 2 节")).toBeVisible();
+  await page.getByText("生成统计与质量检查", {exact: true}).click();
+  await expect(page.getByTestId("reverse-strategy")).toContainText("课程反推引擎");
+  await expect(page.getByTestId("reverse-strategy")).toContainText("引擎校验评分 100 分");
   await page.getByText("能力与依赖 · 2 项").click();
   await expect(page.getByText("前置 · 辨认请求记录 1", {exact: true})).toBeVisible();
   expect(submits).toHaveLength(1);
@@ -262,6 +265,11 @@ test("AI 开课切到课程库后保留草稿，生成后可打开课件", async
   await navigation.getByRole("link", {name: "路线图谱"}).click();
   await expect(page.getByTestId("course-graph-canvas")).toBeVisible();
   await navigation.getByRole("link", {name: "课程大纲"}).click();
+  const quality = page.getByTestId("course-quality-report");
+  await expect(quality).toBeVisible();
+  await quality.locator("summary").click();
+  await expect(page.getByTestId("course-quality-score")).toContainText("分", {timeout: 15000});
+  await expect(page.getByTestId("course-quality-status")).toHaveText(/通过|需要复核/);
   await page.getByTestId("course-outline").getByRole("link").first().click();
   await expect(page.getByRole("link", {name: "课时概览"})).toHaveAttribute("aria-current", "page");
   await page.reload();

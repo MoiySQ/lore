@@ -15,6 +15,7 @@ import {SubjectGraphPanel} from "./SubjectGraphPanel";
 import {LessonTabs} from "./CourseNavigation";
 import {CourseOutline, StudyShell} from "./StudyShell";
 import {CourseJobHistory} from "./CourseJobHistory";
+import {CourseQualityReport} from "./CourseQualityReport";
 import {ContractDetails, ContractEditor, CourseDesignDetails, DomainDetails} from "./CourseDesignDetails";
 import {Action, ActionLink, cn, LearningError} from "./LearningUI";
 import {useRuntime} from "./Runtime";
@@ -239,6 +240,7 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
                 return result.invalidated.length;
               }}/>}
             </details>}
+            {!!nodes.length && <CourseQualityReport slug={slug} workspace={workspace} revision={revision}/>}
           </div>
         </section>}
       </div>)}

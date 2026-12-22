@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import pytest
 
 from app import course_compiler as compiler, course_facts as facts
 from app.course_fixtures import fixture
-from app.course_stages import StageLessons, row_card
 
 
 def course():
@@ -179,36 +179,6 @@ def test_stage_level_lesson_fields_are_moved_without_guessing_content():
     assert normalized["milestones"][0]["lessons"][0]["teaches"] == [raw["capabilities"][0]["id"]]
 
 
-def test_stage_environment_links_stay_on_lessons():
-    batch = StageLessons.model_validate({
-        "lessons": [{
-            "title": "运行脚本",
-            "goal": "运行脚本并核对输出",
-            "name": "脚本运行",
-            "requires": [],
-            "evidence": "输出与样本一致",
-            "transfer": "更换输入文件",
-            "covers": [1],
-            "kind": "procedure",
-            "verification": "exact_result",
-            "environments": ["python-runtime"],
-        }],
-    })
-    card = row_card(1, batch.lessons[0])
-    assert card.id == "cap.1"
-    assert not hasattr(card, "environments")
-
-
-def test_proposal_shape_drift_is_coerced_before_strict_validation():
-    proposal = {"capabilities": [{
-        "name": "日志读取", "prerequisites": "变量", "evidence": "能读取一行",
-        "transfer": "能处理陌生文件", "kind": "procedure",
-    }]}
-    normalized = facts.coerce_proposal_payload(proposal)
-    parsed = facts.Proposal.model_validate(normalized)
-    assert parsed.capabilities[0].prerequisites == ["变量"]
-
-
 def test_only_prose_can_define_additional_navigation():
     scope = course().scope(1)
     section = spec_for(scope).example
@@ -240,6 +210,35 @@ def test_section_rejects_invalid_python_and_repeated_prose():
     section.body = f"{original}\n\n{original}"
     with pytest.raises(ValueError, match="重复段落"):
         section.validate_for(scope)
+
+
+def test_section_coercion_splits_long_prose_outside_code_fences():
+    scope = course().scope(1)
+    section = spec_for(scope).example
+    sentence = "核对输入样例时先确认字段名、单位与边界条件，再按顺序观察处理结果并记录依据。"
+    paragraph = sentence * 18
+    fence = "```python\nprint('GET /items 200')\n```"
+    raw = facts.coerce_section_payload({
+        "title": section.title, "uses": section.uses,
+        "body": f"示例说明如下。\n\n{fence}\n\n{paragraph}",
+    })
+    coerced = compiler.Section.model_validate(raw)
+    assert f"```python\nprint('GET /items 200')\n```" in coerced.body
+    coerced.validate_for(scope)
+    prose = [block for block in re.split(r"\n[ \t]*\n", coerced.body.replace(fence, "")) if block.strip()]
+    assert len(prose) >= 3
+    assert max(len(block) for block in prose) <= 480
+
+
+def test_section_coercion_keeps_fenced_blank_lines_and_lists_verbatim():
+    body = (
+        "先阅读下面的示例。\n\n"
+        "```python\nfirst = 1\n\nsecond = 2\nprint(first + second)\n```\n\n"
+        "- 第一步：运行脚本\n- 第二步：核对输出"
+    )
+    coerced = facts.coerce_section_payload({"body": body})["body"]
+    assert "```python\nfirst = 1\n\nsecond = 2\nprint(first + second)\n```" in coerced
+    assert "- 第一步：运行脚本\n- 第二步：核对输出" in coerced
 
 
 def test_quiz_rejects_normalized_duplicate_content():
@@ -289,6 +288,33 @@ def test_tolerance_result_requires_a_single_finite_numeric_output():
     base["tolerance"] = "0"
     with pytest.raises(ValueError, match="容差题"):
         compiler.ResultTask(**base)
+
+
+def test_programming_result_output_must_be_plain_stdout():
+    base = dict(
+        instruction="运行示例", fixture="无输入", hint="观察打印内容", explanation="程序打印 hello toolbox",
+        sample_code='print("hello toolbox")',
+        outputs=[{"name": "标准输出", "meaning": "程序打印的内容", "value": "hello toolbox"}],
+    )
+    task = compiler.ResultTask(**base)
+    assert task.expected == "hello toolbox"
+    multi = dict(base, outputs=[
+        {"name": "output_text", "meaning": "打印内容", "value": "hello toolbox"},
+        {"name": "exit_code", "meaning": "退出码", "value": "0"},
+    ])
+    with pytest.raises(ValueError, match="只能有 1 个字段"):
+        compiler.ResultTask(**multi)
+    wrapped = dict(base, outputs=[{
+        "name": "标准输出", "meaning": "程序打印的内容",
+        "value": "output_text=hello toolbox",
+    }])
+    with pytest.raises(ValueError, match="实际输出为"):
+        compiler.ResultTask(**wrapped)
+    multiline = dict(
+        base, sample_code='print("line one")\nprint("line two")',
+        outputs=[{"name": "标准输出", "meaning": "程序逐行打印的内容", "value": "line one\nline two"}],
+    )
+    assert compiler.ResultTask(**multiline).expected == "line one\nline two"
 
 
 def test_compile_and_publish(tmp_path):

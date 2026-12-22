@@ -23,6 +23,7 @@ GOALS = {
     "long_language": "用30课学习英文技术文档阅读与写作，能读简单英语句子。用纯文本练习，从术语、条件句、步骤、限制、异常处理到核实引文与双语改写。最后独立将一份陌生英文说明改写为可执行的中文指南。",
     "long_design": "用30课学习信息设计，零基础，用纸笔和普通文本编辑器。完成需求梳理、信息层级、对齐与留白、颜色与对比、组件一致性、可用性测试和修订，最后为陌生社区活动交付可评审的报名流程原型。",
     "long_management": "用30课学习小型项目管理，零基础，用纸笔和普通表格完成社区活动筹备。学习需求澄清、工作拆分、前置依赖、排期、预算、风险、变更和验收。最后独立为陌生项目提交可复核的交付计划。",
+    "medium": "用20课完成 Python 命令行读书笔记管理工具。Windows PowerShell，已安装 Python 3，会变量、循环、函数与文件读写，没有命令行项目经验。只用标准库实现笔记新增、列表、搜索、标签筛选、JSON 持久化、坏数据容错与自动化测试，最后在陌生笔记库验收。",
     "csv": "用 3 课学习 CSV 数据清洗和报告生成。会 Python 循环和函数，只用标准库，处理缺失值、重复行、无效数字并统计，最终验证陌生输入的数据报告。",
     "math": "用 3 课学习一元二次函数的图像变化。已会基本代数，掌握顶点、平移、开口方向，用陌生参数计算并解释图像。",
     "network": "用 3 课学习网络基础实验。使用浏览器开发者工具，在自己控制的本地页面辨别请求方法、响应状态和延迟，完成一份可复核的诊断记录。",
@@ -30,6 +31,8 @@ GOALS = {
     "design": "用 3 课学习界面设计规范，已有基础绘图技能，掌握信息层级、组件一致性和可访问性，最终提交陌生场景的可评审界面草图。",
     "management": "用 3 课学习项目管理与交付计划，零基础，掌握任务分解、依赖、风险和验收证据，最终为陌生项目提交可检查计划。",
 }
+EXPECTED_LESSONS = {name: 30 for name in GOALS if name.startswith("long")}
+EXPECTED_LESSONS["medium"] = 20
 
 
 def main():
@@ -46,10 +49,14 @@ def main():
     parser.add_argument("--api-key-env", default="LORE_REAL_API_KEY",
                         help="Environment variable containing the API key")
     parser.add_argument("--probe-only", action="store_true", help="Only verify the selected real model")
-    parser.add_argument("--timeout", type=int, default=3600, help="Seconds per job")
+    parser.add_argument("--timeout", type=int, default=None,
+                        help="Seconds per job (default scales with the expected lesson count)")
+    parser.add_argument("--json-report", type=Path, help="Write the final verification report as JSON")
     parser.add_argument("--resume", type=UUID, help="Retry a failed job in its original isolated directory")
     args = parser.parse_args()
-    is_long = args.case.startswith("long")
+    expected_lessons = EXPECTED_LESSONS.get(args.case, 3)
+    is_long = expected_lessons > 3
+    timeout = args.timeout or max(1800, 900 + expected_lessons * 420)
     if args.resume and not args.directory:
         parser.error("--resume requires --directory")
     root = (args.directory or Path(tempfile.mkdtemp(prefix="lore-compiler-"))).resolve()
@@ -144,7 +151,7 @@ def main():
             else:
                 client.put(url, json=body).raise_for_status()
             last = ""
-            deadline = time.monotonic() + args.timeout
+            deadline = time.monotonic() + timeout
             while True:
                 job = client.get(url).raise_for_status().json()
                 metrics = job.get("metrics") or {}
@@ -155,24 +162,32 @@ def main():
                                 metrics={k:v for k,v in metrics.items() if isinstance(v, (float,int))})
                 if time.monotonic() > deadline and job["status"] not in {"failed", "cancelled", "ready"}:
                     client.post(url+"/cancel").raise_for_status()
-                    print(json.dumps(snapshot("timeout")), flush=True)
+                    summary = snapshot("timeout")
+                    print(json.dumps(summary), flush=True)
+                    if args.json_report:
+                        args.json_report.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
                     raise TimeoutError(f"Job {url} timed out. Resume in {root}")
                 if last != job["stage"]:
                     last = job["stage"]
                     print(last, {k: metrics.get(k) for k in ("requests", "hits", "revisions", "seconds")}, flush=True)
                 if job["status"] in {"failed", "cancelled", "ready"}:
                     if not job["ready"]:
-                        print(json.dumps({**snapshot(job["status"]), "reason": str(job["error"])[:320]}), flush=True)
+                        summary = {**snapshot(job["status"]), "reason": str(job["error"])[:320],
+                                   "lesson_quality": [item for item in (job.get("lesson_quality") or [])
+                                                      if isinstance(item, dict)][-8:]}
+                        print(json.dumps(summary, ensure_ascii=False), flush=True)
+                        if args.json_report:
+                            args.json_report.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
                         raise RuntimeError(job["error"])
-                    print(json.dumps(snapshot("verification_failed")), flush=True)
+                    print(json.dumps(snapshot("verifying")), flush=True)
                     course = job["course"]
-                    assert len(course["outline"]) == (30 if is_long else 3)
+                    assert len(course["outline"]) == expected_lessons
                     coherence = client.get(
                         f"/api/courses/{course['target']['slug']}",
                         params={"workspace": None},
                     ).raise_for_status().json().get("coherence") or {}
                     if is_long:
-                        assert coherence.get("lesson_count") == 30
+                        assert coherence.get("lesson_count") == expected_lessons
                         assert isinstance(coherence.get("score"), (int, float))
                         assert coherence.get("coverage", {}).get("checkpoints", 0) >= 1
                     quality = {
@@ -239,7 +254,16 @@ def main():
                         estimated_requests=sum(bool(c.get("estimated")) for c in metrics.get("calls", [])),
                         metrics={k:v for k,v in metrics.items() if isinstance(v, (float,int))},
                         quality=quality,
+                        coherence=coherence if is_long else None,
                     ), ensure_ascii=False), flush=True)
+                    if args.json_report:
+                        args.json_report.write_text(json.dumps(dict(
+                            case=args.case, job=url, status=job["status"], model=model_name,
+                            elapsed_seconds=metrics.get("seconds"),
+                            metrics={k: v for k, v in metrics.items() if isinstance(v, (float, int))},
+                            quality=quality,
+                            coherence=coherence if is_long else None,
+                        ), ensure_ascii=False, indent=2), encoding="utf-8")
                     if is_long:
                         print(json.dumps({
                             "coherence_score": coherence.get("score"),

@@ -392,26 +392,6 @@ def _normalize_project_plugins(value: Any) -> list[dict[str, Any]]:
     return normalized
 
 
-def coerce_proposal_payload(value: Any) -> Any:
-    """Normalize one-item prerequisite shape drift in capability proposals."""
-    if not isinstance(value, dict):
-        return value
-    result = dict(value)
-    candidates = result.get("capabilities")
-    if isinstance(candidates, list):
-        normalized = []
-        for item in candidates:
-            if not isinstance(item, dict):
-                continue
-            item = dict(item)
-            prerequisites = item.get("prerequisites")
-            if isinstance(prerequisites, str):
-                item["prerequisites"] = [prerequisites] if prerequisites.strip() else []
-            normalized.append(item)
-        result["capabilities"] = normalized
-    return result
-
-
 def coerce_activities_payload(value: Any) -> Any:
     """Normalize common activity shape drift from OpenAI-compatible models."""
     if isinstance(value, list):
@@ -581,119 +561,92 @@ def coerce_review_payload(value: Any) -> Any:
     return {"findings": normalized}
 
 
-def coerce_stage_lessons_payload(
-    value: Any,
-    *,
-    used_titles: list[str] | None = None,
-    start: int | None = None,
-    allowed_covers: list[int] | None = None,
-) -> Any:
-    """Normalize list-shaped references in a staged lesson batch.
+_FENCE_LINE = re.compile(r"^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})(.*)$")
 
-    OpenAI-compatible relays often serialize one-item arrays as a comma
-    separated string or return capability references as ``cap.12``. These
-    fields are deterministic references, so converting their shape before
-    strict validation preserves the proposal while leaving dependency and
-    coverage rules authoritative.
-    """
-    if not isinstance(value, dict):
-        return value
 
-    def sequence(item: Any) -> Any:
-        if type(item) is int:
-            return [item]
-        if isinstance(item, dict):
-            return [item]
-        if not isinstance(item, str):
-            return item
-        raw = item.strip()
-        if not raw:
-            return []
-        with suppress(json.JSONDecodeError):
-            decoded = json.loads(raw)
-            if isinstance(decoded, list):
-                return decoded
-        return [part.strip() for part in re.split(r"[\s,，;；、\r\n]+", raw) if part.strip()]
+def _fence_closes(line: str, marker: str) -> bool:
+    return bool(re.fullmatch(
+        r"[ \t]*(?:>[ \t]*)*" + re.escape(marker[0]) + r"{%d,}[ \t]*" % len(marker), line
+    ))
 
-    def lesson_number(item: Any) -> Any:
-        if isinstance(item, bool):
-            return item
-        if isinstance(item, int):
-            return item
-        text = str(item).strip()
-        match = re.fullmatch(r"(?:cap\.)?(\d+)", text, re.IGNORECASE)
-        return int(match.group(1)) if match else item
 
-    lessons = value.get("lessons")
-    if lessons is None and any(key in value for key in ("title", "goal", "name")):
-        lessons = [value]
-    if isinstance(lessons, dict):
-        lessons = [lessons]
-    if not isinstance(lessons, list):
-        return value
-    normalized = []
-    for offset, row in enumerate(lessons):
-        if not isinstance(row, dict):
-            normalized.append(row)
+def _split_long_paragraph(compact: str) -> list[str]:
+    pieces = [item.strip() for item in re.split(r"(?<=[。！？.!?；;])\s*", compact) if item.strip()]
+    normalized: list[str] = []
+    current = ""
+    for piece in pieces:
+        while len(piece) > 440:
+            if current:
+                normalized.append(current)
+                current = ""
+            window = piece[:440]
+            cut = max(window.rfind(ch) for ch in "，,、：:；; ")
+            cut = cut + 1 if cut >= 220 else 440
+            normalized.append(piece[:cut].strip())
+            piece = piece[cut:].lstrip()
+        if not piece:
             continue
-        row = dict(row)
-        title = str(row.get("title") or "").strip()
-        inline_plugin = None
-        if row.get("plugin_id") or row.get("mode"):
-            inline_plugin = {
-                "plugin_id": row.get("plugin_id"),
-                "mode": row.get("mode"),
-                "title": row.get("tool_title") or row.get("title"),
-            }
-            row.pop("plugin_id", None)
-            row.pop("mode", None)
-            row.pop("tool_title", None)
-        for field in ("requires", "covers", "interfaces", "formats", "environments"):
-            items = sequence(row.get(field))
-            if isinstance(items, list):
-                row[field] = [
-                    lesson_number(item) if field in {"requires", "covers"} else str(item).strip()
-                    for item in items if str(item).strip()
-                ]
-        if allowed_covers is not None and isinstance(row.get("covers"), list):
-            allowed = set(allowed_covers)
-            row["covers"] = [item for item in row["covers"] if item in allowed]
-        tools = row.get("embedded_tools")
-        if isinstance(tools, dict):
-            tools = [tools]
-        elif isinstance(tools, str):
-            parsed = sequence(tools)
-            tools = parsed if isinstance(parsed, list) else []
-        if inline_plugin:
-            tools = [*(tools if isinstance(tools, list) else []), inline_plugin]
-        if isinstance(tools, list):
-            normalized_tools = []
-            for tool in tools:
-                if not isinstance(tool, dict):
-                    continue
-                plugin_id = str(tool.get("plugin_id") or "").strip()
-                mode = str(tool.get("mode") or "").strip()
-                if not plugin_id or not mode:
-                    continue
-                manifest = manifest_for(plugin_id)
-                if (not manifest or manifest.kind != "embedded_tool"
-                        or manifest.status not in {"runtime", "scaffold_runtime"}
-                        or mode not in manifest.embedded_surfaces):
-                    continue
-                tool_id = str(tool.get("id") or f"{plugin_id}-{mode}").strip()
-                normalized_tools.append({
-                    "id": normalize_key(tool_id),
-                    "plugin_id": normalize_key(plugin_id),
-                    "mode": mode,
-                    "title": str(tool.get("title") or f"{plugin_id} {mode}").strip(),
-                })
-            row["embedded_tools"] = normalized_tools
-        normalized.append(row)
-    # StageLessons is intentionally a batch-only schema. Providers sometimes
-    # echo project-level interfaces, formats or environments beside lessons.
-    # Those values are already frozen in the roadmap and must not be allowed
-    # to override the approved project contract.
-    return {"lessons": normalized}
+        candidate = f"{current} {piece}".strip()
+        if current and len(candidate) > 440:
+            normalized.append(current)
+            current = piece
+        else:
+            current = candidate
+    if current:
+        normalized.append(current)
+    return normalized
+
+
+def _normalize_body_layout(body: str) -> str:
+    """Split long prose paragraphs while keeping fenced code, lists and tables verbatim."""
+    out: list[str] = []
+    paragraph: list[str] = []
+    fence: str | None = None
+
+    def separate() -> None:
+        if out and out[-1] != "":
+            out.append("")
+
+    def flush() -> None:
+        nonlocal paragraph
+        if not paragraph:
+            return
+        raw = "\n".join(paragraph)
+        paragraph = []
+        first = next((line.strip() for line in raw.split("\n") if line.strip()), "")
+        if first.startswith("|") or re.match(r"(?:[-*+]|\d+[.)]) ", first):
+            separate()
+            out.extend(raw.split("\n"))
+            return
+        compact = " ".join(raw.split())
+        paragraphs = [compact] if len(compact) <= 480 else _split_long_paragraph(compact)
+        separate()
+        for index, text in enumerate(paragraphs):
+            if index:
+                out.append("")
+            out.append(text)
+
+    for line in body.split("\n"):
+        if fence is not None:
+            out.append(line)
+            if _fence_closes(line, fence):
+                fence = None
+            continue
+        match = _FENCE_LINE.match(line)
+        if match:
+            flush()
+            separate()
+            fence = match.group(1)
+            out.append(line)
+            continue
+        if not line.strip():
+            flush()
+            continue
+        paragraph.append(line)
+    flush()
+    while out and out[-1] == "":
+        out.pop()
+    return "\n".join(out)
 
 
 def coerce_section_payload(value: Any) -> Any:
@@ -710,123 +663,7 @@ def coerce_section_payload(value: Any) -> Any:
             value["body"] = max(candidates, key=len)
     if not isinstance(value.get("body"), str):
         return value
-    body = value["body"]
-    if "```" in body or "~~~" in body:
-        return value
-    paragraphs = re.split(r"\n[ \t]*\n", body)
-    normalized: list[str] = []
-    for paragraph in paragraphs:
-        compact = " ".join(paragraph.split())
-        if len(compact) <= 480:
-            normalized.append(compact)
-            continue
-        pieces = [item.strip() for item in re.split(r"(?<=[。！？.!?；;])\s*", compact) if item.strip()]
-        current = ""
-        for piece in pieces:
-            while len(piece) > 440:
-                if current:
-                    normalized.append(current)
-                    current = ""
-                normalized.append(piece[:440])
-                piece = piece[440:].lstrip()
-            if not piece:
-                continue
-            candidate = f"{current} {piece}".strip()
-            if current and len(candidate) > 440:
-                normalized.append(current)
-                current = piece
-            else:
-                current = candidate
-        if current:
-            normalized.append(current)
-    return {**value, "body": "\n\n".join(normalized)}
-
-
-def coerce_roadmap_payload(value: Any) -> Any:
-    """Normalize project resource lists in the long-course roadmap."""
-    if not isinstance(value, dict):
-        return value
-    result = dict(value)
-    project = result.get("project")
-    if not isinstance(project, dict):
-        return result
-    project = dict(project)
-    for field in ("interfaces", "formats"):
-        rows = project.get(field)
-        if isinstance(rows, dict):
-            rows = [rows]
-        if not isinstance(rows, list):
-            continue
-        normalized = []
-        for row in rows:
-            if isinstance(row, dict):
-                row = dict(row)
-                if field == "formats" and isinstance(row.get("fields"), str):
-                    row["fields"] = [row["fields"]]
-            normalized.append(row)
-        project[field] = normalized
-    environments = project.get("environments")
-    if isinstance(environments, str):
-        environments = [environments]
-    if isinstance(environments, dict):
-        environments = [environments]
-    if not isinstance(environments, list):
-        environments = []
-    normalized_environments = []
-    for index, row in enumerate(environments, 1):
-        if isinstance(row, str):
-            label = row.strip()
-            if not label:
-                continue
-            key = normalize_key(label)
-            lowered = label.casefold()
-            kind = (
-                "web_lab" if any(token in lowered for token in ("web", "网页", "靶场"))
-                else "python_runtime" if "python" in lowered
-                else "node_runtime" if "node" in lowered or "javascript" in lowered
-                else "data_workspace" if any(token in lowered for token in ("data", "数据", "csv"))
-                else "generic"
-            )
-            row = {
-                "id": key,
-                "name": label,
-                "kind": kind,
-                "purpose": f"支持{label}课程实践",
-                "runtime": "python" if kind == "python_runtime" else "",
-            }
-        if isinstance(row, dict):
-            row = _normalize_environment(row)
-            row.setdefault("id", normalize_key(str(row.get("name") or f"environment-{index}")))
-            row.setdefault("name", str(row["id"]))
-            row.setdefault("kind", "generic")
-            row.setdefault("purpose", f"支持{row['name']}课程实践")
-            row.setdefault("runtime", "")
-            normalized_environments.append(row)
-    project["environments"] = normalized_environments
-    project["plugins"] = _normalize_project_plugins(project.get("plugins"))
-    result["project"] = project
-    stages = result.get("stages")
-    if isinstance(stages, list):
-        normalized_stages = []
-        for stage in stages:
-            if not isinstance(stage, dict):
-                normalized_stages.append(stage)
-                continue
-            stage = dict(stage)
-            for field in ("evidence", "covers"):
-                items = stage.get(field)
-                if isinstance(items, str):
-                    if field == "covers":
-                        parts = [part.strip() for part in re.split(r"[,，、\s]+", items) if part.strip()]
-                        items = [int(part) if part.isdecimal() and len(part) <= 3 else part for part in parts]
-                    else:
-                        items = [items]
-                elif type(items) is int and field == "covers":
-                    items = [items]
-                stage[field] = items
-            normalized_stages.append(stage)
-        result["stages"] = normalized_stages
-    return result
+    return {**value, "body": _normalize_body_layout(value["body"])}
 
 
 Key = Annotated[
@@ -905,18 +742,6 @@ class LearningContract(Fact):
         if len(set(self.must_have)) != len(self.must_have):
             raise ValueError("明确要求重复")
         return self
-
-
-class Candidate(Fact):
-    name: Text
-    prerequisites: list[Text]
-    evidence: Text
-    transfer: Text
-    kind: CapabilityType = "concept"
-
-
-class Proposal(Fact):
-    capabilities: list[Candidate] = Field(min_length=1, max_length=40)
 
 
 class Interface(Fact):
@@ -1002,6 +827,12 @@ class Capability(Fact):
     verification: VerificationMode
     interfaces: list[Key] = Field(default_factory=list)
     formats: list[Key] = Field(default_factory=list)
+    # 反推引擎为每一课给出的教学设计。旧课程与旧计划没有这些字段，
+    # 因此默认为空，由逐课生成链路在存在时按设计示范、实操与纠错。
+    demo: str = Field(default="", max_length=1600)
+    practice: str = Field(default="", max_length=1600)
+    recover: str = Field(default="", max_length=1600)
+    why: str = Field(default="", max_length=1600)
 
     @model_validator(mode="after")
     def distinct_links(self) -> Self:
@@ -1122,10 +953,22 @@ class CourseFacts(Fact):
                         checks.extend(self.contract.must_have[i - 1] for i in self.plan.final_checks)
                     checkpoint = {"task": stage.deliverable, "variant": stage.variant,
                                   "evidence": "\n".join(dict.fromkeys(checks))}
+                caps = [cards[c] for c in lesson.teaches]
+                design: dict[str, str] = {}
+                for name in ("demo", "practice", "recover", "why"):
+                    values = list(dict.fromkeys(
+                        getattr(cap, name).strip() for cap in caps if getattr(cap, name).strip()
+                    ))
+                    if values:
+                        design[name] = "；".join(values)[:1600]
+                evidence = list(dict.fromkeys(cap.evidence for cap in caps if cap.evidence))
+                if evidence:
+                    design["evidence"] = "；".join(evidence)[:1600]
                 result.append(dict(id=key, sequence=seq, milestone_id=stage.id, title=lesson.title,
                                    goal=lesson.goal, teaches=lesson.teaches, requires=requires,
                                    environments=lesson.environments, embedded_tools=lesson.embedded_tools,
-                                   prerequisites=prereqs, checkpoint=checkpoint))
+                                   prerequisites=prereqs, checkpoint=checkpoint,
+                                   design=design))
                 owners.update(dict.fromkeys(lesson.teaches, key))
         return result
 
@@ -1312,5 +1155,3 @@ def save(base: Path, facts: CourseFacts) -> None:
             os.unlink(temporary)
         except FileNotFoundError:
             pass
-
-

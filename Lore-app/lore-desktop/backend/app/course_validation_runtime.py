@@ -93,7 +93,7 @@ def _action_from_spec(spec: Any, lesson_id: str) -> list[ValidationAction]:
     sample_code = str(getattr(task, "sample_code", "") or "").strip()
     if not sample_code:
         return []
-    expected = str(getattr(task, "expected", "") or "").strip()
+    expected = _expected_stdout(task)
     # The embedded runner intentionally supports only a small, side-effect-free
     # subset of Python. Full project examples commonly contain imports, file
     # access and a command-line entry point. Those examples must still be
@@ -109,6 +109,36 @@ def _action_from_spec(spec: Any, lesson_id: str) -> list[ValidationAction]:
             timeout_seconds=10,
         )
     ]
+
+
+def _expected_stdout(task: Any) -> str:
+    """Extract the single comparable stdout value for a coding task.
+
+    Coding tasks declare their expected result as one output field whose value
+    is the complete standard output of ``sample_code``. Older payloads may
+    still carry several output fields (for example ``output_text`` and
+    ``exit_code``); prefer a stdout-like field so validation checks what was
+    actually executed instead of comparing against a formatted summary.
+    """
+    outputs = getattr(task, "outputs", None)
+    if isinstance(outputs, list) and outputs:
+        def field(item: Any, key: str) -> Any:
+            if isinstance(item, dict):
+                return item.get(key)
+            return getattr(item, key, None)
+
+        if len(outputs) == 1:
+            value = field(outputs[0], "value")
+            if value is not None:
+                return str(value).strip()
+        for item in outputs:
+            name = str(field(item, "name") or "").strip().casefold()
+            if (name in {"stdout", "output_text", "output", "text", "输出", "标准输出", "结果", "result"}
+                    or "stdout" in name or "输出" in name):
+                value = field(item, "value")
+                if value is not None:
+                    return str(value).strip()
+    return str(getattr(task, "expected", "") or "").strip()
 
 
 def _supports_embedded_python(code: str) -> bool:
@@ -181,7 +211,10 @@ def _run_action(action: ValidationAction, workspace: Path) -> ValidationEvidence
             expected = action.expected.get("stdout")
             if expected is not None and not _match_text(stdout, str(expected)):
                 status = "failed"
-                error = "示例输出与课件预期不一致"
+                error = (
+                    f"示例输出与课件预期不一致（实际：{_clip(stdout, 160)!r}；"
+                    f"期望：{_clip(str(expected), 160)!r}）"
+                )
             else:
                 status = "passed"
             observations = {"language": "python", "checked_output": expected is not None}
@@ -371,4 +404,3 @@ def validate_lesson_spec(base: Path, course: str, lesson_id: str, spec: Any,
     result = run_plan(base, plan)
     cleanup_runs(base)
     return result
-

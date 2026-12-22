@@ -207,16 +207,6 @@ def request_from_course_facts(facts: Any) -> dict[str, Any]:
     return request.model_dump(mode="json")
 
 
-def shadow_design_for_facts(facts: Any) -> dict[str, Any]:
-    """Run LCE beside the legacy compiler without changing its output."""
-    request_payload = request_from_course_facts(facts)
-    plan = design_curriculum(request_payload)
-    return plan | {
-        "shadow_source": "course-compiler.4",
-        "validation": validate_curriculum(plan),
-    }
-
-
 def facts_from_plan(
     payload: dict[str, Any],
     *,
@@ -297,6 +287,10 @@ def facts_from_plan(
             "covers": covers_of.get(cap["id"], []),
             "kind": kind,
             "verification": "hybrid",
+            "demo": str(cap.get("demo") or "").strip()[:1600],
+            "practice": str(cap.get("practice") or "").strip()[:1600],
+            "recover": str(cap.get("recover") or "").strip()[:1600],
+            "why": str(cap.get("why") or "").strip()[:1600],
         })
     if not capability_rows:
         raise ValueError("反推引擎计划没有能力卡")

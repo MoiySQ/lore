@@ -47,7 +47,7 @@
 
 课件链沿用原逐课生成结构，但 scope 与节点来自新的 `CourseFacts`：`activities` → 语义复核 → `explain` / `example` → 复核与至多两轮修复 → `LessonSpec` → `course_validation_runtime.validate_lesson_spec` → `course_compiler.publish`。已验证 24 课、30 课、3 课类型都能在新链生成；无 `course-facts.json` 的历史课程保持只读回退（`curriculum.yaml`）。
 
-`preset/skills/course-compiler/SKILL.md` 增加了 `reverse_assess` / `reverse_outline` 两个角色规范；`Run.call` 用 JSON Schema 约束输出并在 Schema/事实校验失败时做有限修复。`course_model_router.py` 把这两个角色归入深度模型角色。`lce_adapter.py` 保留 `shadow_design_for_facts` 供诊断，并新增 `reverse_assess`/`reverse_outline` 的 coerce 与投影。
+`preset/skills/course-compiler/SKILL.md` 增加了 `reverse_assess` / `reverse_outline` 两个角色规范；`Run.call` 用 JSON Schema 约束输出并在 Schema/事实校验失败时做有限修复。`course_model_router.py` 把这两个角色归入深度模型角色。`lce_adapter.py` 负责 `reverse_assess`/`reverse_outline` 的计划投影；`course_runtime.py` 对两个反推角色做形状归一化。旧的分阶段提案链（`course_stages.py`、`Proposal` 提案路径、`lce_shadow_mode` 实验开关）已移除；`MilestonePlan` 仍作为 `CourseFacts.plan` 的数据模型保留。
 
 ## 4. 兼容与边界
 

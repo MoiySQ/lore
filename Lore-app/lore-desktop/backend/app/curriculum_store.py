@@ -387,13 +387,6 @@ def create_subject(
 
             for spec in facts.plan.project.environments:
                 environment_runtime.provision(pending, resolved, spec)
-            features = load_settings().get("features") or {}
-            if features.get("lce_shadow_mode", False):
-                from .lce_adapter import shadow_design_for_facts
-                (pending / "lce-shadow.json").write_text(
-                    json.dumps(shadow_design_for_facts(facts), ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
             pending.rename(target)
         return subject_summary(resolved)
 

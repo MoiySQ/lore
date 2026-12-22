@@ -251,6 +251,47 @@ def validate_reverse_outline(outline: ReverseOutline, assessment: ReverseAssessm
             raise ReverseError("outline_stage", f"第 {position} 课缺少阶段 stage")
         if lesson.evidence == lesson.demo or lesson.practice == lesson.demo:
             raise ReverseError("outline_practice", f"第 {position} 课的 demo、practice 与 evidence 必须是各自独立的内容")
+    # Lore's curriculum gate requires every milestone after the first to carry
+    # forward at least one capability taught in the immediately preceding one.
+    # Catch a broken stage boundary here so the model can repair the outline
+    # instead of the plan failing later at publication quality checks.
+    previous_stage = ""
+    stage_numbers: list[int] = []
+    for position, lesson in enumerate(outline.lessons, 1):
+        if not stage_numbers or lesson.stage == previous_stage:
+            stage_numbers.append(position)
+        else:
+            if not set(lesson.requires).intersection(stage_numbers):
+                raise ReverseError(
+                    "outline_stage",
+                    f"第 {position} 课是阶段「{lesson.stage}」的第一课，requires 必须包含上一阶段"
+                    f"（第 {stage_numbers[0]}–{stage_numbers[-1]} 课，阶段「{previous_stage}」）中至少一课，"
+                    f"以承接上一阶段教授的能力（例如 {stage_numbers[-1]}）",
+                )
+            stage_numbers = [position]
+        previous_stage = lesson.stage
+    # The engine derives its dependency closure from the final assessment
+    # targets (the lessons owning final checks, i.e. the last lesson). Any
+    # lesson outside that closure would be silently dropped, so every lesson
+    # must lie on a ``requires`` path leading to the last lesson.
+    by_number = {lesson.n: lesson for lesson in outline.lessons}
+    reachable: set[int] = set()
+    pending = [lessons]
+    while pending:
+        number = pending.pop()
+        for required in by_number[number].requires:
+            if required not in reachable:
+                reachable.add(required)
+                pending.append(required)
+    floating = [number for number in range(1, lessons) if number not in reachable]
+    if floating:
+        labels = "、".join(f"第 {number} 课" for number in floating[:8])
+        raise ReverseError(
+            "outline_requires",
+            f"以下课时没有被最后一课（第 {lessons} 课）通过 requires 链依赖，最终验收无法覆盖它们：{labels}；"
+            f"请调整 requires，让后续课时逐步把这些课纳入前置链（例如让第 N 课 requires 包含第 N-1 课，"
+            f"或让后续课直接 requires 这些课），使每课都沿 requires 链通向第 {lessons} 课。",
+        )
 
 
 def compile_reverse(
@@ -322,7 +363,13 @@ def compile_reverse(
     report = lce_adapter.validate_curriculum(plan)
     if not report.get("passed"):
         codes = "、".join(dict.fromkeys(str(item.get("code")) for item in report.get("findings", [])))
-        raise ReverseError("engine_reject", f"反推引擎校验未通过：{codes or '未知问题'}")
+        details = "；".join(dict.fromkeys(
+            str(item.get("detail")) for item in report.get("findings", []) if item.get("detail")
+        ))
+        raise ReverseError(
+            "engine_reject",
+            f"反推引擎校验未通过：{codes or '未知问题'}" + (f"（{details[:600]}）" if details else ""),
+        )
     return {"plan": plan, "request": request, "report": report}
 
 
@@ -430,7 +477,8 @@ async def reverse_plan(
         f"必须恰好返回 {contract.lessons} 课，n 从 1 连续递增；"
         "每课一个可观察的新能力，requires 只填更早课号；"
         "assesses 只填 assessment.checks 的 key，每个 key 全课恰好一次，final 项必须由最后一课绑定；"
-        "同一阶段 stage 名称一致，不同阶段可重复；每课补齐 demo、practice、evidence、recover。",
+        "同一阶段 stage 名称一致，不同阶段可重复；每个新阶段第一课的 requires 必须至少包含上一阶段的一课；"
+        "每课补齐 demo、practice、evidence、recover。",
     )
     compiled = compile_reverse(stage_task, outline, contract, lessons=int(contract.lessons or 0))
     await emit_event(stage="讲解", status="done", lessons=len(outline.lessons), milestones=len({item.stage for item in outline.lessons}))

@@ -340,6 +340,32 @@ export interface SubjectSummary {
   node_done: number;
 }
 
+export interface CourseQualityDimension {
+  id: string;
+  title: string;
+  score: number | null;
+  status: "passed" | "review" | "unassessed";
+  evidence: string[];
+  problems: string[];
+}
+
+export interface CourseQualityReport {
+  version: string;
+  seed: string;
+  sampled_nodes: string[];
+  sample_size: number;
+  checked_lessons: number;
+  term_count: number;
+  dimensions: CourseQualityDimension[];
+  score: number;
+  status: "passed" | "review";
+  hard_problems: string[];
+}
+
+export type CourseQualityResponse =
+  | { available: false; slug: string }
+  | { available: true; slug: string; quality: CourseQualityReport };
+
 export type ProviderKind = "preset" | "custom";
 
 export type ApiFormat = "openai_chat" | "openai_responses" | "anthropic";

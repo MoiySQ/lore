@@ -71,7 +71,15 @@ export type CourseJob = {
   metrics?: {requests: number; prompt_tokens: number; completion_tokens: number; hits: number; shared: number; revisions: number;
     approved: number; schema_failures: number; fact_failures: number; seconds?: number; used?: Record<string, number>;
     missing?: string; contract?: LearningContract; domain?: DomainProfile; proposals?: number; milestones?: number;
-    planning_strategy?: "direct" | "parallel" | "staged";
+    planning_strategy?: "direct" | "parallel" | "staged" | "reverse";
+    /** 独立课程反推引擎的校验评分（0–1）与未通过项数量。 */
+    engine_score?: number | null;
+    engine_findings?: number;
+    /** 因输出被截断/空回复而放宽输出预算的次数。 */
+    output_budget_bumps?: number;
+    /** 最近一次失败尝试的类型与提示，用于定位模型空回复或截断。 */
+    last_failure?: {role: string; kind: "truncated" | "empty" | "schema" | "fact" | string;
+      detail: string; attempt: number; model?: string | null; finish_reason?: string | null};
     research_sources?: number; research_evidence?: number;
     prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number; planning_requests?: number;
     plan_quality?: {checks: {id: string; title: string; status: "passed" | "failed" | "skipped"}[]};
