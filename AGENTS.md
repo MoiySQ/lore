@@ -11,3 +11,9 @@
 - 自动同步只执行轻量的 `git diff --check`，不默认运行完整测试或构建。
 - 自动同步不得修改版本号，不创建标签、GitHub Release、安装包或其他发布产物。
 - 不提交密钥、凭据、依赖目录、缓存、数据目录、构建目录和 release 产物。
+
+## 版本发布
+
+- 用户要求发版、打标签或重新发布安装包时，使用 `lore-release` 技能（`.dsh/skills/lore-release/SKILL.md`，同时安装于用户级技能目录）；脚本 `.dsh/skills/lore-release/scripts/release.py` 提供 `bump` / `check` / `build` / `manifest` / `tag` / `publish` / `ci` / `verify`。
+- 发布前先把版本升级与 `docs/releases/v<版本>.md` 提交并推送 `main`，再推标签；标签 CI 的 Publish 在 Release 已包含 `Lore-Setup.exe` 时保留已有资产，重新打包后需核对摘要并按需 `publish --replace-asset`。
+- 只有 `verify <版本>` 全部 `[OK]`（标签、Release 正文、资产大小与 SHA-256、标签 CI 通过）才算发布完成。

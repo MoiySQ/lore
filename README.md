@@ -92,21 +92,24 @@ Tauri 2 使用系统 WebView2 显示界面。一个仅监听本机回环地址�
 <details>
 <summary>维护者发布流程</summary>
 
-采用语义化版本 `主版本.次版本.补丁版本`。不兼容变更升主版本，兼容的新功能升次版本，修复和兼容性优化升补丁版本。同步更新桌面与前端的 npm 清单和锁文件、Tauri 配置、Cargo 清单和锁文件。完成本地验证并提交后，在仓库根目录执行以下命令。
+采用语义化版本 `主版本.次版本.补丁版本`。不兼容变更升主版本，兼容的新功能升次版本，修复和兼容性优化升补丁版本。全流程已沉淀为 `lore-release` 技能（[技能说明](.dsh/skills/lore-release/SKILL.md)）与脚本 [release.py](.dsh/skills/lore-release/scripts/release.py)：脚本统一维护 7 个版本文件、发布前检查、打包、标签、Release 与 CI 诊断。后续发版优先按技能执行。
 
-每个版本的更新说明写入 `docs/releases/v<版本>.md`（本版为 [v2.1.0 更新说明](docs/releases/v2.1.0.md)）。推送标签后由 CI 发布 Release：存在对应更新说明文件时以其为 Release 正文，否则回退为自动生成说明；若 Release 已手动创建并包含 `Lore-Setup.exe`，CI 会保留已发布安装包，缺少安装包时才上传 CI 构建产物。手动发布时使用 `--notes-file docs/releases/$tag.md` 并上传本地校验过的 `Lore-Setup.exe`。
+每个版本的更新说明写入 `docs/releases/v<版本>.md`（本版为 [v2.1.0 更新说明](docs/releases/v2.1.0.md)）。推送标签后由 CI 发布 Release：存在对应更新说明文件时以其为 Release 正文，否则回退为自动生成说明；若 Release 已手动创建并包含 `Lore-Setup.exe`，CI 会保留已发布安装包，缺少安装包时才上传 CI 构建产物。需要手动发布时，用 `publish <版本>` 上传本地校验过的 `Lore-Setup.exe`（发布说明默认读取 `docs/releases/v<版本>.md`，资产与本地摘要不一致时需显式 `--replace-asset`）。
 
 ```powershell
-$tag = node Lore-app/lore-desktop/desktop/check-version.cjs
-if ($LASTEXITCODE -ne 0) { throw "版本检查失败" }
-git push origin main
-if ($LASTEXITCODE -ne 0) { throw "主分支推送失败" }
-git tag -a $tag -m "Release $tag" main
-if ($LASTEXITCODE -ne 0) { throw "标签创建失败" }
-git push origin $tag
+# 在仓库根目录执行；<版本> 如 2.2.0
+python .dsh/skills/lore-release/scripts/release.py bump <版本> --dry-run   # 确认将改动的 7 个文件
+python .dsh/skills/lore-release/scripts/release.py bump <版本>
+python .dsh/skills/lore-release/scripts/release.py check --e2e --browser edge
+python .dsh/skills/lore-release/scripts/release.py build
+python .dsh/skills/lore-release/scripts/release.py manifest <版本>       # 输出校验表，核对/更新发布说明
+# 把版本文件与 docs/releases/v<版本>.md 提交并推送 main 后：
+python .dsh/skills/lore-release/scripts/release.py tag <版本>
+python .dsh/skills/lore-release/scripts/release.py ci <版本> --wait
+python .dsh/skills/lore-release/scripts/release.py verify <版本>        # 全部 [OK] 才算发布完成
 ```
 
-[桌面检查](https://github.com/MoiySQ/lore/actions/workflows/desktop-ci.yml) 会核对标签、运行回归并检查 Windows 安装和启动。发布后从 Release 下载 `Lore-Setup.exe`，核对摘要、产品版本和安装结果。升级时使用完整安装包或完整免安装目录，避免混用不同版本的资源。
+[桌面检查](https://github.com/MoiySQ/lore/actions/workflows/desktop-ci.yml) 会核对标签、运行回归并检查 Windows 安装和启动。`ci` 在失败时会下载失败 job 日志到 `.runs/release-logs/` 并打印末尾；标签指向已修复提交但同一版本需重跑时用 `tag <版本> --move`（仅限刚创建的本次发布）。发布后从 Release 下载 `Lore-Setup.exe`，核对摘要、产品版本和安装结果。升级时使用完整安装包或完整免安装目录，避免混用不同版本的资源。
 
 </details>
 
