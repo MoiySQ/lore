@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 238" role="img" aria-labelledby="title">
-<title id="title">Lore · 2026-12-21 UTC · 0 Stars · 净变化 +0</title>
+<title id="title">Lore · 2026-12-22 UTC · 0 Stars · 净变化 +0</title>
 <rect width="800" height="238" rx="16" fill="#f6f8fe"/>
 <g font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14" fill="#4a5975">
 <text x="34" y="45" fill="#202c50" font-size="24" font-weight="700">Lore · 0 Stars</text>
-<text x="756" y="44" text-anchor="end">净变化 +0 · 2 次采样 · UTC</text>
+<text x="756" y="44" text-anchor="end">净变化 +0 · 3 次采样 · UTC</text>
 <path d="M62 185H756" stroke="#dbe3f2"/><text x="48" y="190" text-anchor="end">0</text><path d="M62 83H756" stroke="#dbe3f2"/><text x="48" y="88" text-anchor="end">1</text>
-<path d="M62.00 185.00 L756.00 185.00" stroke="#4054bd" stroke-width="3" stroke-linejoin="round" fill="none"/>
-<circle cx="62.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="756.00" cy="185.00" r="4" fill="#4054bd"/>
-<text x="62" y="215">2026-12-20</text><text x="756" y="215" text-anchor="end">2026-12-21</text>
+<path d="M62.00 185.00 L409.00 185.00 L756.00 185.00" stroke="#4054bd" stroke-width="3" stroke-linejoin="round" fill="none"/>
+<circle cx="62.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="409.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="756.00" cy="185.00" r="4" fill="#4054bd"/>
+<text x="62" y="215">2026-12-20</text><text x="756" y="215" text-anchor="end">2026-12-22</text>
 </g>
 </svg>
