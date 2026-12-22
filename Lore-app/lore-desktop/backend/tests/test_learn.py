@@ -27,7 +27,7 @@ def test_learning_intent(tmp_path, monkeypatch, client):
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["summary"]["name"] == "网络原理入门"
-    assert calls == ["contract", "plan"]
+    assert calls == ["contract", "reverse_assess", "reverse_outline"]
     assert len(client.get("/api/courses", params=params).json()) == 1
     nodes = data["curriculum"]["nodes"]
     assert len(nodes) == 3 and nodes[-1]["checkpoint"]["task"]
@@ -50,14 +50,14 @@ def test_plan_requires_valid_order_before_saving(tmp_path, monkeypatch, client, 
     def draft(role, payload):
         data = original(role, payload)
         calls.append(role)
-        if role == "plan" and (not repair or calls.count(role) == 1):
-            data["capabilities"][0]["requires"] = ["request.2"]
+        if role == "reverse_outline" and (not repair or calls.count(role) == 1):
+            data["lessons"][0]["requires"] = [2]
         return data
 
     monkeypatch.setattr(course_fixtures, "fixture", draft)
     params = {"workspace": str(tmp_path)}
     res = client.post("/api/courses/learn", params=params, json={"goal": "用三节学习网络"})
-    assert calls == ["contract", "plan", "plan"]
+    assert calls == ["contract", "reverse_assess", "reverse_outline", "reverse_outline"]
     if not repair:
         assert res.status_code == 502
         assert not client.get("/api/courses", params=params).json()

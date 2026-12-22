@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { E2E_CONFIG_PATH, ensureWorkspaceConfig } from "./constants";
+import { BACKEND_URL, E2E_CONFIG_PATH, ensureWorkspaceConfig } from "./constants";
 
 const E2E_API_KEY = "sk-e2e-fixture";
 const FIXTURE_SETTINGS = () => {
@@ -14,10 +14,13 @@ const FIXTURE_SETTINGS = () => {
     base_url: baseUrl,
     api_key: "",
     api_format: "openai_chat",
-    models: [{ name: model, vision: "auto" }],
+    enabled: id === "deepseek",
+    models: [{ name: model, enabled: true, modalities: null, reasoning: null }],
     created_at: now,
   });
   return {
+    ai_setup_completed: true,
+    preset_models_cleaned: true,
     providers: [
       {
         ...preset("deepseek", "DeepSeek", "https://api.deepseek.com", "deepseek-chat"),
@@ -123,6 +126,11 @@ function prepareWorkspace(repoRoot: string): void {
   }
 }
 
-export default function globalSetup(): void {
+export default async function globalSetup(): Promise<void> {
   prepareWorkspace(path.resolve(__dirname, "../../../.."));
+  const response = await fetch(`${BACKEND_URL}/api/settings`);
+  const settings = await response.json();
+  if (!response.ok || settings.active?.provider_id !== "deepseek" || settings.active?.model !== "deepseek-chat") {
+    throw new Error("隔离测试环境未加载预设模型，请核对测试配置与后端设置格式。");
+  }
 }

@@ -14,6 +14,7 @@ class CaseResult:
     first: ValidationReport
     repaired: ValidationReport
     expected_feasible: bool | None = None
+    error: str = ""
 
     @property
     def passed(self) -> bool:
@@ -21,9 +22,16 @@ class CaseResult:
 
     @property
     def correct(self) -> bool:
+        if self.error:
+            return False
         if self.expected_feasible is None:
             return self.repaired.passed
         return self.repaired.passed is self.expected_feasible
+
+
+def failed_case(case_id, repeat, expected_feasible, error):
+    report = ValidationReport()
+    return CaseResult(case_id, repeat, report, report, expected_feasible, error)
 
 
 def run_case(
@@ -58,7 +66,7 @@ def aggregate(results: Iterable[CaseResult]) -> dict:
     scores = [row.repaired.score * 100 for row in feasible_rows if row.repaired.coverage == 1]
     feasible_first = sum(row.first.passed for row in feasible_rows)
     feasible_repaired = sum(row.repaired.passed for row in feasible_rows)
-    infeasible_correct = sum(not row.repaired.passed for row in infeasible_rows)
+    infeasible_correct = sum(row.correct for row in infeasible_rows)
     return {
         "cases": len(rows),
         "first_pass": first_pass,
@@ -84,6 +92,9 @@ def aggregate(results: Iterable[CaseResult]) -> dict:
                 "repaired_passed": row.repaired.passed,
                 "expected_feasible": row.expected_feasible,
                 "correct": row.correct,
+                "error": row.error,
+                "first_report": row.first.model_dump(mode="json"),
+                "repaired_report": row.repaired.model_dump(mode="json"),
                 "first_findings": [f.model_dump() for f in row.first.findings],
                 "repaired_findings": [f.model_dump() for f in row.repaired.findings],
             }

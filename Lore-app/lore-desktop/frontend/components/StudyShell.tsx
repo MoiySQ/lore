@@ -53,7 +53,7 @@ export function StudyShell({target, nodes, total, section, anchor, resume, onPro
   const directoryButton = useRef<HTMLButtonElement>(null);
   const practice = section === "practice";
   // Keep inline answers and scroll position, but never start a reading session on a direct practice link.
-  const [readerId, setReaderId] = useState(practice ? null : target.id);
+  const [readerId] = useState(practice ? null : target.id);
   const focus = focusRequested && !practice;
   const readingHref = readingURL(target, resume, anchor === "独立验收" ? anchor : undefined);
   const completed = nodes.filter(node => node.status === "已学完").length;

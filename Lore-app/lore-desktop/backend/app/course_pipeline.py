@@ -7,13 +7,11 @@ import re
 
 from fastapi import HTTPException
 
-from . import course_research, curriculum_store as cs, llm, plugins, course_validation_runtime
+from . import course_research, curriculum_store as cs, llm, course_validation_runtime
 from . import course_compiler as cc
 from .course_facts import (
     CourseFacts,
     LearningContract,
-    MilestonePlan,
-    Proposal,
     digest,
     domain_profile,
     load,
@@ -34,6 +32,8 @@ async def parallel(*requests):
 async def plan(intent, slug, provider, update, check):
     from .course_gates import plan_quality, run_curriculum_gate
     from .course_planning import PlanningStrategy
+    from . import course_reverse
+
     run = current.get() or Run(check=check)
     device = system_information()
     research = await course_research.find(intent.goal, enabled=intent.web_search)
@@ -49,57 +49,25 @@ async def plan(intent, slug, provider, update, check):
         contract.level = intent.level
     strategy = PlanningStrategy.select(intent, contract)
     contract.route = strategy.depth
+    count = strategy.lesson_count(len(contract.must_have))
+    contract = contract.model_copy(update={"lessons": count})
     domain = domain_profile(f"{intent.goal} {contract.subject} {contract.deliverable}")
     research_hash = research.evidence_hash()
     run.report(contract=contract.model_dump(), domain=domain.model_dump(),
-               research_sources=len(research.sources), research_evidence=len(research.evidence_chunks))
-    roles = strategy.roles
-    run.report(planning_strategy="staged" if (strategy.count or 0) > 12 else "parallel" if roles else "direct")
-    if roles:
-        update("并行分析作品、学科前置和教学跨度")
-    candidate_limit = min(strategy.candidate_limit, 10)
-    data = dict(contract=contract, domain=domain, research=research.model_context(),
-                candidate_limit=candidate_limit,
-                proposal_rule=f"最多提出 {candidate_limit} 项本角色不可缺少的能力，名称和证据简洁，避免同义重复。")
-
-    def validate_proposal(proposal):
-        if len(proposal.capabilities) > candidate_limit:
-            raise ValueError(f"能力候选不得超过 {candidate_limit} 项")
-
-    proposals = await parallel(*(run.call(provider, role, data, Proposal, validate_proposal) for role in roles))
-    candidates = {}
-    for proposal in proposals:
-        for card in proposal.capabilities:
-            candidates.setdefault(card.name.casefold().replace(" ", ""), card)
-    count = strategy.lesson_count(max(len(candidates), len(contract.must_have)))
-    contract = contract.model_copy(update={"lessons": count})
-    run.report(contract=contract.model_dump(), proposals=sum(len(p.capabilities) for p in proposals))
-    update(f"合并能力依赖与交付标准 · {count} 课")
-
-    def validate(plan):
-        CourseFacts(contract=contract, plan=plan, domain=domain, research_hash=research_hash)
-
-    if count > 12:
-        from .course_stages import plan_stages
-        run.report(planning_strategy="staged")
-        model_plan = await plan_stages(run, provider, contract, domain, candidates.values(), update,
-                                       research=data["research"])
-    else:
-        try:
-            model_plan = await _single_plan(run, provider, contract, domain, candidates, data, roles, validate)
-        except ProposalRejected:
-            # A short course has one compact plan contract. If that contract
-            # still fails its bounded repair attempt, surface the failure
-            # instead of launching the much more expensive staged planner.
-            # Staged recovery is reserved for long-course planning where the
-            # roadmap can materially reduce scope and repair cost.
-            if count <= 12:
-                raise
-            from .course_stages import plan_stages
-            run.report(planning_strategy="staged_recovery")
-            model_plan = await plan_stages(run, provider, contract, domain, candidates.values(), update,
-                                           research=data["research"])
-    facts = CourseFacts(contract=contract, plan=model_plan, domain=domain, research_hash=research_hash)
+               research_sources=len(research.sources), research_evidence=len(research.evidence_chunks),
+               planning_strategy="reverse", lessons=count)
+    update(f"反推验收证据与 {count} 课能力路线")
+    # Reverse design: the model first states the final performance task and
+    # its observable checks, then derives exactly `count` lessons.  The
+    # standalone LCE engine validates assessment binding, prerequisites,
+    # ordering, capacity and simulation before any Lore facts are written.
+    facts, compiled = await course_reverse.plan_with_engine(
+        run, provider, contract, domain,
+        research_hash=research_hash, research_context=research.model_context(), update=update,
+    )
+    run.report(planning_strategy="reverse", milestones=len(facts.plan.milestones),
+               engine_findings=len(compiled["report"].get("findings", [])),
+               engine_score=compiled["report"].get("score"))
     quality = plan_quality(facts)
     run.report(plan_quality=quality)
     if quality["problems"]:
@@ -111,45 +79,8 @@ async def plan(intent, slug, provider, update, check):
                                 research=research, facts=facts)
     if summary is None:
         raise HTTPException(409, "课程目录已存在")
-    run.report(planning_requests=run.stats["requests"], milestones=len(model_plan.milestones))
+    run.report(planning_requests=run.stats["requests"], milestones=len(facts.plan.milestones))
     return {"summary": summary, "curriculum": facts.curriculum(enriched=True)}
-
-
-async def _single_plan(run, provider, contract, domain, candidates, data, roles, validate):
-    count = contract.lessons
-    slots = {}
-    if count <= 5:
-        slots = dict(short_course=("把候选合并为每课一项综合能力，每项可覆盖多个需求。依次使用下面的能力 ID，"
-                                   "requires 从 allowed_requires 中选择实际需要的子集。每个课位只能有一课。"),
-                     slots=[dict(lesson=i, teaches=[f"cap.{i}"], allowed_requires=[f"cap.{j}" for j in range(1, i)])
-                            for i in range(1, count + 1)])
-    inputs = (dict(candidates=list(candidates.values())) if roles else dict(
-        research=data["research"],
-        analysis="从最终交付倒推能力，结合起点补足前置技能、易错边界和迁移练习，直接制定短课计划。"))
-    return await run.call(provider, "plan", dict(contract=contract, domain=domain, **inputs,
-                                 **slots,
-                                 planning_rule=(f"所有里程碑合计必须恰好 {count} 课。先确定课序，再分配能力，每课可教授多项相互独立的能力。"
-                                                "每个 milestone 的 lessons 都是必填的对象数组，不能省略、不能返回空数组，"
-                                                "不能把课时数量写成整数或字符串；"
-                                                f"最终 lessons 数量必须恰好为 {count}。每个 lesson 必须包含 title、goal、teaches，"
-                                                "teaches 只能引用 capabilities 中真实存在的 ID，每项能力只能在一个 lesson 中教授。"
-                                                "每项能力恰好教授一次。requires 只能引用严格更早课时教授的能力，禁止同课依赖。"
-                                                "若依赖链过长，合并紧密相关的能力并保留需求覆盖和验收。"
-                                                "仅当课程确实需要可运行的练习环境时，在 project.environments 声明环境，并在对应课时 environments 引用。"
-                                                "可运行环境为 web_lab、python_runtime、node_runtime、data_workspace。"
-                                                "web_lab 选择 web_request、web_access_control、web_forms 模板，分别用于请求、权限和表单实验。"
-                                                "环境使用 environment-orchestrator 和 project-scaffolder。禁止指定真实 URL、绝对路径或命令。"
-                                                + plugins.planning_rule()
-                                                + "除非用户明确要求，短课程使用一个综合里程碑，长课程按独立作品阶段安排里程碑。"),
-                                 requirements={str(i): v for i, v in enumerate(contract.must_have, 1)}),
-                                 MilestonePlan, validate, max_repair_attempts=1,
-                                 repair_rule=(f"合计恰好 {count} 课，可调换课序、合并相关能力或拆分课时。"
-                                              f"补齐每个 milestone 的 lessons 数组，所有 milestone 合计必须恰好 {count} 个 lesson，"
-                                              "lessons 必须是对象数组，不能用整数、字符串或课时数量代替，"
-                                              "不得返回空 lessons，也不得用泛化标题代替真实课时。"
-                                              "逐项检查 requires 的授课序号严格小于当前课序号，禁止同课依赖和环。"
-                                              "保留项目接口和格式，covers 和 final_checks 均完整覆盖所有需求。"),
-                                 stop_on_duplicate_failure=True)
 
 
 def previous_signal(slug, index, rows):

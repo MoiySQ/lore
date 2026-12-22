@@ -17,6 +17,26 @@ from urllib.request import Request as UrlRequest, urlopen
 
 
 MODEL = "deepseek-v4.1-flash-1214"
+QWEN = "qwen3.8-flash"
+# Beijing list prices in CNY per million tokens, at a conservative 5 CNY/USD.
+RATES = {MODEL: (.40, 1.60), QWEN: (.16, .54)}
+LEDGER = Path(__file__).resolve().parents[1] / ".runs/cost-ledger-real.json"
+
+
+def paid_json(provider, prompt, ledger, label, limit):
+    model = provider["model"]
+    rate_in, rate_out = RATES[model]
+    ceiling = ((len(prompt.encode()) + 512) * rate_in + limit * rate_out) / 1e6
+    ticket = ledger.reserve(ceiling, f"{model}:{label}")
+    # Any unconfirmed response keeps its full reservation, including timeouts.
+    result, meta = generate_json(provider, prompt, max_output_tokens=limit, timeout=300)
+    if meta.get("model") != model:
+        raise RuntimeError(f"unexpected response model {meta.get('model')!r}")
+    if min(meta["prompt_tokens"], meta["completion_tokens"]) <= 0:
+        raise RuntimeError("missing usage")
+    charge = (meta["prompt_tokens"] * rate_in + meta["completion_tokens"] * rate_out) / 1e6
+    ledger.settle(ticket, charge)
+    return result, dict(meta, reservation_id=ticket, estimated_usd=charge)
 
 
 def load_provider(settings_path: Path, model: str = MODEL) -> dict:
@@ -30,7 +50,12 @@ def load_provider(settings_path: Path, model: str = MODEL) -> dict:
     provider = next((item for item in providers if item.get("id") == provider_id), None)
     if provider is None:
         raise RuntimeError(f"active provider not found: {provider_id!r}")
-    if model not in {str(item.get("name")) for item in provider.get("models", [])}:
+    host = urlsplit(provider.get("base_url", "")).hostname or ""
+    if not provider.get("enabled") or model not in RATES:
+        raise RuntimeError("disabled provider or unpriced model")
+    if not (host.endswith(".cn-beijing.maas.aliyuncs.com") and provider["base_url"].startswith("https://")):
+        raise RuntimeError("no verified evaluation price for this endpoint")
+    if model != QWEN and model not in {str(item.get("name")) for item in provider.get("models", [])}:
         raise RuntimeError(f"model {model!r} is not declared by the selected provider")
     result = dict(provider)
     result["model"] = model
@@ -77,7 +102,7 @@ def generate_json(
     # This evaluator needs a machine-readable design object, so request the
     # final answer directly while keeping the model fixed.
     host = (urlsplit(base_url).hostname or "").lower()
-    if host.endswith(".maas.aliyuncs.com") and "deepseek-v4.1-flash" in str(provider["model"]).lower():
+    if host.endswith(".maas.aliyuncs.com") and provider["model"] in RATES:
         body["enable_thinking"] = False
     request = UrlRequest(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                          headers={"Authorization": f"Bearer {provider['api_key']}",
@@ -86,7 +111,11 @@ def generate_json(
     try:
         with urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (HTTPError, URLError, TimeoutError) as error:
+    except HTTPError as error:
+        if b"product is not activated" in error.read().lower():
+            raise RuntimeError(f"{provider['model']} product is not activated") from error
+        raise RuntimeError(f"model request failed: HTTP {error.code}") from error
+    except (URLError, TimeoutError) as error:
         raise RuntimeError(f"model request failed: {error}") from error
     elapsed_ms = round((time.perf_counter() - started) * 1000)
     try:
@@ -125,7 +154,7 @@ def generate_json(
     if not isinstance(result, dict):
         raise RuntimeError("model response JSON must be an object")
     usage = payload.get("usage") or {}
-    meta = {"model": provider["model"], "elapsed_ms": elapsed_ms,
+    meta = {"model": payload.get("model"), "elapsed_ms": elapsed_ms,
             "prompt_tokens": int(usage.get("prompt_tokens") or 0),
             "completion_tokens": int(usage.get("completion_tokens") or 0)}
     return result, meta

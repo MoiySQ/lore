@@ -9,8 +9,8 @@
 | 阶段 | 产物和约束 | 主要入口 |
 | --- | --- | --- |
 | 理解目标 | `LearningContract` 记录已知能力、环境、成果、限制、必学项与验收要求。用户给出的课数和时间限制参与范围计算。 | [规划策略](backend/app/course_planning.py)、[资料检索](backend/app/course_research.py) |
-| 规划课程 | `CourseFacts` 把学习契约、领域策略、资料摘要哈希和 `MilestonePlan` 放在一起。里程碑含阶段成果与课时，课时引用能力，能力记录先修关系与需求编号。 | [课程事实](backend/app/course_facts.py)、[分阶段规划](backend/app/course_stages.py) |
-| 校验大纲 | 检查能力依赖、需求覆盖和课程图。通过后保存 `course-facts.json`，从同一份事实生成大纲、图谱与单课上下文。 | [质量检查](backend/app/course_gates.py)、[课程存储](backend/app/curriculum_store.py) |
+| 反推大纲 | `reverse_assess` 从交付成果反推验收检查项，`reverse_outline` 按验收证据反推每课能力、标题、示范、练习、证据与恢复安排。确定性引擎绑定检查项与课时，计算能力闭包、先修关系、顺序、时间预算、资源与环境约束，并模拟学习路径；不满足约束的提案先按规则返修。 | [反推编排](backend/app/course_reverse.py)、[引擎适配](backend/app/lce_adapter.py)、[反向审计](../curriculum-engine/src/lore_curriculum/reverse.py) |
+| 投影与校验 | 引擎计划经校验后投影为 `CourseFacts`：里程碑含阶段成果与课时，课时引用能力，能力记录先修关系与需求编号。再检查能力依赖、需求覆盖和课程图；通过后保存 `course-facts.json`，从同一份事实生成大纲、图谱与单课上下文。 | [课程事实](backend/app/course_facts.py)、[质量检查](backend/app/course_gates.py)、[课程存储](backend/app/curriculum_store.py) |
 | 设计课时 | `activities` 先产出快速自测、独立实操和进阶挑战。里程碑末课另有独立验收。`explain` 和 `example` 各生成一个 `Section`，并核对引用的能力。 | [生成编排](backend/app/course_pipeline.py)、[角色数据结构](backend/app/course_compiler.py) |
 | 复核与返修 | `review` 把问题定位到具体对象、字段和证据。先修题目，再修受影响的讲解或示例。修改题目后重新核对两段课文。最多两轮内容返修，仍有阻断项则失败。 | [生成编排](backend/app/course_pipeline.py) |
 | 编译与发布 | `LessonSpec` 生成课件、实操材料、参考解答与规格文件。临时目录通过校验后逐个替换文件，最后写入 `manifests/<课时 ID>.json`。文件操作出错时尝试回滚。 | [编译器](backend/app/course_compiler.py)、[发布校验](backend/app/course_validation.py) |
@@ -18,7 +18,11 @@
 
 ## 哪些工作可以并行或复用
 
-已确定为 5 课以内的短课可直接规划。其他课程先并行分析作品、学科前置和教学跨度。最终超过 12 课时，先规划阶段成果，再逐阶段细化课时，并携带已规划的能力与课序。单门课程的规划范围为 1 至 120 课。
+规划阶段固定为两次结构化模型调用：`reverse_assess` 先给出验收任务、证据、失败条件与检查项；`reverse_outline` 再按学习契约、验收证据和可选资料摘要反推课时。课数与范围仍由[规划策略](backend/app/course_planning.py)决定，单门课程范围为 1 至 120 课。模型输出由 [Run 运行时](backend/app/course_runtime.py) 做 Schema 归一化与有限返修，随后由独立引擎完成确定性校验和投影；失败会返回 422 并给出原因，不会写入半成品。
+
+引擎位于 `Lore-app/curriculum-engine`，不导入桌面工程：`reverse.py` 检查从验收要求反推能力时的证据覆盖、替代条件与候选剪枝；`engine.py` 负责 `design / validate / simulate / repair / explain`；`binding.py` 把验收检查项绑定到唯一课时的证据所有者并要求最终检查落在最后一课；`workspace.py` 核对可执行材料、多输入变体与示范输出的字面一致性；`graph.py` 与 `evaluation.py` 处理依赖图、先后关系与分维度评分。适配层 `lce_adapter.py` 把 `CourseFacts` 反译成引擎请求，并把通过的引擎计划投影回 `CourseFacts`。课件生成、复核、编译与发布仍沿用原有链路与同一套发布校验。
+
+兼容历史数据：没有 `course-facts.json` 的旧课程以 `curriculum.yaml` 只读回退展示；新课程一旦写入事实文件，仍必须通过事实模型与清单校验。
 
 课件按课序生成，前面的材料需要先通过核验。同一课内，原理与示例可以并行写作。正常情况下每课经过出题、讲解、示例和联合复核四次角色调用。缓存命中、重试、拆分复核与返修都会改变实际请求数。联合复核的证据无效或遇到特定网关错误时，系统会分开检查题目和课文，保留阻断项。
 

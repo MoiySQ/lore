@@ -72,8 +72,12 @@ def scenario_fixture(role: str, data: dict) -> dict | None:
         return None
     contract = data.get("contract")
     scope = data.get("scope")
-    domain = next((key for key, s in SCENARIOS.items() if contract and contract.subject == s["subject"]
-                   or scope and scope["lesson"]["teaches"][0].startswith(f"fixture.{key}.")), None)
+    contract_subject = contract.get("subject") if isinstance(contract, dict) else getattr(contract, "subject", None)
+    lesson_title = scope["lesson"].get("title") if scope else None
+    domain = next((key for key, s in SCENARIOS.items()
+                   if contract and contract_subject == s["subject"]
+                   or scope and scope["lesson"]["teaches"][0].startswith(f"fixture.{key}.")
+                   or scope and lesson_title in [lesson[0] for lesson in s["lessons"]]), None)
     if domain is None:
         return None
     scenario = SCENARIOS[domain]
@@ -82,6 +86,31 @@ def scenario_fixture(role: str, data: dict) -> dict | None:
             dict(name=title, prerequisites=[scenario["lessons"][i-1][0]] if i else [],
                  evidence=goal, transfer="使用另一组输入", kind="procedure")
             for i, (title, goal, _, _) in enumerate(scenario["lessons"])]}
+    if role == "reverse_assess":
+        return dict(task=scenario["deliverable"], evidence="提交最终结果并说明核对步骤",
+                    failure="结果错误、缺少核对步骤或无法解释依据",
+                    checks=[dict(key="check.rule", action="说明本课的核心规则并指出常见错误",
+                                 evidence="解释准确，能指出一个常见错误", final=False),
+                            dict(key="check.process", action="按规则逐步完成一次迁移练习",
+                                 evidence="步骤完整，每一步结果可核对", final=False),
+                            dict(key="check.final", action=scenario["deliverable"],
+                                 evidence="结果与核对说明和评分要点一致", final=True)])
+    if role == "reverse_outline":
+        titles = [lesson[0] for lesson in scenario["lessons"]]
+        count = len(titles)
+        lessons = []
+        for i in range(1, count + 1):
+            title = titles[i - 1] if i <= len(titles) else f"综合应用 {i}"
+            assessed = (["check.rule", "check.process", "check.final"] if count == 1 else
+                        ["check.rule", "check.process"] if i == 1 else
+                        ["check.final"] if i == count else [])
+            lessons.append(dict(n=i, title=title, requires=[max(1, i - 1)] if i > 1 else [],
+                                stage="阶段1", demo=f"演示第 {i} 课的{title}",
+                                practice=f"独立完成{title}的迁移练习",
+                                evidence=f"提交{title}的结果并说明依据",
+                                recover=f"回看{title}的规则并重新核对输入",
+                                assesses=assessed))
+        return dict(lessons=lessons)
     if role == "plan":
         ids = [f"fixture.{domain}.{i}" for i in range(1, 3)]
         cards = [dict(id=ids[i], name=title, requires=ids[:i], evidence=goal, transfer="更换输入材料",
@@ -126,6 +155,33 @@ def fixture(role: str, data: dict) -> dict:
                     deliverable="完成请求诊断记录", must_have=["定位网络请求"], acceptance=["解释诊断证据"])
     if role in ("project", "discipline", "teaching"):
         return {"capabilities": [dict(name="定位请求", prerequisites=[], evidence="指出请求方法", transfer="更换页面")]}
+    if role == "reverse_assess":
+        return dict(task="分析陌生请求列表并完成请求诊断记录",
+                    evidence="提交请求记录统计结果与诊断说明",
+                    failure="统计错误、混淆请求方法或缺少诊断依据",
+                    checks=[dict(key="check.method", action="指出每条记录使用的请求方法",
+                                 evidence="能根据方法列辨认 GET 与 POST", final=False),
+                            dict(key="check.count", action="按请求方法筛选并统计数量",
+                                 evidence="筛选结果与原始记录逐条核对一致", final=False),
+                            dict(key="check.diagnose", action="完成请求诊断记录",
+                                 evidence="正确判断请求方法并统计请求数量", final=True)])
+    if role == "reverse_outline":
+        contract = data["contract"]
+        count = contract.get("lessons") if isinstance(contract, dict) else contract.lessons
+        lessons = []
+        for i in range(1, count + 1):
+            title = f"辨认请求记录 {i}"
+            stage = f"阶段{i}" if count <= 2 else f"阶段{(i - 1) // 5 + 1}"
+            assessed = (["check.method", "check.count", "check.diagnose"] if count == 1 else
+                        ["check.method", "check.count"] if i == 1 else
+                        ["check.diagnose"] if i == count else [])
+            lessons.append(dict(n=i, title=title, requires=[max(1, i - 1)] if i > 1 else [],
+                                stage=stage, demo=f"第 {i} 课：在浏览器网络面板中找到并核对{title}",
+                                practice=f"第 {i} 课：根据方法列筛选并统计{title}的请求数量",
+                                evidence="指出请求方法并给出准确的请求数量",
+                                recover="回看请求方法的含义并重新核对列表",
+                                assesses=assessed))
+        return dict(lessons=lessons)
     if role == "roadmap":
         return dict(project=dict(files=[], interfaces=[], formats=[]), final_checks=[1],
                     stages=[dict(deliverable=f"完成第 {i} 份诊断", evidence=["指出请求方法", "给出统计依据"],

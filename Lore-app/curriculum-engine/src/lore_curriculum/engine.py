@@ -4,8 +4,9 @@ from copy import deepcopy
 from graphlib import CycleError
 
 from .graph import Conflict, closure, reduce_edges, schedule
+from .reverse import audit_candidate
 from .schemas import (
-    Artifact, Capability, CurriculumPlan, Finding, LessonPlan, Request, TeachingState, ValidationReport,
+    Artifact, CurriculumPlan, Dependency, Finding, LessonPlan, Request, TeachingState, ValidationReport,
 )
 
 
@@ -19,45 +20,22 @@ def _finding(code, detail, node=""):
 
 def _terms(request, lesson_ids):
     by_id = {term.id: term for term in request.terms}
+    positions = {key: i for i, key in enumerate(lesson_ids)}
+    seen = set()
     out = []
     for key in lesson_ids:
         node = next(c for c in request.capabilities if c.id == key)
         for term_id in node.terminology:
+            if term_id in seen:
+                continue
+            seen.add(term_id)
             if term_id not in by_id:
                 out.append(_finding("term", f"首次使用术语 {term_id} 前没有解释", key))
+            elif positions.get(by_id[term_id].at, len(lesson_ids)) > positions[key]:
+                out.append(_finding("term", f"术语 {term_id} 在首次使用后才安排解释", key))
             elif not by_id[term_id].meaning.strip() or not by_id[term_id].purpose.strip():
                 out.append(_finding("term", f"术语 {term_id} 缺少面向初学者的解释或用途", key))
     return out
-
-
-def _artifact_sources(plan: CurriculumPlan, before: int) -> set[str]:
-    sources: set[str] = set()
-    for lesson in plan.lessons[:before]:
-        for capability in plan.request.capabilities:
-            if capability.id in lesson.teaches:
-                sources.update(capability.creates)
-    return sources
-
-
-def _rebuild_states(plan: CurriculumPlan) -> None:
-    explained = set(plan.learner.mastered())
-    artifacts: set[str] = set()
-    states: list[TeachingState] = []
-    for lesson in plan.lessons:
-        node = next(c for c in plan.request.capabilities if c.id == lesson.id)
-        produced = [Artifact(id=item, source=node.id) for item in node.creates]
-        artifacts.update(item.id for item in produced)
-        states.append(TeachingState(
-            lesson=lesson.id,
-            explained=[lesson.id],
-            assisted=[lesson.id],
-            independent=sorted(explained | {lesson.id}),
-            terms=list(node.terminology),
-            artifacts=produced,
-            environments=[node.environment] if node.environment else [],
-        ))
-        explained.add(node.id)
-    plan.states = states
 
 
 def design(value) -> CurriculumPlan:
@@ -71,22 +49,30 @@ def design(value) -> CurriculumPlan:
         issues = []
     nodes = {c.id: c for c in request.capabilities}
     graph = {key: [p for p in reqs if p in dependencies] for key, reqs in dependencies.items()}
+    issues.extend(audit_candidate(request, graph))
     for target in request.assessment.targets:
-        graph.setdefault(target, [])
+        if target in nodes:
+            graph.setdefault(target, [])
     try:
         lesson_ids, critical = schedule(graph, nodes)
     except (CycleError, KeyError):
         lesson_ids, critical = list(graph), []
         issues.append(_finding("cycle", "能力依赖图无法拓扑排序"))
     lesson_ids = [key for key in lesson_ids if key not in request.learner.mastered()]
+    if request.sequence:
+        positions = {key: i for i, key in enumerate(request.sequence)}
+        if (len(positions) != len(request.sequence) or set(positions) != set(lesson_ids) or
+                any(positions[p] >= positions[k] for k in lesson_ids for p in graph[k] if p in positions)):
+            issues.append(_finding("prerequisite", "指定教学顺序与必要前置或目标范围冲突"))
+        else:
+            lesson_ids = list(request.sequence)
     lessons = []
-    states = []
     explained = set(request.learner.mastered())
     artifacts = set()
-    blocked = set()
     for key in lesson_ids:
         node = nodes[key]
-        node_blocked = bool(set(graph[key]) & blocked)
+        if node.minutes > request.session_minutes:
+            issues.append(_finding("capacity", f"{key} 需要 {node.minutes} 分钟，单课限制为 {request.session_minutes} 分钟", key))
         missing = [p for p in graph[key] if p not in explained]
         unavailable = set(request.learner.unavailable)
         missing_resources = sorted(set(node.needs) & unavailable)
@@ -96,7 +82,6 @@ def design(value) -> CurriculumPlan:
                 f"课程 {key} 需要不可用资源：{', '.join(missing_resources)}",
                 key,
             ))
-            node_blocked = True
         if node.environment and not any(e.id == node.environment for e in request.environments):
             issues.append(_finding("environment", f"课程使用未声明的环境 {node.environment}", key))
         elif node.environment:
@@ -111,21 +96,17 @@ def design(value) -> CurriculumPlan:
         for artifact in node.uses:
             if artifact not in artifacts:
                 issues.append(_finding("artifact", f"使用尚未产生的学习产物 {artifact}", key))
-                node_blocked = True
-        lesson = LessonPlan(id=key, teaches=[key], diagnostic=missing, review=list(explained & set(graph[key])),
-                            checkpoint=node.evidence, minutes=node.minutes)
+        lesson = LessonPlan(
+            id=key, teaches=[key], diagnostic=missing, review=sorted(explained & set(graph[key])),
+            checkpoint=node.evidence, minutes=node.minutes, uses=list(node.uses),
+            creates=list(node.creates), terms=list(node.terminology),
+            environment=node.environment, expected=node.evidence, recovery=node.recover,
+        )
         if request.learner.skills.get(key, "unknown") in {"unknown", "reported"}:
             lesson.diagnostic.append(key)
         lessons.append(lesson)
         artifacts.update(node.creates)
-        states.append(TeachingState(lesson=key, explained=[key], assisted=[key],
-                                    independent=sorted(explained | {key}) if not node_blocked else [],
-                                    terms=list(node.terminology),
-                                    artifacts=[Artifact(id=a, source=key) for a in node.creates],
-                                    environments=[node.environment] if node.environment else []))
         explained.add(key)
-        if node_blocked:
-            blocked.add(key)
     issues.extend(_terms(request, lesson_ids))
     minimum = len(lessons)
     feasible = not issues and (request.lessons is None or request.lessons >= minimum)
@@ -135,21 +116,38 @@ def design(value) -> CurriculumPlan:
     if request.minutes is not None and sum(lesson.minutes for lesson in lessons) > request.minutes:
         issues.append(_finding("capacity", f"至少需要 {sum(lesson.minutes for lesson in lessons)} 分钟，当前限制为 {request.minutes} 分钟"))
         feasible = False
+    relations = [Dependency(source=p, target=k, kind="required") for k, ps in graph.items() for p in ps]
+    relations.extend(Dependency(source=k, target=nodes[k].milestone, kind="coverage")
+                     for k in lesson_ids if nodes[k].milestone.strip())
     plan = CurriculumPlan(request=request, learner=request.learner, lessons=lessons, dependencies=dependencies,
-                          graph=reduce_edges(graph), relations=[], critical_path=critical,
-                          minimum_lessons=minimum, issues=issues, states=states, feasible=feasible)
+                          graph=reduce_edges(graph), relations=relations, critical_path=critical,
+                          minimum_lessons=minimum, issues=issues, feasible=feasible)
+    plan.states = simulate(plan).states
     return plan
 
 
 def validate(plan) -> ValidationReport:
     plan = plan if isinstance(plan, CurriculumPlan) else CurriculumPlan.model_validate(plan)
     findings = list(plan.issues)
-    if not plan.lessons and plan.request.assessment.targets:
+    try:
+        expected = closure(plan.request)
+    except Conflict as error:
+        expected = plan.dependencies
+        if error.issue not in findings:
+            findings.append(error.issue)
+    else:
+        if expected != plan.dependencies or reduce_edges(expected) != plan.graph:
+            findings.append(_finding("prerequisite", "保存的依赖图与原始目标反推结果不一致"))
+    for finding in audit_candidate(plan.request, expected):
+        if finding not in findings:
+            findings.append(finding)
+    if not plan.lessons and set(plan.request.assessment.targets) - plan.learner.mastered():
         findings.append(_finding("goal", "验收目标没有对应课程"))
     taught = {key for lesson in plan.lessons for key in lesson.teaches}
     targets = set(plan.request.assessment.targets)
     if not targets.issubset(taught | plan.learner.mastered()):
         findings.append(_finding("goal", f"验收目标未覆盖 {sorted(targets - taught)}"))
+    seen_activities = set()
     for i, lesson in enumerate(plan.lessons):
         for prereq in plan.graph.get(lesson.id, []):
             if prereq not in {k for prior in plan.lessons[:i] for k in prior.teaches} | plan.learner.mastered():
@@ -161,37 +159,22 @@ def validate(plan) -> ValidationReport:
         for artifact in node.uses:
             if artifact not in produced:
                 findings.append(_finding("artifact", f"{lesson.id} 使用尚未产生的学习产物 {artifact}", lesson.id))
-        if i and lesson.checkpoint == plan.lessons[i - 1].checkpoint:
-            findings.append(_finding("duplicate", f"{lesson.id} 与上一课没有可观察的新增成果", lesson.id))
-    seen_terms = set()
-    terms = {term.id: term for term in plan.request.terms}
-    lesson_index = {lesson.id: index for index, lesson in enumerate(plan.lessons)}
-    for lesson in plan.lessons:
-        node = next(c for c in plan.request.capabilities if c.id == lesson.id)
-        for term in node.terminology:
-            if term in seen_terms:
-                continue
-            if term not in terms:
-                findings.append(_finding("term", f"术语 {term} 未定义", lesson.id))
-            else:
-                definition = terms[term]
-                declared_at = lesson_index.get(definition.at)
-                current_at = lesson_index.get(lesson.id)
-                if declared_at is None or current_at is None or declared_at > current_at:
-                    findings.append(_finding(
-                        "term",
-                        f"术语 {term} 在首次使用后才安排解释",
-                        lesson.id,
-                    ))
-                if not definition.meaning.strip() or not definition.purpose.strip():
-                    findings.append(_finding(
-                        "term",
-                        f"术语 {term} 缺少面向初学者的解释或用途",
-                        lesson.id,
-                    ))
-            seen_terms.add(term)
+        activity = tuple("".join(t.split()).casefold() for t in (lesson.checkpoint, node.demo, node.practice))
+        if activity in seen_activities:
+            findings.append(_finding("duplicate", f"{lesson.id} 与此前课程没有可观察的新增成果", lesson.id))
+        seen_activities.add(activity)
+    for issue in _terms(plan.request, [lesson.id for lesson in plan.lessons]):
+        if issue not in findings:
+            findings.append(issue)
     coverage = len(targets & (taught | plan.learner.mastered())) / len(targets)
-    hard = {"goal", "missing", "cycle", "prerequisite", "artifact", "environment", "term", "resource", "capacity"}
+    hard = {
+        "goal", "missing", "cycle", "prerequisite", "artifact", "environment",
+        "term", "resource", "capacity", "duplicate_id", "reverse_target",
+        "reverse_coverage", "reverse_contract", "reverse_evidence",
+        "reverse_term", "reverse_resource",
+        "reverse_step_contract", "reverse_step_capability", "reverse_step_coverage",
+        "reverse_step_order", "reverse_step_term", "reverse_step_resource",
+    }
     scores = {
         "目标与验收": coverage * 20,
         "前置完整": 20 if not any(f.code in {"missing", "prerequisite", "cycle"} for f in findings) else 0,
@@ -222,11 +205,17 @@ def simulate(plan, learner=None) -> ValidationReport:
         levels = dict(getattr(learner, "skills", {}))
         known = {key for key, value in levels.items() if value in {"independent", "transfer"}}
     terms = {term.id: term for term in plan.request.terms}
+    explained_terms = set()
     environments = {environment.id: environment for environment in plan.request.environments}
     artifacts: set[str] = set()
     findings = []
     states = []
+    initial = sorted(known)
+    unavailable = set(plan.learner.unavailable)
+    if supplied_learner:
+        unavailable.update(learner.get("unavailable", []) if isinstance(learner, dict) else learner.unavailable)
     for lesson in plan.lessons:
+        before = len(findings)
         if supplied_learner and lesson.diagnostic and not known.intersection(lesson.diagnostic) and any(
             levels.get(item, "unknown") in {"unknown", "reported"} for item in lesson.diagnostic
         ):
@@ -235,7 +224,6 @@ def simulate(plan, learner=None) -> ValidationReport:
             if prereq not in known:
                 findings.append(_finding("simulation_prerequisite", f"开始 {lesson.id} 时还不会 {prereq}", lesson.id))
         node = next(c for c in plan.request.capabilities if c.id == lesson.id)
-        unavailable = set(plan.learner.unavailable)
         missing_resources = sorted(set(node.needs) & unavailable)
         if missing_resources:
             findings.append(_finding(
@@ -247,22 +235,34 @@ def simulate(plan, learner=None) -> ValidationReport:
             findings.append(_finding("simulation_environment", f"{lesson.id} 找不到环境 {node.environment}", lesson.id))
         elif node.environment:
             environment = environments[node.environment]
-            if environment.at != lesson.id and all(item.lesson != environment.at for item in states):
+            if environment.at != lesson.id and environment.at not in known:
                 findings.append(_finding("simulation_environment", f"{lesson.id} 使用的环境 {node.environment} 尚未准备", lesson.id))
             if environment.status in {"failed"}:
                 findings.append(_finding("simulation_environment", f"{lesson.id} 使用的环境 {node.environment} 当前不可用", lesson.id))
         missing_artifacts = set(node.uses) - artifacts
         if missing_artifacts:
             findings.append(_finding("simulation_artifact", f"{lesson.id} 缺少输入产物 {sorted(missing_artifacts)}", lesson.id))
+        definitions = [term.id for term in terms.values() if term.at == lesson.id]
         for term in node.terminology:
             if term not in terms:
                 findings.append(_finding("simulation_term", f"{lesson.id} 首次使用未定义术语 {term}", lesson.id))
+            elif term not in definitions and term not in explained_terms:
+                findings.append(_finding("simulation_term", f"{term} 尚未讲解", lesson.id))
+        if len(findings) != before:
+            states.append(TeachingState(lesson=lesson.id, independent=initial, known=sorted(known)))
+            continue
         produced = [Artifact(id=item, source=lesson.id) for item in node.creates]
         artifacts.update(item.id for item in produced)
-        states.append(TeachingState(lesson=lesson.id, explained=[lesson.id], independent=[],
+        states.append(TeachingState(lesson=lesson.id, explained=[lesson.id], independent=initial,
+                                    assisted=[lesson.id], planned_practice=list(lesson.teaches),
                                     artifacts=produced,
                                     terms=list(node.terminology),
-                                    environments=[node.environment] if node.environment else []))
+                                    environments=[node.environment] if node.environment else [],
+                                    known=sorted(known | {lesson.id}),
+                                    demonstrated=[lesson.id], guided=[lesson.id],
+                                    independent_practice=list(lesson.teaches),
+                                    term_defined=definitions))
+        explained_terms.update(definitions)
         known.add(lesson.id)
     return ValidationReport(findings=findings, states=states, passed=not findings,
                             coverage=1 if not findings else 0,
@@ -275,7 +275,6 @@ def repair(plan, findings) -> CurriculumPlan:
         return result
     result.rounds += 1
     if any(f.code in {"prerequisite", "artifact", "simulation_prerequisite", "simulation_artifact"} for f in findings):
-        nodes = {c.id: c for c in result.request.capabilities}
         remaining = set(result.graph)
         ordered: list[str] = []
         while remaining:
@@ -286,12 +285,13 @@ def repair(plan, findings) -> CurriculumPlan:
             ordered.extend(ready)
             remaining.difference_update(ready)
         by_id = {lesson.id: lesson for lesson in result.lessons}
-        result.lessons = [by_id[key] for key in ordered if key in by_id]
-    _rebuild_states(result)
+        if set(ordered) == set(by_id):
+            result.lessons = [by_id[key] for key in ordered]
+    result.states = simulate(result).states
     result.issues = [f for f in result.issues if f.code not in {
         "prerequisite", "artifact", "simulation_prerequisite", "simulation_artifact",
     }]
-    result.feasible = not result.issues
+    result.feasible = evaluate(result).passed
     result.history.append(list(findings))
     return result
 

@@ -253,6 +253,12 @@ class Run:
                 )
             elif getattr(schema, "__name__", "") == "Review":
                 value = coerce_review_payload(value)
+            elif getattr(schema, "__name__", "") == "ReverseAssessment":
+                from .course_reverse import coerce_reverse_assessment_payload
+                value = coerce_reverse_assessment_payload(value)
+            elif getattr(schema, "__name__", "") == "ReverseOutline":
+                from .course_reverse import coerce_reverse_outline_payload
+                value = coerce_reverse_outline_payload(value)
             # Some OpenAI-compatible gateways omit a deterministic reference
             # field from section JSON. It can be completed from the immutable
             # lesson scope without inventing content or weakening validation.

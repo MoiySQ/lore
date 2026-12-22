@@ -43,6 +43,11 @@ ROLE_POLICIES: dict[str, GenerationPolicy] = {
     "plan": GenerationPolicy("plan", 12000, 420, 1),
     "roadmap": GenerationPolicy("roadmap", 6000, 300, 1),
     "stage_lessons": GenerationPolicy("stage_lessons", 4800, 240, 1),
+    # The reverse roles return dense Chinese JSON after the model's own
+    # reasoning; a 4k cap was consumed entirely by reasoning and produced an
+    # empty answer. Keep enough headroom for reasoning plus the final object.
+    "reverse_assess": GenerationPolicy("reverse_assess", 9000, 300, 1),
+    "reverse_outline": GenerationPolicy("reverse_outline", 24000, 480, 1),
     "generate": GenerationPolicy("generate", 16000, 420, 1),
     "activities": GenerationPolicy("activities", 5200, 300, 1),
     "explain": GenerationPolicy("explain", 4800, 300, 1),
@@ -92,7 +97,7 @@ def policy_for(
     if max_seconds is not None and max_seconds > 0:
         timeout = min(timeout, float(max_seconds))
     output_tokens = policy.max_output_tokens
-    if role == "plan":
+    if role in {"plan", "reverse_outline"}:
         # A 120-lesson plan is materially larger than a short plan. Scale the
         # cap with the requested lesson count, while keeping a hard ceiling.
         count = _lesson_count(output_hint) or 8
@@ -102,6 +107,12 @@ def policy_for(
             output_tokens = min(6000, max(3500, 1200 + count * 450))
         else:
             output_tokens = min(24000, max(8000, 1800 + count * 180))
+        if role == "reverse_outline":
+            # A reverse outline carries demonstration, practice, evidence and
+            # recovery descriptions per lesson, so it needs a wider cap.
+            # Reasoning tokens share this budget; short courses still need a
+            # floor that leaves room for reasoning before any JSON text.
+            output_tokens = min(30000, max(output_tokens, 12000 + count * 400))
     return GenerationPolicy(
         role=policy.role,
         max_output_tokens=output_tokens,

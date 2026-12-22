@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from contextlib import contextmanager
 from uuid import uuid4
 from pathlib import Path
 
@@ -25,9 +26,36 @@ class CostLedger:
 
     def _write(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temp = self.path.with_suffix(self.path.suffix + ".tmp")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temp.replace(self.path)
+
+    @contextmanager
+    def _lock(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        import os
+        with self.path.with_suffix(self.path.suffix + ".lock").open("a+b") as handle:
+            handle.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
 
     def reserve(self, amount: float, label: str) -> str:
+        with self._lock():
+            return self._reserve(amount, label)
+
+    def _reserve(self, amount: float, label: str) -> str:
         amount = max(0.0, float(amount))
         data = self._read()
         reserved = sum(float(item.get("reserve", 0)) for item in data["events"]
@@ -46,6 +74,10 @@ class CostLedger:
         return event_id
 
     def settle(self, event_id: str, actual: float) -> None:
+        with self._lock():
+            self._settle(event_id, actual)
+
+    def _settle(self, event_id: str, actual: float) -> None:
         data = self._read()
         event = next((item for item in data["events"] if item.get("id") == event_id), None)
         if event is None or event.get("status") != "reserved":

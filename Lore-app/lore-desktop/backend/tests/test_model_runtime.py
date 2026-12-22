@@ -111,6 +111,13 @@ def test_generation_policy_scales_plan_budget_and_caps_small_roles():
     assert short.max_output_tokens == 3500
     assert long.max_output_tokens == 23400
     assert model_calling.policy_for("review").max_output_tokens == 3600
+    # Reverse roles share the completion budget with the model's reasoning
+    # stream; a tiny cap yields empty text and a failed outline.
+    assert model_calling.policy_for("reverse_assess").max_output_tokens == 9000
+    short_reverse = model_calling.policy_for("reverse_outline", output_hint={"contract": {"lessons": 3}})
+    long_reverse = model_calling.policy_for("reverse_outline", output_hint={"contract": {"lessons": 120}})
+    assert short_reverse.max_output_tokens == 13200
+    assert long_reverse.max_output_tokens == 30000
 
 
 def test_siliconflow_and_relay_use_distinct_deepseek_wire_protocols():

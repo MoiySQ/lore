@@ -12,9 +12,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from lore_curriculum.evaluation import aggregate, run_case
-from lore_curriculum.schemas import Request
+from dataclasses import replace
+from lore_curriculum.evaluation import aggregate, run_case, failed_case, CaseResult
+from lore_curriculum.schemas import Request, ValidationReport
 from cost_ledger import CostLedger
+from real_model import LEDGER, paid_json
 
 
 REQUEST_SCHEMA_HINT = """
@@ -53,8 +55,7 @@ REQUEST_SCHEMA_HINT = """
 """
 
 
-def _real_request(item, provider, max_output_tokens=7000):
-    from real_model import generate_json
+def _real_request(item, provider, ledger, label, max_output_tokens=7000):
     prompt = (
         "根据下面的学习目标和学习者资料，独立生成一个 Lore Curriculum Engine Request。"
         "必须输出一个 JSON 对象，字段严格包括 goal、learner、assessment、capabilities、terms、environments。"
@@ -66,7 +67,7 @@ def _real_request(item, provider, max_output_tokens=7000):
         f"\n字段模板：{REQUEST_SCHEMA_HINT}"
         f"\n原始案例：{json.dumps(item['request'], ensure_ascii=False)}"
     )
-    return generate_json(provider, prompt, max_output_tokens=max_output_tokens)
+    return paid_json(provider, prompt, ledger, label, max_output_tokens)
 
 
 def _preserve_case_constraints(item: dict, candidate: dict) -> dict:
@@ -114,17 +115,15 @@ def main():
     parser.add_argument("--settings", type=Path,
                         default=ROOT.parent / "lore-desktop/data/local/settings.json")
     parser.add_argument("--model", default="deepseek-v4.1-flash-1214")
-    parser.add_argument("--ledger", type=Path, default=ROOT / ".runs/cost-ledger.json")
-    parser.add_argument("--rate-per-million", type=float, default=1.0,
-                        help="Conservative USD rate used only for reservation.")
+    parser.add_argument("--ledger", type=Path, default=LEDGER)
     parser.add_argument("--budget", type=float, default=10.0)
     parser.add_argument("--max-output-tokens", type=int, default=7000)
     parser.add_argument("--resume", action="store_true",
                         help="Reuse completed case IDs from the existing output file.")
     parser.add_argument("--case")
     args = parser.parse_args()
-    if args.real and not os.getenv("LORE_REAL_MODEL"):
-        parser.error("--real requires LORE_REAL_MODEL to make the model lock explicit")
+    if args.real and os.getenv("LORE_REAL_MODEL") != args.model:
+        parser.error("LORE_REAL_MODEL must match --model")
     cases = json.loads(args.cases.read_text(encoding="utf-8"))
     if args.suite in {"development", "holdout"}:
         selected = [item for item in cases if item.get("suite", "development") == args.suite]
@@ -139,60 +138,53 @@ def main():
     calls = []
     model_failures = []
     completed_ids = set()
+    signature = dict(suite=args.suite, real=args.real, model=args.model if args.real else None,
+                     cases=str(args.cases.resolve()), repeat=args.repeat, case=args.case, format=2)
     if args.resume and args.output.exists():
-        try:
-            previous = json.loads(args.output.read_text(encoding="utf-8"))
-            completed_ids = {item["case_id"] for item in previous.get("results", [])}
-        except (OSError, ValueError, TypeError):
-            completed_ids = set()
+        previous = json.loads(args.output.read_text(encoding="utf-8"))
+        if previous.get("configuration") != signature:
+            parser.error("resume configuration mismatch")
+        for row in previous["results"]:
+            rows.append(CaseResult(row["case_id"], row["repeat"],
+                                   ValidationReport.model_validate(row["first_report"]),
+                                   ValidationReport.model_validate(row["repaired_report"]),
+                                   row["expected_feasible"], row["error"]))
+            completed_ids.add((row["case_id"], row["repeat"]))
+        calls = previous["calls"]
+        model_failures = previous["model_failures"]
+
+    def checkpoint():
+        output = {"suite": args.suite, "created_at": datetime.now(timezone.utc).isoformat(),
+                  "configuration": signature, "real": args.real, "model": signature["model"],
+                  "calls": calls, "model_failures": model_failures, **aggregate(rows)}
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        temp = args.output.with_suffix(".tmp")
+        temp.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temp.replace(args.output)
+        return output
     for item in cases:
         if args.case and item["id"] != args.case:
             continue
-        if args.resume and item["id"] in completed_ids:
-            continue
-        request = Request.model_validate(item["request"])
-        if provider:
-            started = time.perf_counter()
-            prompt_size = len(json.dumps(item["request"], ensure_ascii=False))
-            estimated_tokens = max(1, prompt_size // 4) + args.max_output_tokens
-            reservation = None
+        for repeat in range(1, args.repeat + 1):
+            if (item["id"], repeat) in completed_ids:
+                continue
+            request = Request.model_validate(item["request"])
             try:
-                reservation = ledger.reserve(
-                    estimated_tokens / 1_000_000 * args.rate_per_million,
-                    f"benchmark:{args.suite}:{item['id']}",
-                )
-                candidate, meta = _real_request(item, provider, args.max_output_tokens)
-                actual = (meta.get("prompt_tokens", 0) + meta.get("completion_tokens", 0)) / 1_000_000 * args.rate_per_million
-                ledger.settle(reservation, actual)
-                request = Request.model_validate(_preserve_case_constraints(item, candidate))
-                calls.append({"case_id": item["id"], "status": "ok", **meta,
-                              "reservation_id": reservation, "actual_usd": actual,
-                              "seconds": round(time.perf_counter() - started, 3)})
+                if provider:
+                    candidate, meta = _real_request(item, provider, ledger,
+                        f"benchmark:{args.suite}:{item['id']}:{repeat}", args.max_output_tokens)
+                    request = Request.model_validate(_preserve_case_constraints(item, candidate))
+                    calls.append({"case_id": item["id"], "repeat": repeat, "status": "ok", **meta,
+                                  "candidate": candidate})
+                result = run_case(item["id"], request, 1, expected_feasible=item.get("expected_feasible"))[0]
+                rows.append(replace(result, repeat=repeat))
             except Exception as error:
-                if reservation:
-                    try:
-                        if not any(event.get("id") == reservation and event.get("status") == "settled"
-                                   for event in ledger._read().get("events", [])):
-                            ledger.settle(reservation, 0)
-                    except RuntimeError:
-                        pass
-                failure = {"case_id": item["id"], "status": "failed",
-                           "error": str(error)[:300],
-                           "seconds": round(time.perf_counter() - started, 3)}
+                failure = {"case_id": item["id"], "repeat": repeat, "status": "failed", "error": str(error)[:300]}
                 calls.append(failure)
                 model_failures.append(failure)
-                continue
-        rows.extend(run_case(
-            item["id"],
-            request,
-            args.repeat,
-            expected_feasible=item.get("expected_feasible"),
-        ))
-    output = {"suite": args.suite, "created_at": datetime.now(timezone.utc).isoformat(),
-              "real": args.real, "model": args.model if args.real else None,
-              "calls": calls, "model_failures": model_failures, **aggregate(rows)}
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                rows.append(failed_case(item["id"], repeat, item.get("expected_feasible"), failure["error"]))
+            checkpoint()
+    output = checkpoint()
     print(json.dumps({key: output[key] for key in (
         "suite", "cases", "first_pass", "repaired_pass", "correct", "accuracy",
         "feasible_cases", "feasible_repaired_pass", "feasible_pass_rate",

@@ -361,6 +361,11 @@ def verified(base: Path, index: int, key: str, facts: CourseFacts | None = None,
              outlines: list[dict] | None = None) -> bool:
     marker = base / manifest_path(key)
     try:
+        # 旧课程在课程事实编译器接入前只保存 curriculum.yaml 与 lessons/*.md，
+        # 没有新链路的 manifest。它们仍是合法的历史课程，允许只读展示与旧流程
+        # 继续工作。新链路一旦有 course-facts.json，仍必须走严格 manifest 校验。
+        if facts is None and not (base / "course-facts.json").is_file() and (base / "curriculum.yaml").is_file():
+            return (base / lesson_rel(index, key, "md")).is_file()
         if not marker.is_file():
             return False
         manifest = ArtifactManifest.model_validate_json(marker.read_bytes())

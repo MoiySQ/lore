@@ -195,10 +195,10 @@ def test_confirmed_contract_is_saved_and_part_of_request_identity():
         course = ready["course"]
         assert course["name"] == contract["subject"]
         assert course["contract"]["environment"] == contract["environment"]
-        assert ready["metrics"]["planning_requests"] == 1
-        assert ready["metrics"]["planning_strategy"] == "direct"
+        assert ready["metrics"]["planning_requests"] == 2
+        assert ready["metrics"]["planning_strategy"] == "reverse"
         assert len(course["outline"]) == 3
-        assert course["capabilities"] and course["milestones"] and course["final_checks"] == [1]
+        assert course["capabilities"] and course["milestones"] and course["final_checks"] == [1, 2, 3]
         assert course["outline"][1]["requires"] == course["outline"][0]["teaches"]
         assert course["outline"][-1]["checkpoint"]["evidence"]
         saved = course_facts.load(course_dir(course["target"]["slug"]))
@@ -220,11 +220,11 @@ def test_contract_update_invalidates_only_the_affected_lesson():
         payload = {"revision": design["revision"], "contract": contract}
         update = client.patch(path + "/design/contract", json=payload)
         assert update.is_success, update.text
-        assert update.json()["invalidated"] == ["request.2"]
+        assert update.json()["invalidated"] == ["cap.2"]
         assert client.patch(path + "/design/contract", json=payload).status_code == 409
         base = course_dir(slug)
-        assert course_compiler.verified(base, 1, "request.1")
-        assert not course_compiler.verified(base, 2, "request.2")
+        assert course_compiler.verified(base, 1, "cap.1")
+        assert not course_compiler.verified(base, 2, "cap.2")
         assert client.get(path).json()["design"]["contract"]["acceptance"] == contract["acceptance"]
 
 
@@ -255,8 +255,9 @@ def test_planning_depth_and_constraints():
     assert requested_count("总共 1 课") == 1
 
 
-@pytest.mark.parametrize(("role", "sibling"), [("discipline", "teaching"), ("example", "explain")])
-def test_failed_proposal_keeps_valid_siblings_for_retry(monkeypatch, role, sibling):
+@pytest.mark.parametrize(("role", "sibling"), [("reverse_assess", "reverse_outline"),
+                                              ("reverse_outline", "reverse_assess")])
+def test_failed_planning_role_keeps_valid_sibling_for_retry(monkeypatch, role, sibling):
     original = course_fixtures.fixture
     calls = []
     failing = True
@@ -272,25 +273,23 @@ def test_failed_proposal_keeps_valid_siblings_for_retry(monkeypatch, role, sibli
         path = enqueue(client, goal="学习网络原理，共6课")
         failed = wait_for_job(client, "failed")
         assert failed["metrics"]["schema_failures"] == 2
-        assert calls.count(role) == 2 and calls.count(sibling) == 1
-        assert (failed["course"] is None) == (role == "discipline")
+        assert calls.count(role) == 2
+        assert calls.count(sibling) == (0 if role == "reverse_assess" else 1)
+        assert failed["course"] is None
         base = course_dir(course_jobs.slug_for(failed["id"]))
-        if role == "discipline":
-            assert not base.exists()
-        else:
-            assert not (base / course_compiler.manifest_path(failed["course"]["target"]["id"])).exists()
+        assert not base.exists()
         failing = False
         assert client.post(path + "/retry").status_code == 202
         ready = wait_for_job(client, "ready")
-        assert ready["metrics"]["resumes"] == 1 and ready["metrics"]["hits"] >= 2
+        assert ready["metrics"]["resumes"] == 1 and ready["metrics"]["hits"] >= 1
         assert ready["metrics"]["requests"] == len(calls)
         assert calls.count(role) == 3 and calls.count(sibling) == 1
-        assert calls.count("contract") == 1 and calls.count("plan") == 1
+        assert calls.count("contract") == 1
 
 
-def test_sibling_proposals_start_concurrently(monkeypatch):
+def test_explanation_and_example_start_concurrently(monkeypatch):
     original = course_runtime.Run.call
-    groups = ({"project", "discipline", "teaching"}, {"explain", "example"})
+    groups = ({"explain", "example"},)
     started = set()
     barriers = [asyncio.Event() for _ in groups]
 
@@ -305,8 +304,9 @@ def test_sibling_proposals_start_concurrently(monkeypatch):
 
     monkeypatch.setattr(course_runtime.Run, "call", rendezvous)
     with TestClient(app) as client:
-        enqueue(client, goal="学习网络原理，共6课")
-        assert wait_for_job(client, "ready")["metrics"]["planning_requests"] == 5
+        enqueue(client, goal="学习网络原理，共6课", all_lessons=True)
+        ready = wait_for_job(client, "ready")
+        assert ready["metrics"]["planning_requests"] == 3
         assert all(barrier.is_set() for barrier in barriers)
 
 
@@ -409,8 +409,8 @@ def test_optimized_lesson_chain_combines_semantic_review(monkeypatch):
         enqueue(client, goal="学习网络原理，共2课", all_lessons=True)
         ready = wait_for_job(client, "ready")
 
-    assert ready["metrics"]["requests"] == 10
-    assert ready["metrics"]["planning_requests"] == 2
+    assert ready["metrics"]["requests"] == 11
+    assert ready["metrics"]["planning_requests"] == 3
     assert seen.count("review") == 2
     assert seen.count("activities") == 2
     assert seen.count("explain") == 2

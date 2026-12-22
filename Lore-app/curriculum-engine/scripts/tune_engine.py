@@ -9,9 +9,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from lore_curriculum.evaluation import aggregate, run_case
+from lore_curriculum.evaluation import aggregate, run_case, failed_case
 from lore_curriculum.schemas import Request
 from cost_ledger import CostLedger
+from real_model import LEDGER, paid_json
 
 
 REQUEST_SCHEMA_HINT = """
@@ -24,8 +25,7 @@ example、misconception、aliases、original、later。不要输出 term、name�
 """
 
 
-def _real_candidate(item, provider, *, instruction: str, max_output_tokens: int) -> tuple[Request, dict]:
-    from real_model import generate_json
+def _real_candidate(item, provider, ledger, *, instruction: str, max_output_tokens: int) -> tuple[Request, dict]:
     prompt = (
         f"{instruction}\n"
         "只输出 JSON 对象，字段必须是 request，request 必须符合 Lore Curriculum Engine Request。"
@@ -36,7 +36,7 @@ def _real_candidate(item, provider, *, instruction: str, max_output_tokens: int)
         f"{REQUEST_SCHEMA_HINT}"
         f"\n案例：{json.dumps(item['request'], ensure_ascii=False)}"
     )
-    candidate, meta = generate_json(provider, prompt, max_output_tokens=max_output_tokens)
+    candidate, meta = paid_json(provider, prompt, ledger, f"tune:{item['id']}", max_output_tokens)
     return Request.model_validate(candidate.get("request", candidate)), meta
 
 
@@ -48,9 +48,8 @@ def main():
     parser.add_argument("--settings", type=Path,
                         default=ROOT.parent / "lore-desktop/data/local/settings.json")
     parser.add_argument("--model", default="deepseek-v4.1-flash-1214")
-    parser.add_argument("--ledger", type=Path, default=ROOT / ".runs/cost-ledger.json")
+    parser.add_argument("--ledger", type=Path, default=LEDGER)
     parser.add_argument("--budget", type=float, default=10.0)
-    parser.add_argument("--rate-per-million", type=float, default=1.0)
     parser.add_argument("--max-output-tokens", type=int, default=7000)
     parser.add_argument("--output", type=Path, default=ROOT / ".runs/tuning.json")
     args = parser.parse_args()
@@ -58,8 +57,8 @@ def main():
     provider = None
     ledger = CostLedger(args.ledger, args.budget)
     if args.real:
-        if not os.getenv("LORE_REAL_MODEL"):
-            parser.error("--real requires LORE_REAL_MODEL to make the model lock explicit")
+        if os.getenv("LORE_REAL_MODEL") != args.model:
+            parser.error("LORE_REAL_MODEL must match --model")
         from real_model import load_provider
         provider = load_provider(args.settings, args.model)
     results = []
@@ -70,35 +69,21 @@ def main():
         "先列出验收证据，再递归补齐前置能力，裁剪无关内容。",
     )
     for item in cases:
+        if item.get("suite", "development") != "development":
+            continue
         request = Request.model_validate(item["request"])
         if provider:
             selected = []
             for variant in variants:
-                reservation = None
                 try:
-                    prompt_size = len(json.dumps(item["request"], ensure_ascii=False))
-                    reservation = ledger.reserve(
-                        (max(1, prompt_size // 4) + args.max_output_tokens)
-                        / 1_000_000 * args.rate_per_million,
-                        f"tune:{item['id']}",
-                    )
                     candidate, meta = _real_candidate(
-                        item, provider, instruction=variant,
+                        item, provider, ledger, instruction=variant,
                         max_output_tokens=args.max_output_tokens,
                     )
-                    actual = (meta.get("prompt_tokens", 0) + meta.get("completion_tokens", 0)) / 1_000_000 * args.rate_per_million
-                    ledger.settle(reservation, actual)
                     selected.append(candidate)
                     calls.append({"case_id": item["id"], "variant": variant, "status": "ok",
-                                  **meta, "actual_usd": actual})
+                                  **meta})
                 except Exception as error:
-                    if reservation:
-                        try:
-                            if not any(event.get("id") == reservation and event.get("status") == "settled"
-                                       for event in ledger._read().get("events", [])):
-                                ledger.settle(reservation, 0)
-                        except RuntimeError:
-                            pass
                     failure = {"case_id": item["id"], "variant": variant,
                                "status": "failed", "error": str(error)[:300]}
                     calls.append(failure)
@@ -113,6 +98,9 @@ def main():
                 request = max(candidates, key=lambda row: (
                     row[1]["correct"], row[1]["average_score"]
                 ))[0]
+            else:
+                results.append(failed_case(item["id"], 1, item.get("expected_feasible"), "all model variants failed"))
+                continue
         results.extend(run_case(
             item["id"], request, 1, expected_feasible=item.get("expected_feasible")
         ))

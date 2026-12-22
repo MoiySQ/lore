@@ -56,6 +56,10 @@ def test_request_mapping_uses_real_environment_lesson_and_final_checks():
     payload = request_from_course_facts(_facts())
 
     assert payload["assessment"]["targets"] == ["create", "process"]
+    assert [step["capability"] for step in payload["assessment"]["steps"]] == ["create", "process"]
+    assert payload["assessment"]["steps"][1]["prerequisites"] == ["create"]
+    assert [s["covers"] for s in payload["assessment"]["steps"]] == [["requirement.1"], ["requirement.2"]]
+    assert payload["capabilities"][0]["environment"] == "python"
     assert payload["environments"][0]["at"] == "create"
     assert payload["environments"][0]["directory"] == "workspace/main.py"
 
@@ -63,6 +67,6 @@ def test_request_mapping_uses_real_environment_lesson_and_final_checks():
 def test_shadow_design_loads_sibling_engine_and_validates_once():
     result = shadow_design_for_facts(_facts())
 
-    assert result["version"] == "lce.2"
+    assert result["version"] == "lce.3"
     assert result["shadow_source"] == "course-compiler.4"
     assert result["validation"]["passed"] is True

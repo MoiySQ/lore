@@ -106,7 +106,7 @@ def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeyp
     base = tmp_path / ".learning" / "subjects" / slug
     facts = course_facts.load(base)
     assert facts.scope(1)["environment"] == facts.contract.environment
-    for role in ("project", "discipline", "teaching"):
+    for role in ("reverse_assess", "reverse_outline"):
         assert inputs[role]["research"]["sources"][0]["url"] == "https://example.org/network"
         assert inputs[role]["research"]["sources"][0]["snippet"] == "演示如何记录请求"
     assert curriculum_store.validate_curriculum(result["curriculum"]) == []

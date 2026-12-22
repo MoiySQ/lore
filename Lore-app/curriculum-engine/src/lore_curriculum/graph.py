@@ -30,6 +30,11 @@ def closure(request: Request):
     unavailable = set(request.learner.unavailable)
     if len(nodes) != len(request.capabilities):
         raise Conflict("duplicate_id", "", "能力 ID 必须唯一")
+    producers = {}
+    for node in nodes.values():
+        for artifact in node.creates:
+            producers.setdefault(artifact, []).append(node.id)
+    preparation = {env.id: env.at for env in request.environments}
 
     def visit(key, trail, selected):
         if key in known or key in selected:
@@ -42,7 +47,15 @@ def closure(request: Request):
         blocked = unavailable.intersection(node.needs)
         if blocked:
             raise Conflict("resource", key, f"不可用资源 {sorted(blocked)}，需更换路径或补足设备")
-        for p in node.requires:
+        required = list(node.requires)
+        for artifact in node.uses:
+            sources = [source for source in producers.get(artifact, []) if source != key]
+            if len(sources) == 1:
+                required.append(sources[0])
+        setup = preparation.get(node.environment)
+        if setup and setup != key and setup in nodes:
+            required.append(setup)
+        for p in dict.fromkeys(required):
             visit(p, (*trail, key), selected)
         candidates, errors = [], []
         for group in node.alternatives or [[]]:
@@ -58,7 +71,7 @@ def closure(request: Request):
             raise errors[0]
         _, group, branch = min(candidates, key=lambda row: row[0])
         selected.update(branch)
-        selected[key] = list(dict.fromkeys(p for p in node.requires + group if p not in known))
+        selected[key] = list(dict.fromkeys(p for p in required + group if p not in known))
 
     chosen = {}
     for target in request.assessment.targets:

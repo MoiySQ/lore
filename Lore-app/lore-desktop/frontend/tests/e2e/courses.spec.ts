@@ -10,10 +10,10 @@ test("open a node detail and its lesson page", async ({ page }) => {
   await page.getByTestId("outline-node-net.layers").click();
 
   await expect(page.getByRole("heading", { name: "分层模型与封装" })).toBeVisible();
-  await expect(
-    page.getByText("能画出一次网页请求经过的各层，并说清每层加了什么头"),
-  ).toBeVisible();
   const detail = page.getByTestId("course-node-detail");
+  await expect(
+    detail.getByRole("paragraph").filter({hasText: "能画出一次网页请求经过的各层，并说清每层加了什么头"}).last(),
+  ).toBeVisible();
   await expect(detail.getByRole("link", { name: "课件", exact: true })).toBeVisible();
   await detail.getByRole("link", { name: "课件", exact: true }).click();
   await expect(page).toHaveURL(/\/courses\?subject=computer-networks&node=net\.layers&section=reading/);

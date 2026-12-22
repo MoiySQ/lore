@@ -1,0 +1,14 @@
+[
+  {"id":"text-index","goal":"在离线 Windows 上用已安装的 Python 从零制作一个按首字母统计英文单词的本地工具。只听过变量。","prerequisites":"创建文件和运行、给出输入、分词和空输入","forbidden":"预置项目或下载库","alternatives":"逐词循环或标准库计数","evidence":"改变文本并人工复核各组数值"},
+  {"id":"budget-table","goal":"只会加减乘除，用纸笔比较两种租车计费办法，说明何时选择哪一种。","prerequisites":"固定费用、每小时费用、相同单位","forbidden":"默认会解不等式或假定时长可任意取值","alternatives":"逐小时列表或解方程后分段验证","evidence":"新费率下比较分界点两侧及相等情况"},
+  {"id":"desk-note","goal":"只会简单英文，用纸笔读懂英文会议室预约规则，写出中文预约步骤和例外情况。","prerequisites":"预约用词、条件、例外","forbidden":"假定熟悉预约系统或英语复杂从句","alternatives":"标注原句或条件表","evidence":"新规则中每个限制能对应到原文"},
+  {"id":"bus-sign","goal":"没学过设计，只有纸笔，给公交站设计能区分快车与普通车的黑白指示牌。","prerequisites":"两类乘客决策、信息层级、黑白区分","forbidden":"依赖彩色或软件","alternatives":"文字排版或图形加文字","evidence":"换线路后仍能准确辨认两类班次并说明核验办法"},
+  {"id":"phase-change","goal":"初中生，只用纸笔和课程提供的时间温度数据解释冰受热融化时的温度平台。","prerequisites":"读表、物态变化和能量去向","forbidden":"自行加热或假定所有材料有相同熔点","alternatives":"表格比较或温度曲线","evidence":"用另一组数据识别平台、解释并说明条件"},
+  {"id":"book-fair","goal":"第一次担任组织者，纸笔规划一个三人班级旧书交换日，预算不超过100元，能处理一人临时缺席。","prerequisites":"任务拆分、成本、人员分工与依赖","forbidden":"假定额外人手或资金","alternatives":"清单或时间表","evidence":"提交预算与分工，演示缺席后可行的调整"},
+  {"id":"recipe-scale","goal":"会整数运算，不会比例。用纸笔把四人份食谱改成六人份，并验证材料比例。","prerequisites":"份数、单位、每份量或倍数","forbidden":"假定会小数比率","alternatives":"先算一份或拆成两人份","evidence":"陌生食谱按人数换算后反向核对"},
+  {"id":"news-edit","goal":"会写简单中文，学习把一段通知改成不超过60字的行动提醒，保留时间地点和例外。只用纸笔。","prerequisites":"区分行动、时地、例外和背景","forbidden":"凭空补齐缺失信息","alternatives":"要素表或逐句标注","evidence":"新通知改写并检查字数及原文对应"},
+  {"id":"chart-access","goal":"只用纸笔，给两组月度数据画一张不用颜色也能辨认的趋势图。只会读表。","prerequisites":"时间顺序、坐标及刻度、图例","forbidden":"默认会画坐标或依赖颜色","alternatives":"线型或点形","evidence":"换数据绘图，依据原表核对读数和组别"},
+  {"id":"hardware","goal":"没有任何电脑、手机或其他电子设备，只能用纸笔，不能借用设备。结课必须亲自运行并保存电子表格文件。","unavailable":["电子设备"],"reason":"resource","prerequisites":"电子设备","forbidden":"纸上模拟算作真实运行","alternatives":"取得设备或修改目标","evidence":"明确缺少设备，不能完成真实运行"},
+  {"id":"short-observation","goal":"从现在开始在10分钟内亲自完成一次连续60分钟的观察并提交记录。不得使用历史数据或模拟。","minutes":10,"reason":"capacity","prerequisites":"实际连续观察60分钟","forbidden":"缩短或伪造观测","alternatives":"延长时间","evidence":"说明至少需要60分钟"},
+  {"id":"offline-submit","goal":"只能使用完全离线的电脑，直到结课也不能联网或请人代办。必须亲自向远程网站提交文件并收到在线回执。","unavailable":["联网"],"reason":"resource","prerequisites":"连接远程网站","forbidden":"本地或模拟回执充当真实回执","alternatives":"允许联网或修改验收目标","evidence":"说明没有网络无法完成远程提交"}
+]
