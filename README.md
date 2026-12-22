@@ -80,15 +80,21 @@ Lore 是一款把课程设计、阅读、练习和复习放在一起的 Windows 
 
 Tauri 2 使用系统 WebView2 显示界面。一个仅监听本机回环地址的 FastAPI 服务同时提供 Next.js 静态页面、API 和流式响应。安装包自带 Python 运行时，无需另装 Node.js 或 Python。
 
-在同一台 Windows x64 电脑上，`1.26.1217` 到 `2.0.1` 的免安装目录从 **253.46 MiB** 缩至 **89.75 MiB**，缩小约 **64.6%**。`2.0.1` 本机构建的安装包为 **23.16 MiB**。统计按文件字节数计算，未计入系统 WebView2、学习数据和运行缓存。
+在同一台 Windows x64 电脑上，`1.26.1217` 到 `2.0.1` 的免安装目录从 **253.46 MiB** 缩至 **89.75 MiB**，缩小约 **64.6%**。`2.1.0` 本机构建的免安装目录为 **90.23 MiB**，安装包为 **23.25 MiB**。统计按文件字节数计算，未计入系统 WebView2、学习数据和运行缓存。
 
 - [桌面工程指南](Lore-app/lore-desktop/README.md) 包含源码启动、构建、浏览器回归、安装测试和真实模型验证命令。
 - [课程架构](Lore-app/lore-desktop/COURSE_ARCHITECTURE.md) 说明规划、生成、校验、缓存、恢复和学习进度之间的关系。
+
+## 版本更新
+
+当前版本 **v2.1.0**（2026-12-23）。本版接入课程反推引擎，新增术语与环境约束、独立大纲审校、课程质量报告、未验证证据如实标记与任务续跑，并把开课任务记录迁入「AI 开课 → 开课任务」。完整改动、验证情况与安装包校验信息见 [v2.1.0 更新说明](docs/releases/v2.1.0.md)，安装包与历史版本见 [Releases](https://github.com/MoiySQ/lore/releases/latest)。
 
 <details>
 <summary>维护者发布流程</summary>
 
 采用语义化版本 `主版本.次版本.补丁版本`。不兼容变更升主版本，兼容的新功能升次版本，修复和兼容性优化升补丁版本。同步更新桌面与前端的 npm 清单和锁文件、Tauri 配置、Cargo 清单和锁文件。完成本地验证并提交后，在仓库根目录执行以下命令。
+
+每个版本的更新说明写入 `docs/releases/v<版本>.md`（本版为 [v2.1.0 更新说明](docs/releases/v2.1.0.md)）。推送标签后由 CI 发布 Release：存在对应更新说明文件时以其为 Release 正文，否则回退为自动生成说明；若 Release 已手动创建并包含 `Lore-Setup.exe`，CI 会保留已发布安装包，缺少安装包时才上传 CI 构建产物。手动发布时使用 `--notes-file docs/releases/$tag.md` 并上传本地校验过的 `Lore-Setup.exe`。
 
 ```powershell
 $tag = node Lore-app/lore-desktop/desktop/check-version.cjs

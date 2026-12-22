@@ -113,6 +113,8 @@ function assemble(stage, shell, basePython, exportedUI) {
   copy(path.join(project, "preset", "skills"), path.join(resources, "preset", "skills"));
   copy(path.join(project, "templates"), path.join(resources, "templates"));
   copy(path.join(backend, "app"), path.join(runtime, "backend", "app"), runtimeSourceFilter);
+  copy(path.join(project, "curriculum-engine", "src", "lore_curriculum"),
+    path.join(resources, "curriculum-engine", "src", "lore_curriculum"), runtimeSourceFilter);
   copy(exportedUI, packagedFrontend);
 
   for (const entry of fs.readdirSync(basePython)) {
@@ -128,7 +130,9 @@ function assemble(stage, shell, basePython, exportedUI) {
   });
   run(python, [path.join(__dirname, "copy-runtime-python.py"), path.join(backend, "requirements.lock.txt"),
     path.join(packagedPython, "Lib", "site-packages")], backend);
-  run(path.join(packagedPython, "python.exe"), ["-c", "import app.desktop_app, sqlite3, ssl, uvicorn, pypdf, docx, pptx, openpyxl, PIL.Image"],
+  run(path.join(packagedPython, "python.exe"), ["-c",
+    "import app.desktop_app, sqlite3, ssl, uvicorn, pypdf, docx, pptx, openpyxl, PIL.Image; " +
+    "from app import lce_adapter; lce_adapter._load_engine()"],
     path.join(runtime, "backend"), {env: {...process.env, PYTHONHOME: packagedPython, PYTHONNOUSERSITE: "1",
       PYTHONPATH: "", PYTHONDONTWRITEBYTECODE: "1"}});
   fs.writeFileSync(path.join(resources, "lore-tauri.json"), JSON.stringify({layout: 3}), "utf8");

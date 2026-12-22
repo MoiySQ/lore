@@ -189,6 +189,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v5
         with:
           name: windows-installer
@@ -198,5 +201,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" release/Lore-Setup.exe \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' 2>/dev/null | grep -qx 'Lore-Setup.exe'; then
+            echo "Release $RELEASE_TAG already has Lore-Setup.exe; keeping the published installer."
+          elif gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/Lore-Setup.exe \
+              --repo "$GITHUB_REPOSITORY"
+          elif [ -f "docs/releases/$RELEASE_TAG.md" ]; then
+            gh release create "$RELEASE_TAG" release/Lore-Setup.exe \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --title "Lore $RELEASE_TAG" \
+              --notes-file "docs/releases/$RELEASE_TAG.md"
+          else
+            gh release create "$RELEASE_TAG" release/Lore-Setup.exe \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          fi

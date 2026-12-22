@@ -88,7 +88,7 @@ foreach ($case in 'python','language','design','management','web','csv','long') 
 
 ## Windows 打包与冒烟
 
-构建脚本会校验 Python 运行依赖版本和 wheel 记录。CI 使用 `backend/requirements.lock.txt` 创建生产环境。安装向导采用 Inno Setup 6.7，CI 固定为 6.7.3，简体中文译本位于 `desktop/installer-languages/`。
+构建脚本会校验 Python 运行依赖版本和 wheel 记录，并把独立课程反推引擎 `curriculum-engine/src/lore_curriculum` 随包复制到 `resources/curriculum-engine/src/lore_curriculum`；组装后会验证桌面包内 `app.lce_adapter` 能加载该引擎，避免安装版开课时缺失反推模块。CI 使用 `backend/requirements.lock.txt` 创建生产环境。安装向导采用 Inno Setup 6.7，CI 固定为 6.7.3，简体中文译本位于 `desktop/installer-languages/`。
 
 ```powershell
 winget install --id JRSoftware.InnoSetup -e
