@@ -1,4 +1,4 @@
----
+﻿---
 name: github-auto-sync
 description: 在 Lore 项目（MoiySQ/lore）每次完成代码、测试、文档或配置修改后，把本次改动的文件自动提交并推送到当前 GitHub 分支，并核验远端提交。用于完成任何功能/修复/文档改动后、或用户要求提交推送同步改动时。不用于纯问答、只读排查、无文件改动或用户明确要求暂不提交的场景。
 ---
@@ -7,7 +7,7 @@ description: 在 Lore 项目（MoiySQ/lore）每次完成代码、测试、文�
 
 目的：每次功能修改完成后，自动、可核验地把**本次改动**提交到 `MoiySQ/lore` 的当前分支并推送，避免改动只留在本地。本 skill 是仓库根 `AGENTS.md`“自动同步”约定的执行细则。
 
-> 仓库内版本位于 `Lore-app/../.dsh/skills/github-auto-sync/`（仓库根 `.dsh/skills/github-auto-sync/`），是唯一规范来源；用户级 `~/.dsh/skills/github-auto-sync/` 是从仓库安装的副本。修改时两边保持一致并提交仓库。
+> 仓库内版本位于仓库根 `.dsh/skills/github-auto-sync/`，是唯一规范来源；用户级 `~/.dsh/skills/github-auto-sync/` 是从仓库安装的副本。修改时先改仓库版本，再复制到用户级目录并提交仓库。
 
 ## 何时使用
 
