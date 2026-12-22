@@ -61,10 +61,16 @@ async def plan(intent, slug, provider, update, check):
     # its observable checks, then derives exactly `count` lessons.  The
     # standalone LCE engine validates assessment binding, prerequisites,
     # ordering, capacity and simulation before any Lore facts are written.
-    facts, compiled = await course_reverse.plan_with_engine(
-        run, provider, contract, domain,
-        research_hash=research_hash, research_context=research.model_context(), update=update,
-    )
+    try:
+        facts, compiled = await course_reverse.plan_with_engine(
+            run, provider, contract, domain,
+            research_hash=research_hash, research_context=research.model_context(), update=update,
+        )
+    except course_reverse.ReverseError as exc:
+        # ReverseError is a ValueError used by both the standalone engine and
+        # the bridge. Surface its structured code + message as a readable 422
+        # instead of letting the course job normalize it to "[internal]".
+        raise HTTPException(422, f"反推引擎校验未通过（{exc.code}）：{exc}") from None
     run.report(planning_strategy="reverse", milestones=len(facts.plan.milestones),
                engine_findings=len(compiled["report"].get("findings", [])),
                engine_score=compiled["report"].get("score"))

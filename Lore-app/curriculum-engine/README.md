@@ -54,9 +54,9 @@ python scripts/sample_courses.py --model deepseek-v4.1-flash-1214 --real --subje
 
 `course_pipeline.plan()` → `course_reverse.plan_with_engine()`：
 
-1. 模型输出 `reverse_assess`（结课实作、可观察证据、失败条件、检查项）与 `reverse_outline`（逐课目标/先修/示范/练习/证据/恢复/覆盖），`Run.call` 负责 JSON Schema 约束与有限修复。
+1. 模型输出 `reverse_assess`（结课实作、可观察证据、失败条件、检查项）与 `reverse_outline`（逐课目标/先修/示范/练习/证据/恢复/覆盖，以及课程核心术语 terms 与本地实践环境 environments）；`reverse_review` 独立审校大纲、验收与契约是否一致（至多 5 轮：有阻断则把当前大纲与 evidence/suggestion 交给修订再审，load 冲突时优先删减或后移，同课 terms 内首次讲解的能力不算缺少前置；阻断落在验收上时先修订 assessment）。`Run.call` 负责 JSON Schema 约束与有限修复。
 2. `compile_reverse` 把大纲编译为引擎 `Request`，调用 `design_curriculum` 与 `validate_curriculum`；不通过则抛错（HTTP 422），不写入半成品。
 3. `facts_from_plan` 把引擎计划投影为桌面 `CourseFacts`，经 `plan_quality` 与课程图校验后保存 `course-facts.json`。
-4. 后续逐课 `activities` / `explain` / `example` / 复核 / 编译 / 验证沿用原有管线，但输入来自新的事实模型。
+4. 逐课 `activities` / `explain` / `example` / 复核 / 编译 / 验证沿用原有管线，但输入来自新的事实模型；术语与环境随计划投影到课程术语表与课时作用域。
 
 桌面后端 `lore-desktop/backend` 的测试通过 `LORE_E2E_FIXTURE=1` 使用固定回复，隔离数据目录，不调用真实模型。历史无 `course-facts.json` 的课程保持只读回退到 `curriculum.yaml`。

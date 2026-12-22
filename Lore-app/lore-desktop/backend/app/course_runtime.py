@@ -276,6 +276,9 @@ class Run:
             elif getattr(schema, "__name__", "") == "ReverseOutline":
                 from .course_reverse import coerce_reverse_outline_payload
                 value = coerce_reverse_outline_payload(value)
+            elif getattr(schema, "__name__", "") == "ReverseReview":
+                from .course_reverse import coerce_reverse_review_payload
+                value = coerce_reverse_review_payload(value)
             # Some OpenAI-compatible gateways omit a deterministic reference
             # field from section JSON. It can be completed from the immutable
             # lesson scope without inventing content or weakening validation.
@@ -437,6 +440,20 @@ class Run:
                         # not send a misleading repair request that can increase
                         # context size and trigger another empty response.
                         empty_attempts += 1
+                        if (
+                            role == "reverse_review"
+                            and info.get("reasoning_chunks")
+                            and output_bumps >= 1
+                        ):
+                            # Reverse outline review already starts with a wide
+                            # budget (18k). One widened retry proved enough in
+                            # real runs; further attempts only burn minutes on
+                            # reasoning-only output, so stop and report it.
+                            raise ProposalRejected(
+                                role,
+                                "独立审校连续两次只输出推理内容、未给出审校结论；"
+                                "请压缩审校范围或使用输出更稳定的模型后重试。",
+                            ) from None
                         if empty_attempts < min(3, max_repair_attempts + 2) and not (
                             role == "review" and (max_repair_attempts == 0 or info.get("reasoning_chunks"))
                         ):

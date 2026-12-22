@@ -335,3 +335,28 @@ def test_empty_reasoning_exhaustion_widens_budget_and_explains(tmp_path, monkeyp
     assert run.stats["last_failure"]["kind"] == "truncated"
     assert "仅修订当前对象" not in json.dumps(run.stats, ensure_ascii=False)
     assert not runtime._pending
+
+
+def test_reverse_review_reasoning_exhaustion_retries_once_with_widened_budget(tmp_path, monkeypatch):
+    seen = []
+
+    async def always_empty(provider, messages, **options):
+        seen.append(provider.get("max_output_tokens"))
+        observe = runtime.llm.request_observer.get()
+        observe("model_stream_summary", finish_reason="length", reasoning_chunks=120)
+        raise runtime.llm.EmptyModelResponse()
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", always_empty)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    with pytest.raises(HTTPException) as failure:
+        asyncio.run(run.call(
+            PROVIDER, "reverse_review", {"contract": {"lessons": 3}}, Review,
+        ))
+    assert failure.value.status_code == 502
+    assert "独立审校" in failure.value.detail
+    assert len(seen) == 2 and seen[0] == 18000 and seen[1] > seen[0]
+    assert run.stats["output_budget_bumps"] == 1
+    assert run.stats["last_failure"]["kind"] == "truncated"
+    assert not runtime._pending

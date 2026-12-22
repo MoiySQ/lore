@@ -90,3 +90,39 @@ def test_bridge_is_deterministic():
     second = lce_adapter.facts_from_plan(plan, subject="文本报告入门").model_dump(mode="json")
 
     assert first == second
+
+
+def test_engine_plan_projects_terms_and_environments():
+    request = _request()
+    request["terms"] = [dict(
+        id="term.report", title="汇总", aliases=["合计"], at="a",
+        meaning="把多行输入按规则合并后的结果", purpose="用统一口径核对结果", example="合计三行数字",
+        misconception="把汇总当成简单罗列",
+    )]
+    request["capabilities"][0]["terminology"] = ["term.report"]
+    request["environments"] = [dict(
+        id="env.shell", name="本地终端", kind="python_runtime", at="a", purpose="运行报告脚本",
+        owner="学习者本地", directory="课程工作区", setup="打开终端并确认 Python 可用",
+        run="运行本课脚本", verify="输出与说明一致", cleanup="关闭终端", recover="重新打开终端",
+    )]
+    request["capabilities"][0]["environment"] = "env.shell"
+    plan = lce_adapter.design_curriculum(request)
+    facts = lce_adapter.facts_from_plan(plan, subject="文本报告入门", level="零基础")
+
+    assert facts.terms[0].key == "report"
+    assert facts.terms[0].term == "汇总"
+    assert facts.terms[0].lesson == "a"
+    assert facts.terms[0].aliases == ["合计"]
+    environment = facts.plan.project.environments[0]
+    assert environment.id == "env.shell"
+    assert environment.name == "本地终端"
+    assert environment.kind == "python_runtime"
+    assert environment.setup == ["打开终端并确认 Python 可用"]
+    assert environment.network == "local"
+    outlines = facts.outlines()
+    assert outlines[0]["environments"] == ["env.shell"]
+    from app import glossary
+    entries = glossary.from_facts(facts)
+    assert [entry.term for entry in entries] == ["汇总"]
+    assert "合计" in entries[0].aliases
+    assert "把汇总当成简单罗列" in entries[0].course_context

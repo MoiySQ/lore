@@ -302,6 +302,37 @@ def facts_from_plan(
     capability_by_id.update({cap["id"]: {"milestone": cap.get("milestone"), "title": cap.get("title")}
                              for cap in request.get("capabilities", [])})
 
+    environment_specs: list[dict[str, Any]] = []
+    environment_ids: set[str] = set()
+    for item in request.get("environments") or []:
+        env_id = str(item.get("id") or "").strip()
+        if not env_id:
+            continue
+        purpose = clip(item.get("purpose"), 600, "用于完成本课程的实践任务")
+        name = clip(item.get("name"), 80, "") or purpose[:60]
+        kind = str(item.get("kind") or "generic").strip().lower()
+        if kind not in {"web_lab", "python_runtime", "node_runtime", "data_workspace", "generic"}:
+            kind = "generic"
+
+        def steps(key: str, limit: int = 12) -> list[str]:
+            values = [clip(line, 400) for line in str(item.get(key) or "").splitlines() if clip(line, 400)]
+            return values[:limit]
+
+        setup = steps("setup") or ["按本课说明准备本地练习目录"]
+        verify = steps("verify") or ["核对本课实操要求的输出"]
+        cleanup = steps("cleanup")
+        environment_specs.append({
+            "id": env_id,
+            "name": name,
+            "kind": kind,
+            "purpose": purpose,
+            "setup": setup,
+            "verify": verify,
+            "cleanup": cleanup or ["结束后停止正在运行的进程并保留练习文件"],
+            "network": "local",
+        })
+        environment_ids.add(env_id)
+
     used_titles: set[str] = set()
     milestone_order: list[str] = []
     grouped: dict[str, dict[str, Any]] = {}
@@ -328,9 +359,14 @@ def facts_from_plan(
         evidence = "；".join(clip(capability_by_id[key].get("evidence"), 300) for key in teaches)
         milestone_caps = [capability_by_id.get(key) for key in teaches]
         goal = clip(evidence or title, 600, f"完成「{title}」")
+        embedded_environments = []
+        for environment_id in [lesson.get("environment"), *(lesson.get("environments") or [])]:
+            if environment_id and environment_id in environment_ids and environment_id not in embedded_environments:
+                embedded_environments.append(environment_id)
         grouped[label]["lessons"].append({
             "title": title, "teaches": teaches, "goal": goal,
-            "environments": [], "embedded_tools": [],
+            "environments": embedded_environments,
+            "embedded_tools": [],
         })
         for key in teaches:
             if key not in grouped[label]["capabilities"]:
@@ -415,6 +451,26 @@ def facts_from_plan(
         minutes_per_lesson = int(request.get("session_minutes") or 40)
     profile = domain if domain is not None else domain_profile(deliverable)
     profile_payload = profile.model_dump(mode="json") if hasattr(profile, "model_dump") else profile
+    term_rows: list[dict[str, Any]] = []
+    for term in request.get("terms") or []:
+        term_id = str(term.get("id") or "").strip()
+        key = term_id.split(".", 1)[-1] if term_id else ""
+        lesson_id = str(term.get("at") or "").strip()
+        if not key:
+            continue
+        if lesson_id not in capability_by_id:
+            raise ValueError(f"术语 {term_id} 指向未教授的课时 {lesson_id}")
+        meaning = clip(term.get("meaning"), 600, "本课程需要理解的核心术语")
+        term_rows.append({
+            "key": key,
+            "term": clip(term.get("title"), 80, key),
+            "aliases": [clip(alias, 80) for alias in (term.get("aliases") or []) if clip(alias, 80)][:8],
+            "meaning": meaning,
+            "purpose": clip(term.get("purpose"), 600, meaning),
+            "example": clip(term.get("example"), 800, ""),
+            "misconception": clip(term.get("misconception"), 800, ""),
+            "lesson": lesson_id,
+        })
     facts = CourseFacts.model_validate({
         "version": "course-compiler.4",
         "contract": {
@@ -433,7 +489,7 @@ def facts_from_plan(
             "route": clip(route, 60, "反推引擎"),
         },
         "plan": {
-            "project": {"files": [], "interfaces": [], "formats": [], "environments": [], "plugins": []},
+            "project": {"files": [], "interfaces": [], "formats": [], "environments": environment_specs, "plugins": []},
             "capabilities": capability_rows,
             "milestones": milestones,
             "final_checks": list(range(1, len(must_have) + 1)),
@@ -441,5 +497,6 @@ def facts_from_plan(
         "domain": profile_payload,
         "research_hash": research_hash,
         "designs": designs,
+        "terms": term_rows,
     })
     return facts

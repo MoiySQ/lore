@@ -48,6 +48,7 @@ ROLE_POLICIES: dict[str, GenerationPolicy] = {
     # empty answer. Keep enough headroom for reasoning plus the final object.
     "reverse_assess": GenerationPolicy("reverse_assess", 9000, 300, 1),
     "reverse_outline": GenerationPolicy("reverse_outline", 24000, 480, 1),
+    "reverse_review": GenerationPolicy("reverse_review", 18000, 300, 1),
     "generate": GenerationPolicy("generate", 16000, 420, 1),
     "activities": GenerationPolicy("activities", 5200, 300, 1),
     "explain": GenerationPolicy("explain", 4800, 300, 1),
@@ -113,6 +114,14 @@ def policy_for(
             # Reasoning tokens share this budget; short courses still need a
             # floor that leaves room for reasoning before any JSON text.
             output_tokens = min(30000, max(output_tokens, 12000 + count * 400))
+    if role == "reverse_review":
+        # Reviewing a long outline means reading every lesson description
+        # before emitting findings; the reasoning stream alone consumed an
+        # 8k and then a 12k budget on a three-lesson course in real runs before
+        # succeeding at 18k. Scale the cap with lesson count while keeping the
+        # same ceiling as the outline.
+        count = _lesson_count(output_hint) or 8
+        output_tokens = min(24000, max(18000, 9000 + count * 300))
     return GenerationPolicy(
         role=policy.role,
         max_output_tokens=output_tokens,

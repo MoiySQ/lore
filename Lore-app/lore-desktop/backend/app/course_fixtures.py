@@ -109,8 +109,24 @@ def scenario_fixture(role: str, data: dict) -> dict | None:
                                 practice=f"独立完成{title}的迁移练习",
                                 evidence=f"提交{title}的结果并说明依据",
                                 recover=f"回看{title}的规则并重新核对输入",
-                                assesses=assessed))
-        return dict(lessons=lessons)
+                                assesses=assessed, terms=["rule"] if i == 1 else [],
+                                environment=f"env{i}" if count > 2 else "local"))
+        environments = [dict(key="local", name="本地练习环境", kind="generic",
+                             purpose="完成本课迁移练习", setup=["准备纸笔或本地文本编辑器"],
+                             verify=["能写下每一步结果"], cleanup=["保存练习记录"],
+                             recover=["重新阅读本课规则"])]
+        if count > 2:
+            environments = [dict(key=f"env{i}", name=f"第 {i} 课练习环境", kind="generic",
+                                 purpose=f"完成第 {i} 课迁移练习", setup=[f"准备第 {i} 课练习材料"],
+                                 verify=["能写下每一步结果"], cleanup=["保存练习记录"],
+                                 recover=["重新阅读本课规则"]) for i in range(1, count + 1)]
+        return dict(lessons=lessons,
+                    terms=[dict(key="rule", term="核心规则", aliases=[], meaning="本课用来判断和核对结果的基本规则",
+                                purpose="保证每一步结果可以核对", example="按规则逐步处理输入",
+                                misconception="凭感觉跳过核对")],
+                    environments=environments)
+    if role == "reverse_review":
+        return {"findings": []}
     if role == "plan":
         ids = [f"fixture.{domain}.{i}" for i in range(1, 3)]
         cards = [dict(id=ids[i], name=title, requires=ids[:i], evidence=goal, transfer="更换输入材料",
@@ -180,8 +196,20 @@ def fixture(role: str, data: dict) -> dict:
                                 practice=f"第 {i} 课：根据方法列筛选并统计{title}的请求数量",
                                 evidence="指出请求方法并给出准确的请求数量",
                                 recover="回看请求方法的含义并重新核对列表",
-                                assesses=assessed))
-        return dict(lessons=lessons)
+                                assesses=assessed, terms=["request"] if i == 1 else [],
+                                environment="browser"))
+        return dict(lessons=lessons,
+                    terms=[dict(key="request", term="请求方法", aliases=["方法列"],
+                                meaning="服务器处理请求所用的方式", purpose="帮助辨认 GET 与 POST",
+                                example="GET 读取，POST 提交", misconception="把状态码当成请求方法")],
+                    environments=[dict(key="browser", name="浏览器开发者工具", kind="web_lab",
+                                       purpose="观察并筛选网络请求",
+                                       setup=["打开浏览器开发者工具", "切换到网络面板"],
+                                       verify=["刷新页面后能看到请求记录"],
+                                       cleanup=["关闭开发者工具前保存记录"],
+                                       recover=["重新打开网络面板并刷新页面"])])
+    if role == "reverse_review":
+        return {"findings": []}
     if role == "roadmap":
         return dict(project=dict(files=[], interfaces=[], formats=[]), final_checks=[1],
                     stages=[dict(deliverable=f"完成第 {i} 份诊断", evidence=["指出请求方法", "给出统计依据"],

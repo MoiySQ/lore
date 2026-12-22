@@ -133,6 +133,8 @@ class Artifact(Record):
 
 class EnvironmentRequirement(Record):
     id: Text
+    name: str = ""
+    kind: Text = "generic"
     at: Text
     purpose: Text
     owner: Text

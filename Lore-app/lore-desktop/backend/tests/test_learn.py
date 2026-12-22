@@ -27,7 +27,7 @@ def test_learning_intent(tmp_path, monkeypatch, client):
     assert res.status_code == 200, res.text
     data = res.json()
     assert data["summary"]["name"] == "网络原理入门"
-    assert calls == ["contract", "reverse_assess", "reverse_outline"]
+    assert calls == ["contract", "reverse_assess", "reverse_outline", "reverse_review"]
     assert len(client.get("/api/courses", params=params).json()) == 1
     nodes = data["curriculum"]["nodes"]
     assert len(nodes) == 3 and nodes[-1]["checkpoint"]["task"]
@@ -57,10 +57,27 @@ def test_plan_requires_valid_order_before_saving(tmp_path, monkeypatch, client, 
     monkeypatch.setattr(course_fixtures, "fixture", draft)
     params = {"workspace": str(tmp_path)}
     res = client.post("/api/courses/learn", params=params, json={"goal": "用三节学习网络"})
-    assert calls == ["contract", "reverse_assess", "reverse_outline", "reverse_outline"]
+    expected = ["contract", "reverse_assess", "reverse_outline", "reverse_outline"]
+    if repair:
+        expected.append("reverse_review")
+    assert calls == expected
     if not repair:
         assert res.status_code == 502
         assert not client.get("/api/courses", params=params).json()
     else:
         assert res.is_success, res.text
         assert res.json()["curriculum"]["nodes"][0]["requires"] == []
+
+
+def test_reverse_engine_error_surfaces_as_readable_422(tmp_path, monkeypatch, client):
+    from app import course_reverse
+
+    async def reject(*args, **kwargs):
+        raise course_reverse.ReverseError("outline_review", "独立大纲审校仍有 1 个阻断问题")
+
+    monkeypatch.setattr(course_reverse, "plan_with_engine", reject)
+    params = {"workspace": str(tmp_path)}
+    res = client.post("/api/courses/learn", params=params, json={"goal": "用三节学习网络"})
+    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == "反推引擎校验未通过（outline_review）：独立大纲审校仍有 1 个阻断问题"
+    assert not client.get("/api/courses", params=params).json()

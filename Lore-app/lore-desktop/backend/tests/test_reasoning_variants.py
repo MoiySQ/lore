@@ -203,6 +203,14 @@ def test_qualified_deepseek_flash_uses_bounded_course_effort():
     assert selected["max_output_tokens"] == 3600
 
 
+def test_reverse_roles_also_use_bounded_course_effort_for_flash():
+    provider = {"model": "deepseek-v4.1-flash", "api_format": "openai_chat"}
+    for route in ("reverse_assess", "reverse_outline", "reverse_review"):
+        selected = model_calling.prepare_provider(provider, route).provider
+        assert selected["_course_effort"] == "none"
+        assert "_course_effort" not in provider
+
+
 def test_custom_deepseek_relay_prefers_complete_structured_response():
     selected = model_calling.prepare_provider(
         {

@@ -449,6 +449,7 @@ def course_provider(provider: dict[str, Any], route: str) -> dict[str, Any]:
     ):
         return selected
     if route in {"plan", "roadmap", "stage_lessons", "contract", "project", "discipline", "teaching", "explain", "example", "activities", "review",
+                 "reverse_assess", "reverse_outline", "reverse_review",
                  "course_blueprint", "course_stage", "course_section", "course_review",
                  "produce_content", "produce_quiz", "dispatch"}:
         selected["_course_effort"] = "none"

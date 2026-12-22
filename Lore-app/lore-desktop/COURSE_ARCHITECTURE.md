@@ -9,7 +9,7 @@
 | 阶段 | 产物和约束 | 主要入口 |
 | --- | --- | --- |
 | 理解目标 | `LearningContract` 记录已知能力、环境、成果、限制、必学项与验收要求。用户给出的课数和时间限制参与范围计算。 | [规划策略](backend/app/course_planning.py)、[资料检索](backend/app/course_research.py) |
-| 反推大纲 | `reverse_assess` 从交付成果反推验收检查项，`reverse_outline` 按验收证据反推每课能力、标题、示范、练习、证据与恢复安排。确定性引擎绑定检查项与课时，计算能力闭包、先修关系、顺序、时间预算、资源与环境约束，并模拟学习路径；不满足约束的提案先按规则返修。 | [反推编排](backend/app/course_reverse.py)、[引擎适配](backend/app/lce_adapter.py)、[反向审计](../curriculum-engine/src/lore_curriculum/reverse.py) |
+| 反推大纲 | `reverse_assess` 从交付成果反推验收检查项，`reverse_outline` 按验收证据反推每课能力、标题、示范、练习、证据与恢复安排，并声明课程核心术语（terms）与本地实践环境（environments），每课绑定首次讲解的术语与实际使用的环境。独立审校 `reverse_review` 检查大纲、验收与契约在术语、环境、先修、阶段容量和验收覆盖上是否一致：阻断项必须逐字引用原文证据；修订时把当前大纲与阻断意见一起交给 `reverse_outline`，补前置与术语、压缩或拆分超载内容，再审校；冲突时 load 优先（删减或后移，不向已满课堆叠新前置与步骤），审校把同课 terms 内首次讲解的能力视为正在教学而非缺少前置；最多审校 5 轮，仍有阻断则失败；阻断意见落在 assessment 上时先修订 assessment 再重写大纲。确定性引擎绑定检查项与课时，计算能力闭包、先修关系、顺序、时间预算、资源与环境约束，并模拟学习路径；不满足约束的提案先按规则返修。 | [反推编排](backend/app/course_reverse.py)、[引擎适配](backend/app/lce_adapter.py)、[反向审计](../curriculum-engine/src/lore_curriculum/reverse.py) |
 | 投影与校验 | 引擎计划经校验后投影为 `CourseFacts`：里程碑含阶段成果与课时，课时引用能力，能力记录先修关系与需求编号。再检查能力依赖、需求覆盖和课程图；通过后保存 `course-facts.json`，从同一份事实生成大纲、图谱与单课上下文。 | [课程事实](backend/app/course_facts.py)、[质量检查](backend/app/course_gates.py)、[课程存储](backend/app/curriculum_store.py) |
 | 设计课时 | `activities` 先产出快速自测、独立实操和进阶挑战。里程碑末课另有独立验收。编程领域教授构建类能力（`kind=construction`）的课时，`apply` 必须是带完整可运行 `sample_code` 的编程实操，只比较程序标准输出，禁止用空 `sample_code` 的纯文本填空替代。`explain` 和 `example` 各生成一个 `Section`，并核对引用的能力。 | [生成编排](backend/app/course_pipeline.py)、[角色数据结构](backend/app/course_compiler.py) |
 | 复核与返修 | `review` 把问题定位到具体对象、字段和证据。示例或参考代码与课文规则冲突、缺少已声明校验、照抄示例得不到所述结果、概念口径自相矛盾等影响正确性或可复现性的问题必须标为阻断项，不能降格为建议放过。先修题目，再修受影响的讲解或示例。修改题目后重新核对两段课文。最多两轮内容返修，仍有阻断项则失败。 | [生成编排](backend/app/course_pipeline.py) |
@@ -18,7 +18,7 @@
 
 ## 哪些工作可以并行或复用
 
-规划阶段固定为两次结构化模型调用：`reverse_assess` 先给出验收任务、证据、失败条件与检查项；`reverse_outline` 再按学习契约、验收证据和可选资料摘要反推课时。课数与范围仍由[规划策略](backend/app/course_planning.py)决定，单门课程范围为 1 至 120 课。模型输出由 [Run 运行时](backend/app/course_runtime.py) 做 Schema 归一化与有限返修，随后由独立引擎完成确定性校验和投影；失败会返回 422 并给出原因，不会写入半成品。
+规划阶段为结构化模型调用循环：`reverse_assess` 先给出验收任务、证据、失败条件与检查项；`reverse_outline` 再按学习契约、验收证据和可选资料摘要反推课时、术语与环境；`reverse_review` 独立审校大纲并返回 findings，无阻断即通过；有阻断时把当前大纲与阻断意见（evidence/suggestion）带入下一轮 `reverse_outline` 修订并再审校，最多 5 轮，仍存在阻断则失败。课数与范围仍由[规划策略](backend/app/course_planning.py)决定，单门课程范围为 1 至 120 课。模型输出由 [Run 运行时](backend/app/course_runtime.py) 做 Schema 归一化与有限返修（空回复或截断时按需放宽输出预算），随后由独立引擎完成确定性校验和投影；失败会返回 422 并给出原因，不会写入半成品。
 
 引擎位于 `Lore-app/curriculum-engine`，不导入桌面工程：`reverse.py` 检查从验收要求反推能力时的证据覆盖、替代条件与候选剪枝；`engine.py` 负责 `design / validate / simulate / repair / explain`；`binding.py` 把验收检查项绑定到唯一课时的证据所有者并要求最终检查落在最后一课；`workspace.py` 核对可执行材料、多输入变体与示范输出的字面一致性；`graph.py` 与 `evaluation.py` 处理依赖图、先后关系与分维度评分。适配层 `lce_adapter.py` 把 `CourseFacts` 反译成引擎请求，并把通过的引擎计划投影回 `CourseFacts`。课件生成、复核、编译与发布仍沿用原有链路与同一套发布校验。
 

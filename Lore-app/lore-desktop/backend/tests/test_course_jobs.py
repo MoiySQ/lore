@@ -195,7 +195,7 @@ def test_confirmed_contract_is_saved_and_part_of_request_identity():
         course = ready["course"]
         assert course["name"] == contract["subject"]
         assert course["contract"]["environment"] == contract["environment"]
-        assert ready["metrics"]["planning_requests"] == 2
+        assert ready["metrics"]["planning_requests"] == 3
         assert ready["metrics"]["planning_strategy"] == "reverse"
         assert len(course["outline"]) == 3
         assert course["capabilities"] and course["milestones"] and course["final_checks"] == [1, 2, 3]
@@ -306,7 +306,7 @@ def test_explanation_and_example_start_concurrently(monkeypatch):
     with TestClient(app) as client:
         enqueue(client, goal="学习网络原理，共6课", all_lessons=True)
         ready = wait_for_job(client, "ready")
-        assert ready["metrics"]["planning_requests"] == 3
+        assert ready["metrics"]["planning_requests"] == 4
         assert all(barrier.is_set() for barrier in barriers)
 
 
@@ -409,8 +409,8 @@ def test_optimized_lesson_chain_combines_semantic_review(monkeypatch):
         enqueue(client, goal="学习网络原理，共2课", all_lessons=True)
         ready = wait_for_job(client, "ready")
 
-    assert ready["metrics"]["requests"] == 11
-    assert ready["metrics"]["planning_requests"] == 3
+    assert ready["metrics"]["requests"] == 12
+    assert ready["metrics"]["planning_requests"] == 4
     assert seen.count("review") == 2
     assert seen.count("activities") == 2
     assert seen.count("explain") == 2

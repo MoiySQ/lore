@@ -57,6 +57,9 @@ def read_lesson(slug: str, node_id: str, workspace: str | None = None) -> dict[s
         facts = course_facts.load(base)
         environment_ids = node.get("environments") or []
         environment_specs = facts.plan.project.environments if facts else []
+        fact_terms = list(getattr(facts, "terms", []) or []) if facts else []
+        glossary_entries = glossary.from_facts(facts) if fact_terms else glossary.load(base)
+        key_terms = [item.term for item in fact_terms if item.lesson == node_id]
         return {
             "markdown": content.decode("utf-8-sig"),
             "version": hashlib.sha256(content).hexdigest(),
@@ -65,7 +68,8 @@ def read_lesson(slug: str, node_id: str, workspace: str | None = None) -> dict[s
             "concepts": node["concepts"],
             "prerequisites": [n["title"] for n in _node_map(slug).values() if n["id"] in node["prerequisites"]],
             "task": node["practice"],
-            "terms": glossary.for_lesson(glossary.load(base), node.get("concepts") or []),
+            "terms": glossary.for_lesson(glossary_entries, node.get("concepts") or [], key_terms),
+            "key_terms": key_terms,
             "environments": course_environments.cards(base, slug, environment_specs, environment_ids),
             "embedded_tools": [_embedded_tool_card(tool, slug) for tool in node.get("embedded_tools", [])],
             "exercises": exercises,
@@ -120,7 +124,10 @@ def execute_embed(slug: str, node_id: str, embed_id: str, payload: EmbeddedExecu
 def get_glossary(slug: str, workspace: str | None = None) -> dict[str, Any]:
     with bound_workspace(workspace):
         require_subject(slug)
-        return {"entries": [entry.as_dict() for entry in glossary.load(cs.subject_dir(slug))]}
+        base = cs.subject_dir(slug)
+        facts = course_facts.load(base)
+        entries = glossary.from_facts(facts) if facts is not None and getattr(facts, "terms", None) else glossary.load(base)
+        return {"entries": [entry.as_dict() for entry in entries]}
 
 
 def _node_map(slug: str) -> dict[str, dict[str, Any]]:

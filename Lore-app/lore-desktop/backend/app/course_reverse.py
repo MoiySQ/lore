@@ -9,6 +9,7 @@ simulation first.
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Literal
 
@@ -84,6 +85,8 @@ class ReverseLesson(BaseModel):
     evidence: str = Field(min_length=2, max_length=800)
     recover: str = Field(default="", max_length=1600)
     assesses: list[str] = Field(default_factory=list, max_length=8)
+    terms: list[str] = Field(default_factory=list, max_length=8)
+    environment: str = ""
 
     @field_validator("title", "stage", "demo", "practice", "evidence")
     @classmethod
@@ -101,10 +104,191 @@ class ReverseLesson(BaseModel):
             raise ValueError("同一课 assesses 中有重复验收项")
         return keys
 
+    @field_validator("terms", mode="before")
+    @classmethod
+    def _terms(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            value = [part for part in re.split(r"[,，、;；\s]+", value) if part.strip()]
+        if value is None:
+            return []
+        if not isinstance(value, (list, tuple)):
+            return value
+        keys: list[str] = []
+        for item in value:
+            raw = item.get("key") if isinstance(item, dict) else item
+            key = _key(raw)
+            if key and key not in keys:
+                keys.append(key)
+        return keys
+
+    @field_validator("environment", mode="before")
+    @classmethod
+    def _environment(cls, value: Any) -> str:
+        if isinstance(value, dict):
+            value = value.get("key") or value.get("id") or value.get("environment") or ""
+        return _key(value)
+
+
+ENVIRONMENT_KINDS = ("web_lab", "python_runtime", "node_runtime", "data_workspace", "generic")
+_ENV_KIND_ALIASES = {
+    "python": "python_runtime", "python_runtime": "python_runtime", "python3": "python_runtime",
+    "node": "node_runtime", "node_runtime": "node_runtime", "javascript": "node_runtime",
+    "web": "web_lab", "web_lab": "web_lab", "browser": "web_lab",
+    "data": "data_workspace", "data_workspace": "data_workspace", "dataset": "data_workspace",
+    "generic": "generic", "local": "generic", "shell": "generic", "terminal": "generic",
+    "workspace": "generic",
+}
+
+
+def _slug(value: Any, label: str) -> str:
+    key = _key(value)
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", key):
+        raise ValueError(f"{label} 必须是以小写字母开头的英文、数字或短横线")
+    return key
+
+
+def _step_list(value: Any) -> Any:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [part.strip() for part in re.split(r"\r?\n+", value) if part.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item or "").strip()]
+    return value
+
+
+class ReverseTerm(BaseModel):
+    """A core term the learner must understand before using it in practice."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1, max_length=40)
+    term: str = Field(min_length=2, max_length=80)
+    aliases: list[str] = Field(default_factory=list, max_length=8)
+    meaning: str = Field(min_length=4, max_length=600)
+    purpose: str = Field(min_length=4, max_length=600)
+    example: str = Field(default="", max_length=800)
+    misconception: str = Field(default="", max_length=800)
+
+    @field_validator("key", mode="before")
+    @classmethod
+    def _key_format(cls, value: Any) -> str:
+        return _slug(value, "术语 key")
+
+    @field_validator("term", "meaning", "purpose", "example", "misconception", mode="before")
+    @classmethod
+    def _text(cls, value: Any) -> str:
+        return str(value or "").strip()
+
+    @field_validator("aliases", mode="before")
+    @classmethod
+    def _aliases(cls, value: Any) -> list[str]:
+        if isinstance(value, str):
+            value = [part for part in re.split(r"[,，、;；/\n]+", value) if part.strip()]
+        if value is None:
+            return []
+        if not isinstance(value, (list, tuple)):
+            return value
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in value:
+            text = str(item or "").strip()
+            if text and text.casefold() not in seen:
+                seen.add(text.casefold())
+                out.append(text[:80])
+        return out
+
+
+class ReverseEnvironment(BaseModel):
+    """Declarative local practice environment required by at least one lesson."""
+
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=2, max_length=80)
+    kind: str = "generic"
+    purpose: str = Field(min_length=4, max_length=600)
+    setup: list[str] = Field(min_length=1, max_length=12)
+    verify: list[str] = Field(min_length=1, max_length=12)
+    cleanup: list[str] = Field(default_factory=list, max_length=12)
+    recover: list[str] = Field(default_factory=list, max_length=12)
+
+    @field_validator("key", mode="before")
+    @classmethod
+    def _key_format(cls, value: Any) -> str:
+        return _slug(value, "环境 key")
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _kind(cls, value: Any) -> str:
+        raw = str(value or "generic").strip().lower().replace("-", "_").replace(" ", "_")
+        if raw not in _ENV_KIND_ALIASES:
+            raise ValueError("环境 kind 只支持：" + "、".join(ENVIRONMENT_KINDS))
+        return _ENV_KIND_ALIASES[raw]
+
+    @field_validator("name", "purpose", mode="before")
+    @classmethod
+    def _text(cls, value: Any) -> str:
+        return str(value or "").strip()
+
+    @field_validator("setup", "verify", "cleanup", "recover", mode="before")
+    @classmethod
+    def _steps(cls, value: Any) -> Any:
+        return _step_list(value)
+
+
+class ReverseFinding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    severity: Literal["blocking", "minor"]
+    category: Literal["requirements", "prerequisites", "terms", "environment", "assessment", "stage", "load"]
+    evidence: str = Field(min_length=2, max_length=400)
+    suggestion: str = Field(min_length=2, max_length=400)
+    lessons: list[int] = Field(default_factory=list, max_length=12)
+
+    @field_validator("evidence", "suggestion", mode="before")
+    @classmethod
+    def _text(cls, value: Any) -> str:
+        return str(value or "").strip()
+
+
+class ReverseReview(BaseModel):
+    """Independent review of an outline before it is compiled into facts."""
+
+    model_config = ConfigDict(extra="forbid")
+    findings: list[ReverseFinding] = Field(default_factory=list, max_length=16)
+
+
+def coerce_reverse_review_payload(value: Any) -> Any:
+    if isinstance(value, list):
+        value = {"findings": value}
+    if not isinstance(value, dict):
+        return value
+    findings = value.get("findings")
+    if findings is None:
+        return {**value, "findings": []}
+    if isinstance(findings, dict):
+        findings = [findings]
+    if not isinstance(findings, list):
+        return value
+    cleaned = []
+    for item in findings:
+        if not isinstance(item, dict):
+            cleaned.append(item)
+            continue
+        row = dict(item)
+        lessons = row.get("lessons")
+        if isinstance(lessons, (int, str)) and not isinstance(lessons, bool):
+            row["lessons"] = [lessons]
+        for key in ("severity", "category"):
+            if isinstance(row.get(key), str):
+                row[key] = row[key].strip().lower()
+        cleaned.append(row)
+    return {**value, "findings": cleaned}
+
 
 class ReverseOutline(BaseModel):
     model_config = ConfigDict(extra="forbid")
     lessons: list[ReverseLesson] = Field(min_length=1, max_length=120)
+    terms: list[ReverseTerm] = Field(default_factory=list, max_length=120)
+    environments: list[ReverseEnvironment] = Field(default_factory=list, max_length=24)
 
 
 def coerce_reverse_assessment_payload(payload: Any) -> Any:
@@ -148,6 +332,78 @@ def coerce_reverse_outline_payload(payload: Any) -> Any:
         lessons = list(lessons.values())
     if not isinstance(lessons, list):
         return payload
+    declared_terms = raw.get("terms") or raw.get("glossary") or []
+    if isinstance(declared_terms, dict):
+        declared_terms = [
+            dict(value, key=value.get("key") or value.get("term") or name) if isinstance(value, dict)
+            else {"key": name, "term": name, "meaning": str(value), "purpose": str(value)}
+            for name, value in declared_terms.items()
+        ]
+    if not isinstance(declared_terms, list):
+        declared_terms = []
+    terms: list[dict[str, Any]] = []
+    term_lookup: dict[str, str] = {}
+    for index, item in enumerate(declared_terms, 1):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("term") or item.get("name") or item.get("title") or "").strip()
+        raw_key = str(item.get("key") or item.get("id") or name).strip()
+        key = _key(raw_key)
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", key):
+            key = f"term-{index}"
+        aliases = item.get("aliases") or []
+        if isinstance(aliases, str):
+            aliases = [part for part in re.split(r"[,，、;；/\n]+", aliases) if part.strip()]
+        if not isinstance(aliases, list):
+            aliases = []
+        terms.append({
+            "key": key,
+            "term": name or raw_key,
+            "aliases": [str(alias).strip() for alias in aliases if str(alias or "").strip()],
+            "meaning": str(item.get("meaning") or item.get("definition") or item.get("explanation") or "").strip(),
+            "purpose": str(item.get("purpose") or item.get("why") or item.get("role") or item.get("usage") or "").strip(),
+            "example": str(item.get("example") or "").strip(),
+            "misconception": str(item.get("misconception") or item.get("misunderstanding") or "").strip(),
+        })
+        for candidate in (name, raw_key, *aliases):
+            text = str(candidate or "").strip()
+            if text:
+                term_lookup.setdefault(text.casefold(), key)
+                term_lookup.setdefault(_key(text), key)
+
+    declared_envs = raw.get("environments") or raw.get("environment_requirements") or []
+    if isinstance(declared_envs, dict):
+        declared_envs = [
+            dict(value, key=value.get("key") or value.get("id") or name) if isinstance(value, dict)
+            else {"key": name, "name": name, "purpose": str(value)}
+            for name, value in declared_envs.items()
+        ]
+    if not isinstance(declared_envs, list):
+        declared_envs = []
+    environments: list[dict[str, Any]] = []
+    env_lookup: dict[str, str] = {}
+    for index, item in enumerate(declared_envs, 1):
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("title") or item.get("key") or "").strip()
+        raw_key = str(item.get("key") or item.get("id") or name).strip()
+        key = _key(raw_key)
+        if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", key):
+            key = f"env-{index}"
+        env_lookup.setdefault(name.casefold(), key)
+        env_lookup.setdefault(raw_key.casefold(), key)
+        env_lookup.setdefault(_key(name), key)
+        env_lookup.setdefault(_key(raw_key), key)
+        environments.append({
+            "key": key,
+            "name": name or raw_key,
+            "kind": item.get("kind") or "generic",
+            "purpose": str(item.get("purpose") or item.get("why") or "").strip(),
+            "setup": _step_list(item.get("setup") or item.get("install") or item.get("steps")),
+            "verify": _step_list(item.get("verify") or item.get("check") or item.get("checks")),
+            "cleanup": _step_list(item.get("cleanup")),
+            "recover": _step_list(item.get("recover") or item.get("recovery")),
+        })
     normalized: list[dict[str, Any]] = []
     for position, lesson in enumerate(lessons, 1):
         if not isinstance(lesson, dict):
@@ -186,6 +442,33 @@ def coerce_reverse_outline_payload(payload: Any) -> Any:
             assesses = keys
         else:
             assesses = []
+        lesson_terms = lesson.get("terms") or lesson.get("key_terms") or lesson.get("terminology") or []
+        if isinstance(lesson_terms, str):
+            lesson_terms = [part for part in re.split(r"[,，、;；\s]+", lesson_terms) if part.strip()]
+        elif isinstance(lesson_terms, list):
+            mapped: list[str] = []
+            for item in lesson_terms:
+                raw_term = item.get("key") or item.get("term") or item.get("name") if isinstance(item, dict) else item
+                text = str(raw_term or "").strip()
+                if not text:
+                    continue
+                key = term_lookup.get(text.casefold()) or term_lookup.get(_key(text)) or _key(text)
+                if key and key not in mapped:
+                    mapped.append(key)
+            lesson_terms = mapped
+        else:
+            lesson_terms = []
+        environment = lesson.get("environment") or lesson.get("env") or ""
+        if isinstance(environment, dict):
+            environment = environment.get("key") or environment.get("id") or environment.get("name") or ""
+        environment_text = str(environment or "").strip()
+        if environment_text:
+            environment_text = (
+                env_lookup.get(environment_text.casefold())
+                or env_lookup.get(_key(environment_text))
+                or _key(environment_text)
+                or environment_text
+            )
         normalized.append({
             "n": number,
             "title": str(lesson.get("title") or "").strip(),
@@ -196,8 +479,10 @@ def coerce_reverse_outline_payload(payload: Any) -> Any:
             "evidence": str(lesson.get("evidence") or "").strip(),
             "recover": str(lesson.get("recover") or "").strip(),
             "assesses": assesses,
+            "terms": lesson_terms,
+            "environment": environment_text,
         })
-    return {"lessons": normalized}
+    return {"lessons": normalized, "terms": terms, "environments": environments}
 
 
 def validate_reverse_assessment(assessment: ReverseAssessment) -> None:
@@ -292,6 +577,115 @@ def validate_reverse_outline(outline: ReverseOutline, assessment: ReverseAssessm
             f"请调整 requires，让后续课时逐步把这些课纳入前置链（例如让第 N 课 requires 包含第 N-1 课，"
             f"或让后续课直接 requires 这些课），使每课都沿 requires 链通向第 {lessons} 课。",
         )
+    term_keys = [term.key for term in outline.terms]
+    if len(set(term_keys)) != len(term_keys):
+        raise ReverseError("outline_terms", "terms 中的术语 key 必须唯一")
+    if not outline.terms:
+        raise ReverseError(
+            "outline_terms",
+            "必须在 terms 中声明本课程的核心术语（至少 1 个，每项含 key、term、meaning、purpose、example）；"
+            "并在首次讲解该术语的课时 terms 中列出对应 key",
+        )
+    seen_term_names: set[str] = set()
+    for term in outline.terms:
+        name = term.term.strip().casefold()
+        if name in seen_term_names:
+            raise ReverseError("outline_terms", f"术语「{term.term}」在 terms 中重复声明")
+        seen_term_names.add(name)
+        if not term.meaning.strip() or not term.purpose.strip():
+            raise ReverseError("outline_terms", f"术语 {term.key} 必须给出 meaning（是什么）与 purpose（为什么学/用来做什么）")
+    env_keys = [env.key for env in outline.environments]
+    if len(set(env_keys)) != len(env_keys):
+        raise ReverseError("outline_environment", "environments 中的环境 key 必须唯一")
+    if not outline.environments:
+        raise ReverseError(
+            "outline_environment",
+            "必须在 environments 中声明至少 1 个本课程实践环境（key、name、kind、purpose、setup 步骤、verify 步骤）；"
+            f"kind 只允许：{'、'.join(ENVIRONMENT_KINDS)}；并在使用它的课时填写 environment 为环境 key",
+        )
+    env_map = {env.key: env for env in outline.environments}
+    term_map = {term.key: term for term in outline.terms}
+    used_terms: set[str] = set()
+    used_envs: set[str] = set()
+    for position, lesson in enumerate(outline.lessons, 1):
+        for key in lesson.terms:
+            if key not in term_map:
+                raise ReverseError(
+                    "outline_terms",
+                    f"第 {position} 课 terms 引用了未声明的术语 {key}；可用术语 key：{'、'.join(term_map)}",
+                )
+            used_terms.add(key)
+        if not lesson.environment:
+            raise ReverseError(
+                "outline_environment",
+                f"第 {position} 课必须指定 environment（环境 key）；可用环境 key：{'、'.join(env_map)}",
+            )
+        if lesson.environment not in env_map:
+            raise ReverseError(
+                "outline_environment",
+                f"第 {position} 课 environment 引用了未声明的环境 {lesson.environment}；可用环境 key：{'、'.join(env_map)}",
+            )
+        used_envs.add(lesson.environment)
+    missing_terms = [term.key for term in outline.terms if term.key not in used_terms]
+    if missing_terms:
+        raise ReverseError(
+            "outline_terms",
+            f"以下术语没有安排在任何课时的 terms 中首次讲解：{'、'.join(missing_terms)}；"
+            "每个声明的术语都必须在其首次讲解的课时 terms 中列出（同一术语只需在首次出现时列出即可）",
+        )
+    missing_envs = [env.key for env in outline.environments if env.key not in used_envs]
+    if missing_envs:
+        raise ReverseError(
+            "outline_environment",
+            f"以下环境没有被任何课时使用：{'、'.join(missing_envs)}；请让至少一课 environment 指向它或移除多余环境",
+        )
+
+
+def _evidence_strings(value: Any) -> list[str]:
+    strings: list[str] = []
+    if isinstance(value, str):
+        strings.append(value)
+    elif isinstance(value, dict):
+        for item in value.values():
+            strings.extend(_evidence_strings(item))
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            strings.extend(_evidence_strings(item))
+    return strings
+
+
+def validate_reverse_review(
+    review: ReverseReview,
+    outline: ReverseOutline,
+    assessment: ReverseAssessment,
+    contract: Any,
+) -> None:
+    """Blocking findings must quote real text from the outline, assessment or contract."""
+    corpus_parts: list[str] = []
+    corpus_parts.extend(_evidence_strings(outline.model_dump()))
+    corpus_parts.extend(_evidence_strings(assessment.model_dump()))
+    contract_dump = contract.model_dump() if hasattr(contract, "model_dump") else contract
+    corpus_parts.extend(_evidence_strings(contract_dump))
+    # Models read the three objects as JSON and often quote a serialized
+    # fragment (for example ``level":"零基础``). Such a quote is verbatim real
+    # content; accept it in both compact and spaced JSON forms while still
+    # rejecting fabricated text.
+    for dump in (outline.model_dump(), assessment.model_dump(), contract_dump):
+        if not isinstance(dump, (dict, list)):
+            continue
+        corpus_parts.append(json.dumps(dump, ensure_ascii=False, separators=(",", ":"), sort_keys=True))
+        corpus_parts.append(json.dumps(dump, ensure_ascii=False, separators=(", ", ": "), sort_keys=True))
+    corpus = "\n".join(corpus_parts)
+    for finding in review.findings:
+        if finding.severity != "blocking":
+            continue
+        if len(finding.evidence.strip()) < 4 or finding.evidence.strip() not in corpus:
+            raise ValueError(
+                f"blocking 发现的 evidence 必须逐字引用 outline、assessment 或 contract 中真实存在的原文"
+                f"（当前引用未找到：{finding.evidence[:60]}）"
+            )
+        if finding.suggestion.strip() == finding.evidence.strip():
+            raise ValueError("blocking 发现的 suggestion 必须给出具体的修改方向，不能复述 evidence")
 
 
 def compile_reverse(
@@ -326,6 +720,13 @@ def compile_reverse(
         for item in ordered_checks
     ]
     minutes = int(getattr(contract, "minutes_per_lesson", 40) or 40)
+    first_use: dict[str, int] = {}
+    for lesson in outline.lessons:
+        for key in lesson.terms:
+            first_use.setdefault(key, lesson.n)
+    first_env: dict[str, int] = {}
+    for lesson in outline.lessons:
+        first_env.setdefault(lesson.environment, lesson.n)
     capabilities = []
     for lesson in outline.lessons:
         capabilities.append({
@@ -339,7 +740,41 @@ def compile_reverse(
             "evidence": lesson.evidence,
             "recover": lesson.recover or "回看本课示范，定位第一个与预期不一致的步骤，修正后重新完成本课实操。",
             "minutes": minutes,
+            "terminology": [f"term.{key}" for key in lesson.terms],
+            "environment": f"env.{lesson.environment}",
         })
+    terms = [
+        {
+            "id": f"term.{term.key}",
+            "title": term.term,
+            "requires": [],
+            "at": f"cap.{first_use[term.key]}",
+            "meaning": term.meaning,
+            "purpose": term.purpose,
+            "example": term.example or f"在完成「{term.term}」相关任务时按本课示范使用它。",
+            "misconception": term.misconception or "只记住了术语名称，却说不清它解决什么问题、何时使用。",
+            "aliases": list(term.aliases),
+        }
+        for term in outline.terms
+    ]
+    environments = [
+        {
+            "id": f"env.{env.key}",
+            "name": env.name,
+            "kind": env.kind,
+            "at": f"cap.{first_env[env.key]}",
+            "purpose": env.purpose,
+            "owner": "学习者本地",
+            "directory": "课程工作区",
+            "setup": "\n".join(env.setup),
+            "run": "按当前课时步骤在本地环境中运行练习",
+            "verify": "\n".join(env.verify),
+            "cleanup": "\n".join(env.cleanup) or "结束后停止正在运行的进程并关闭编辑器，保留练习文件供复盘。",
+            "recover": "\n".join(env.recover) or "重新执行 setup 步骤，并核对 verify 步骤是否通过。",
+            "status": "unverified",
+        }
+        for env in outline.environments
+    ]
     request = {
         "goal": getattr(contract, "deliverable", "") or getattr(contract, "subject", "课程目标"),
         "learner": {"background": "；".join(getattr(contract, "known", []) or []) or getattr(contract, "level", "入门"), "skills": {}},
@@ -356,8 +791,8 @@ def compile_reverse(
             "steps": steps,
         },
         "capabilities": capabilities,
-        "terms": [],
-        "environments": [],
+        "terms": terms,
+        "environments": environments,
     }
     plan = lce_adapter.design_curriculum(request)
     report = lce_adapter.validate_curriculum(plan)
@@ -417,7 +852,9 @@ async def reverse_plan(
     async def call_role(role: str, data: dict[str, Any], schema, validate, repair_rule: str):
         from . import course_runtime as runtime_module
 
-        await emit_event(type="role_start", role=role, name={"reverse_assess": "结课实作", "reverse_outline": "反推大纲"}.get(role, role))
+        await emit_event(type="role_start", role=role, name={
+            "reverse_assess": "结课实作", "reverse_outline": "反推大纲", "reverse_review": "独立审校",
+        }.get(role, role))
         try:
             return await run.call(
                 provider,
@@ -437,32 +874,64 @@ async def reverse_plan(
 
     await emit_event(stage="出题", status="start", message="从结课实作与验收证据反推能力起点")
     update("反推结课实作与验收证据")
-    stage_task = await call_role(
-        "reverse_assess",
-        {
-            "goal": contract.deliverable,
-            "contract": contract.model_dump(),
-            "domain": domain.model_dump() if hasattr(domain, "model_dump") else domain,
-            "lessons": contract.lessons,
-            "knowledge_hash": research_hash,
-            "research": research_context,
-        },
-        ReverseAssessment,
-        validate_assessment,
+    assessment_data: dict[str, Any] = {
+        "goal": contract.deliverable,
+        "contract": contract.model_dump(),
+        "domain": domain.model_dump() if hasattr(domain, "model_dump") else domain,
+        "lessons": contract.lessons,
+        "knowledge_hash": research_hash,
+        "research": research_context,
+    }
+    assessment_rule = (
         "按 schema 返回 task、evidence、failure 与 3 至 7 项 checks；"
         "checks 按实际操作顺序排列，key 唯一，只有最后一项 final=true；"
-        "验收动作必须可观察、可由材料核对，覆盖学习契约的必备要求与关键边界，不新增未提供环境。",
+        "验收动作必须可观察、可由材料核对，覆盖学习契约的必备要求与关键边界，不新增未提供环境。"
+        "若输入包含 review_feedback，只针对其中与 assessment 相关的审校意见修订 assessment，"
+        "保持最终交付目标与契约一致、不删减验收项，输出完整的新 assessment。"
+    )
+    stage_task = await call_role(
+        "reverse_assess",
+        assessment_data,
+        ReverseAssessment,
+        validate_assessment,
+        assessment_rule,
     )
     await emit_event(stage="出题", status="done", tasks=len(stage_task.checks))
 
     def validate_outline(value: ReverseOutline) -> None:
         validate_reverse_outline(value, stage_task, int(contract.lessons or 0))
 
+    outline_rule = (
+        f"必须恰好返回 {contract.lessons} 课，n 从 1 连续递增；"
+        "每课一个可观察的新能力，requires 只填更早课号；"
+        "assesses 只填 assessment.checks 的 key，每个 key 全课恰好一次，final 项必须由最后一课绑定；"
+        "同一阶段 stage 名称一致，不同阶段可重复；每个新阶段第一课的 requires 必须至少包含上一阶段的一课；"
+        "每课补齐 demo、practice、evidence、recover；"
+        "顶层 terms 声明本课程核心术语（key 用小写英文或拼音 slug 如 variable/quote；term、meaning、purpose 必填，"
+        "example、misconception 尽量填写；每课 terms 列出本课首次讲解的术语 key，所有声明术语都必须至少出现一次）；"
+        "顶层 environments 声明本课程实践环境（key 用小写英文或拼音 slug；name、kind、purpose、setup 步骤、verify 步骤必填，"
+        f"kind 只允许 {'、'.join(ENVIRONMENT_KINDS)}；每课 environment 填本课使用的环境 key，所有声明环境都必须至少被一课使用）；"
+        "术语只在概念首次出现的课讲解，不要在后面课时提前列未到教学时机的术语；"
+        "环境 setup/verify 要具体到学习者能照做的本地操作，不新增未提供的外部服务或网络资源。"
+        "容量与先修硬规则：起点只以 contract.level 与 contract.known 为准，超出起点的技能必须在首次使用前安排教学（同课 terms 列出并在该课讲解），不能默认已会；"
+        "合同与验收没有要求的可选机制（例如为美化报错额外加 try/except、额外参数校验、重构函数）不要加入；"
+        "每课只围绕 1 个主能力，demo 最多 3 个连续步骤、practice 最多 2 项任务；"
+        "若完成某课所需时间超过 minutes_per_lesson，必须删减演示/练习或后移内容，不能靠堆叠步骤硬塞。"
+        "若输入包含 current_outline 与 review_feedback，必须基于 current_outline 逐条落实 review_feedback 中全部 blocking 意见，"
+        "保留未被指出的术语、环境、前置与验收绑定，只做必要修改后输出完整的新 outline。"
+        "多条意见冲突时按此优先级处理：load 意见优先——按 suggestion 删减、压缩或后移，修订后本课不得新增演示步骤或新前置；"
+        "prerequisites 意见若要求补一项本课放不下的前置，应把依赖该前置的动作后移到后续课（在那里先教后用）；"
+        "若该动作不是交付或验收所必需的，直接删去该可选动作；不得把新知识点堆进已经排满的课；"
+        "terms 意见把术语补到首次讲解课；assessment 意见由 assessment 修订处理，outline 只调整被指出的验收绑定。"
+        "每条 blocking 都要解决，不能为修复一条而引入新的前置缺口、术语缺失或内容超载。"
+    )
     await emit_event(stage="讲解", status="start", message="由验收动作反推逐课能力路线")
-    update(f"反推 {contract.lessons} 课能力路线与先修依赖")
-    outline = await call_role(
-        "reverse_outline",
-        {
+    review_rounds = 5
+    feedback = ""
+    outline: ReverseOutline | None = None
+    review: ReverseReview | None = None
+    for review_round in range(1, review_rounds + 1):
+        outline_data: dict[str, Any] = {
             "goal": contract.deliverable,
             "contract": contract.model_dump(),
             "assessment": stage_task.model_dump(),
@@ -471,16 +940,85 @@ async def reverse_plan(
             "minutes_per_lesson": contract.minutes_per_lesson,
             "knowledge_hash": research_hash,
             "research": research_context,
-        },
-        ReverseOutline,
-        validate_outline,
-        f"必须恰好返回 {contract.lessons} 课，n 从 1 连续递增；"
-        "每课一个可观察的新能力，requires 只填更早课号；"
-        "assesses 只填 assessment.checks 的 key，每个 key 全课恰好一次，final 项必须由最后一课绑定；"
-        "同一阶段 stage 名称一致，不同阶段可重复；每个新阶段第一课的 requires 必须至少包含上一阶段的一课；"
-        "每课补齐 demo、practice、evidence、recover。",
-    )
+        }
+        if feedback:
+            outline_data["review_round"] = review_round
+            outline_data["review_feedback"] = feedback
+            if outline is not None:
+                outline_data["current_outline"] = outline.model_dump()
+            update(f"按独立审校意见修订 {contract.lessons} 课能力路线")
+        else:
+            update(f"反推 {contract.lessons} 课能力路线与先修依赖")
+        outline = await call_role(
+            "reverse_outline",
+            outline_data,
+            ReverseOutline,
+            validate_outline,
+            outline_rule,
+        )
+        update("独立审校大纲：术语、环境、先修与验收是否对齐")
+
+        def validate_review(value: ReverseReview) -> None:
+            validate_reverse_review(value, outline, stage_task, contract)
+
+        review = await call_role(
+            "reverse_review",
+            {
+                "goal": contract.deliverable,
+                "contract": contract.model_dump(),
+                "assessment": stage_task.model_dump(),
+                "outline": outline.model_dump(),
+                "domain": domain.model_dump() if hasattr(domain, "model_dump") else domain,
+                "lessons": contract.lessons,
+                "minutes_per_lesson": contract.minutes_per_lesson,
+            },
+            ReverseReview,
+            validate_review,
+            "返回 findings 数组；没有实质缺陷时返回 {\"findings\": []}。"
+            "每条 finding 含 severity(blocking|minor)、category(requirements|prerequisites|terms|environment|assessment|stage|load)、"
+            "evidence、suggestion、lessons（相关课号数组）。"
+            "blocking 仅用于会导致学习者无法达成交付目标、或无法按大纲实施与验收的实质缺陷："
+            "例如缺少关键前置能力或最终验收覆盖不到某课、术语首次讲解晚于实际使用、"
+            "环境 setup/verify 步骤无法完成本课实操、验收项与课程能力明显脱节、阶段容量与本课 minutes_per_lesson 明显冲突。"
+            "判断 prerequisites 时，同一课内 outline.terms 已列出并在该课首次讲解的能力视为正在该课教学，不算缺少前置；"
+            "只有直接要求学习者独立使用既未在 contract.known、更早课也未在本课 terms 出现的能力才标 blocking；"
+            "可选扩展、可照抄示例的辅助步骤标 minor。"
+            "判断 load 时，以 outline 的 demo 与 practice 在 minutes_per_lesson 内能否让 contract.level 水平的学习者完成演示与独立实操为准；"
+            "若明显需要同时新增多个未掌握步骤而超出时长，标 blocking；仅表述可精简标 minor。"
+            "evidence 必须逐字引用给定 outline、assessment 或 contract 中真实存在的原文（连续片段，不改写不概括），"
+            "suggestion 写出具体修改方向；轻微措辞或可读性建议标 minor。"
+            "不要为了显得认真而编造问题；只有确实存在实质缺陷才标 blocking。",
+        )
+        blocking = [item for item in review.findings if item.severity == "blocking"]
+        if not blocking:
+            break
+        if review_round >= review_rounds:
+            summary = "；".join(
+                f"[{item.category}] {item.evidence[:80]} → {item.suggestion[:80]}" for item in blocking[:4]
+            )
+            raise ReverseError("outline_review", f"独立大纲审校仍有 {len(blocking)} 个阻断问题：{summary}")
+        feedback = "\n".join(
+            f"- [{item.category}] evidence: {item.evidence}；suggestion: {item.suggestion}"
+            + (f"；lessons: {item.lessons}" if item.lessons else "")
+            for item in blocking[:8]
+        )
+        if any(item.category == "assessment" for item in blocking):
+            # A blocking finding that quotes the assessment cannot be resolved by
+            # revising the outline: revise the assessment first, then let the next
+            # outline attempt bind its checks. Without this branch two identical
+            # review rounds can only end in ReverseError.
+            update("按独立审校意见修订结课实作与验收证据")
+            stage_task = await call_role(
+                "reverse_assess",
+                {**assessment_data, "review_round": review_round, "review_feedback": feedback},
+                ReverseAssessment,
+                validate_assessment,
+                assessment_rule,
+            )
+        await emit_event(stage="审校", status="retry", blocking=len(blocking))
+
     compiled = compile_reverse(stage_task, outline, contract, lessons=int(contract.lessons or 0))
+    compiled["review"] = review.model_dump() if review is not None else {"findings": []}
     await emit_event(stage="讲解", status="done", lessons=len(outline.lessons), milestones=len({item.stage for item in outline.lessons}))
     return compiled, stage_task, outline
 

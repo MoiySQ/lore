@@ -873,6 +873,19 @@ class MilestonePlan(Fact):
     final_checks: list[int]
 
 
+class TermSpec(Fact):
+    """A course term introduced by one lesson, projected from the reverse engine."""
+
+    key: Key
+    term: Text
+    aliases: list[Text] = Field(default_factory=list, max_length=8)
+    meaning: Text
+    purpose: Text
+    example: str = ""
+    misconception: str = ""
+    lesson: Key
+
+
 def indexed(items):
     result = {item.id: item for item in items}
     if len(result) != len(items):
@@ -891,6 +904,7 @@ class CourseFacts(Fact):
     # 反推引擎逐课设计（按能力 ID 索引）。独立于 capabilities，避免扩展 Capability
     # 的序列化形状而改变既有已核验课件的 scope 摘要。
     designs: dict[str, dict[str, str]] = Field(default_factory=dict)
+    terms: list[TermSpec] = Field(default_factory=list, max_length=120)
 
     @model_validator(mode="after")
     def validate_graph(self) -> Self:
@@ -927,6 +941,17 @@ class CourseFacts(Fact):
             raise ValueError(f"能力和结课验收均须覆盖需求编号 {sorted(required)}，现为 {sorted(covered)}、{plan.final_checks}")
         if self.contract.lessons != len(titles):
             raise ValueError(f"约定 {self.contract.lessons} 课，实际 {len(titles)} 课")
+        term_keys: set[str] = set()
+        term_names: set[str] = set()
+        for term in self.terms:
+            if term.key in term_keys:
+                raise ValueError(f"术语 key 重复：{term.key}")
+            if term.term.casefold() in term_names:
+                raise ValueError(f"术语重复声明：{term.term}")
+            if term.lesson not in cards:
+                raise ValueError(f"术语 {term.key} 指向未教授的能力 {term.lesson}")
+            term_keys.add(term.key)
+            term_names.add(term.term.casefold())
         return self
 
     def outlines(self) -> list[dict]:

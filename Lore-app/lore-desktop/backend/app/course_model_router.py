@@ -16,7 +16,7 @@ FAST_ROLES = {
 }
 DEEP_ROLES = {
     "plan", "roadmap", "stage_lessons", "review", "course_blueprint",
-    "course_stage", "course_review", "reverse_assess", "reverse_outline",
+    "course_stage", "course_review", "reverse_assess", "reverse_outline", "reverse_review",
 }
 
 

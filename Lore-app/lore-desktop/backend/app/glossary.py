@@ -93,14 +93,61 @@ def load(base: Path) -> list[GlossaryEntry]:
         return []
 
 
-def for_lesson(entries: list[GlossaryEntry], concepts: list[str] | None = None) -> list[dict[str, Any]]:
+def from_facts(facts: Any) -> list[GlossaryEntry]:
+    """Build glossary entries from the structured terms designed by the reverse engine."""
+    entries: list[GlossaryEntry] = []
+    for item in getattr(facts, "terms", []) or []:
+        term = str(getattr(item, "term", "")).strip()
+        meaning = str(getattr(item, "meaning", "")).strip()
+        if not term or not meaning:
+            continue
+        aliases = tuple(
+            alias
+            for alias in (str(value).strip() for value in (getattr(item, "aliases", []) or []))
+            if alias
+        )
+        context_parts: list[str] = []
+        purpose = str(getattr(item, "purpose", "")).strip()
+        if purpose:
+            context_parts.append(purpose)
+        example = str(getattr(item, "example", "")).strip()
+        if example:
+            context_parts.append(f"例：{example}")
+        misconception = str(getattr(item, "misconception", "")).strip()
+        if misconception:
+            context_parts.append(f"常见误区：{misconception}")
+        entries.append(
+            GlossaryEntry(
+                term=term,
+                aliases=aliases,
+                short_definition=meaning,
+                status="待掌握",
+                course_context=" ".join(context_parts)[:1200],
+            )
+        )
+    return entries
+
+
+def for_lesson(
+    entries: list[GlossaryEntry],
+    concepts: list[str] | None = None,
+    key_terms: list[str] | None = None,
+) -> list[dict[str, Any]]:
     """Return the small, serializable term set used by the reader.
 
     Concepts are only used as a cheap prioritization hint. We still return the
     complete glossary so aliases appearing in explanatory prose can be marked.
     """
     concept_text = " ".join(concepts or []).casefold()
-    ordered = sorted(entries, key=lambda item: (item.term.casefold() not in concept_text, item.term))
+    key_names = {str(value).strip().casefold() for value in (key_terms or []) if str(value).strip()}
+    ordered = sorted(
+        entries,
+        key=lambda item: (
+            item.term.casefold() not in key_names,
+            item.term.casefold() not in concept_text,
+            item.term.casefold(),
+        ),
+    )
     return [item.as_dict() for item in ordered]
 
 
@@ -113,6 +160,15 @@ def render_from_facts(facts: Any) -> str:
     even when the model omitted a separate document.
     """
     rows: list[tuple[str, str, str, str]] = []
+    for item in getattr(facts, "terms", []) or []:
+        name = str(getattr(item, "term", "")).strip()
+        if name:
+            rows.append((
+                name,
+                str(getattr(item, "meaning", "")).strip() or f"本课程的核心术语：{name}。",
+                str(getattr(item, "purpose", "")).strip() or "用来理解并完成本课程任务。",
+                "、".join(str(alias).strip() for alias in (getattr(item, "aliases", []) or []) if str(alias).strip()),
+            ))
     contract = getattr(facts, "contract", None)
     if contract:
         for value in getattr(contract, "known", []) or []:

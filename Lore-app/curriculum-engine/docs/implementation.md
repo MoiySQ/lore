@@ -41,13 +41,13 @@
 后端 `app/course_pipeline.py` 的 `plan()` 已切换为反推链：
 
 1. `PlanningStrategy.select` 决定深度、路线与课数（1–120）。
-2. `course_reverse.plan_with_engine` 通过 `Run` 做两次结构化模型调用：`reverse_assess`（结课实作与可观察证据/失败条件/检查项）→ `reverse_outline`（每课目标、前置、示范、练习、证据、恢复、覆盖检查项）。
-3. 本地 `compile_reverse` 调引擎 `design_curriculum` 与 `validate_curriculum`；不通过抛 `ReverseError("engine_reject", ...)`，HTTP 422 且不写半成品。
-4. `facts_from_plan` 把引擎计划投影为 `CourseFacts`，经 `plan_quality` 与 `run_curriculum_gate` 后写入 `course-facts.json`。
+2. `course_reverse.plan_with_engine` 通过 `Run` 做结构化模型调用：`reverse_assess`（结课实作与可观察证据/失败条件/检查项）→ `reverse_outline`（每课目标、前置、示范、练习、证据、恢复、覆盖检查项，以及课程核心术语 terms 与本地实践环境 environments，每课声明首次讲解术语 terms 与使用环境 environment）→ `reverse_review`（独立审校，返回 findings；阻断项 evidence 必须逐字引用 outline/assessment/contract 的真实原文或序列化 JSON 片段，否则先行返修）。若有阻断项，把当前大纲（current_outline）与阻断意见一起交给 `reverse_outline` 修订后进入下一轮审校，最多 5 轮；阻断意见落在 assessment 上时先修订 assessment 再重写大纲；审校仅在能力既不在 contract.known、更早课也不在本课 terms 时判缺少前置，load 以 demo/practice 在 minutes_per_lesson 内可完成为准；冲突时 load 优先（删减或后移，不向已满课堆叠新前置与步骤）；5 轮后仍有阻断抛 `ReverseError("outline_review", ...)`，HTTP 422 且不写半成品。
+3. 本地 `compile_reverse` 先做确定性反推审计（课数、先修顺序与闭包、检查项唯一绑定与最终验收归属、阶段承接、术语与环境声明/引用完整性），再调引擎 `design_curriculum` 与 `validate_curriculum`；不通过抛 `ReverseError("engine_reject", ...)` 或对应 `outline_*` 错误码，不写入半成品。
+4. `facts_from_plan` 把引擎计划投影为 `CourseFacts`（能力、课时、验收、术语表与课时环境），经 `plan_quality` 与 `run_curriculum_gate` 后写入 `course-facts.json`。
 
 课件链沿用原逐课生成结构，但 scope 与节点来自新的 `CourseFacts`：`activities` → 语义复核 → `explain` / `example` → 复核与至多两轮修复 → `LessonSpec` → `course_validation_runtime.validate_lesson_spec` → `course_compiler.publish`。已验证 24 课、30 课、3 课类型都能在新链生成；无 `course-facts.json` 的历史课程保持只读回退（`curriculum.yaml`）。
 
-`preset/skills/course-compiler/SKILL.md` 增加了 `reverse_assess` / `reverse_outline` 两个角色规范；`Run.call` 用 JSON Schema 约束输出并在 Schema/事实校验失败时做有限修复。`course_model_router.py` 把这两个角色归入深度模型角色。`lce_adapter.py` 负责 `reverse_assess`/`reverse_outline` 的计划投影；`course_runtime.py` 对两个反推角色做形状归一化。旧的分阶段提案链（`course_stages.py`、`Proposal` 提案路径、`lce_shadow_mode` 实验开关）已移除；`MilestonePlan` 仍作为 `CourseFacts.plan` 的数据模型保留。
+`preset/skills/course-compiler/SKILL.md` 增加了 `reverse_assess` / `reverse_outline` / `reverse_review` 三个角色规范；`Run.call` 用 JSON Schema 约束输出并在 Schema/事实校验失败时做有限修复，推理模型输出预算不足（空回复/截断）时自动放宽并重试。`course_model_router.py` 把这三个角色归入深度模型角色；`model_calling.py` 为 `reverse_assess`（9000）、`reverse_outline`（随课数缩放，上限 30000）与 `reverse_review`（18000–24000）设定输出预算；`reverse_review` 在推理耗尽预算时最多放宽一次（18k→27k），仍无结论则快速失败并提示压缩审校范围。`lce_adapter.py` 负责引擎计划与 `CourseFacts` 的双向投影（含术语与环境）；`course_runtime.py` 对三个反推角色做形状归一化。旧的分阶段提案链（`course_stages.py`、`Proposal` 提案路径、`lce_shadow_mode` 实验开关）已移除；`MilestonePlan` 仍作为 `CourseFacts.plan` 的数据模型保留。
 
 ## 4. 兼容与边界
 
