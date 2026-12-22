@@ -14,21 +14,17 @@ import {LessonAction} from "./LessonMaterials";
 import {SubjectGraphPanel} from "./SubjectGraphPanel";
 import {LessonTabs} from "./CourseNavigation";
 import {CourseOutline, StudyShell} from "./StudyShell";
-import {CourseJobHistory} from "./CourseJobHistory";
 import {CourseQualityReport} from "./CourseQualityReport";
 import {ContractDetails, ContractEditor, CourseDesignDetails, DomainDetails} from "./CourseDesignDetails";
 import {Action, ActionLink, cn, LearningError} from "./LearningUI";
-import {useRuntime} from "./Runtime";
 import {useStudio} from "./CourseStudio";
-import type {CourseDetail, ExportResult, GraphNode, SubjectStatus} from "@/lib/types";
+import type {CourseDetail, ExportResult, GraphNode} from "@/lib/types";
 
 const views: {id: CourseView; title: string}[] = [
   {id: "outline", title: "课程大纲"}, {id: "graph", title: "路线图谱"}, {id: "resources", title: "课程环境"},
 ];
-const statuses: SubjectStatus[] = ["进行中", "暂停", "已完成"];
 
 export function CourseGraphView({subject: slug, initialSection}: {subject: string; initialSection?: LessonSection}) {
-  const {shared} = useRuntime();
   const job = useStudio()?.job;
   const deliveredJob = job?.ready && job.course?.target.slug === slug ? job.id : undefined;
   const params = useSearchParams();
@@ -50,7 +46,6 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [revision, refresh] = useState(0);
-  const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportResult, setExportResult] = useState<ExportResult>();
@@ -87,19 +82,6 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
       graph: {...current.graph, nodes: current.graph.nodes.map(item => item.id === node.id ? {...item, ...node} : item)},
     }));
   }, []);
-  async function changeStatus(status: SubjectStatus) {
-    setSaving(true);
-    setActionError("");
-    try {
-      await api.patchCourse(slug, {status}, workspace);
-      setCourse(current => current && ({...current, subject: {...current.subject, status}}));
-      await refreshSubjects();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "课程状态保存失败。");
-    } finally {
-      setSaving(false);
-    }
-  }
   async function exportCourse() {
     setExporting(true);
     setExportResult(undefined);
@@ -141,12 +123,6 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
         </Link>
         <h1 className="min-w-0 flex-1 text-lg font-semibold" title={course?.subject.name}>{course?.subject.name || "课程路线"}</h1>
         {course && <div className="course-route-actions">
-          <span className="course-route-progress">{completed} / {nodes.length} 课时已完成</span>
-          <label className="sr-only" htmlFor="course-status">课程状态</label>
-          <select id="course-status" data-testid="subject-status" className="rounded-lg border bg-[var(--surface-card)] px-2 py-1"
-            value={course.subject.status} disabled={saving} onChange={event => void changeStatus(event.target.value as SubjectStatus)}>
-            {statuses.map(status => <option key={status}>{status}</option>)}
-          </select>
           <Action tone="subtle" busy={exporting} onClick={() => void exportCourse()}><Download size={15}/>导出课程</Action>
         </div>}
       </div>
@@ -164,7 +140,6 @@ export function CourseGraphView({subject: slug, initialSection}: {subject: strin
           {outlineCollapsed ? <PanelLeftOpen size={16} aria-hidden="true"/> : <PanelLeftClose size={16} aria-hidden="true"/>}
           {outlineCollapsed ? "展开大纲" : "收起大纲"}
         </button>}
-        {shared && course && <CourseJobHistory key={slug} slug={slug}/>}
       </div>
       {course && nodeId && !selected && <p role="status" className="mt-2 text-sm">原课时已移除，当前显示课程总览。</p>}
       <LearningError text={actionError}/>

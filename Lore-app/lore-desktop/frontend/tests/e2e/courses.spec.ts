@@ -1,7 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-import { BACKEND_URL } from "./constants";
-
 test("open a node detail and its lesson page", async ({ page }) => {
   await page.goto("/courses?subject=computer-networks");
 
@@ -38,29 +36,49 @@ test("course outline is the default and navigation plus collapse remain usable",
   await expect(page.getByTestId("course-outline")).toBeVisible();
 });
 
-// 科目总览（2026-10-04 拍板 A）：状态从左侧边栏绿点移到课程页头部，并可就地改
-test("course header shows the subject overview and edits the status in place", async ({
-  page,
-  request,
-}) => {
+test("course header keeps the title and export instead of status or progress controls", async ({ page }) => {
   await page.goto("/courses?subject=computer-networks");
 
-  const status = page.getByTestId("subject-status");
-  await expect(status).toBeVisible();
-  await expect(status).toHaveValue("进行中");
-  await expect(page.getByText(/\d+ \/ \d+ 课时已完成/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "计算机网络" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "导出课程" })).toBeVisible();
+  await expect(page.getByTestId("subject-status")).toHaveCount(0);
+  await expect(page.getByText(/\d+ \/ \d+ 课时已完成/)).toHaveCount(0);
+  await expect(page.getByText("课件生成记录")).toHaveCount(0);
+  await expect(page.getByText("全部开课任务")).toHaveCount(0);
+});
 
-  await status.selectOption("暂停");
-  await expect(status).toHaveValue("暂停");
-  const afterSuspend = (await (await request.get(`${BACKEND_URL}/api/courses`)).json()) as Array<{
-    slug: string;
-    status: string;
-  }>;
-  expect(afterSuspend.find((c) => c.slug === "computer-networks")?.status).toBe("暂停");
+test("course task history lives in the AI course task view", async ({ page }) => {
+  const job = {
+    id: "task-1",
+    kind: "course",
+    status: "ready",
+    stage: "已完成",
+    goal: "学习计算机网络",
+    model: null,
+    ready: true,
+    started: false,
+    error: "",
+    course: {
+      name: "计算机网络",
+      lessons: ["分层模型与封装"],
+      target: { slug: "computer-networks", id: "net.layers", title: "分层模型与封装", workspace: "" },
+    },
+  };
+  await page.route("**/api/course-jobs", route => route.fulfill({ json: job }));
+  await page.route("**/api/course-jobs/summary*", route =>
+    route.fulfill({ json: { items: [job], limit: 12, offset: 0, has_more: false } }));
+  await page.route("**/api/course-jobs/history/computer-networks", route =>
+    route.fulfill({ json: [{
+      id: "lesson-failed", status: "failed", stage: "课件尚未完成", error: "缺少练习材料",
+      ready: false, started: false, course: { target: { title: "分层模型与封装" } },
+    }] }));
 
-  // 还原，避免污染同一轮里的其它用例
-  await status.selectOption("进行中");
-  await expect(status).toHaveValue("进行中");
+  await page.goto("/generate?view=task");
+  await expect(page.getByRole("heading", { name: "计算机网络" })).toBeVisible();
+  await page.getByText("全部开课任务").click();
+  await expect(page.getByText("全部开课任务").locator("..").getByText("计算机网络")).toBeVisible();
+  await page.getByText("课件生成记录").click();
+  await expect(page.getByText("缺少练习材料")).toBeVisible();
 });
 
 test("a code block includes its explanation below the output", async ({page}) => {

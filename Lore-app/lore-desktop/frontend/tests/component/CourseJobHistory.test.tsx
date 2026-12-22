@@ -75,3 +75,9 @@ it("clears records from the previous course while loading a switched course", as
   expect(await screen.findByText("新课程课时")).toBeVisible();
   expect(screen.queryByText("旧课程错误")).not.toBeInTheDocument();
 });
+
+it("only shows the cross-course task list when no course is associated yet", () => {
+  render(<CourseJobHistory/>);
+  expect(screen.getByText("全部开课任务")).toBeVisible();
+  expect(screen.queryByText("课件生成记录")).not.toBeInTheDocument();
+});

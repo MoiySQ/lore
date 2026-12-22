@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowUp, BookOpen, ChartNoAxesCombined, Check, ClipboardList, CodeXml, Languages, Loader2, RotateCw, Sparkles, WandSparkles, SlidersHorizontal, Activity, MessageCircle, Globe } from "lucide-react";
 import { lessonURL } from "@/lib/learning";
 import { ContractDetails, CourseDesignDetails, DomainDetails } from "./CourseDesignDetails";
+import { CourseJobHistory } from "./CourseJobHistory";
 import { Action, ActionLink, LearningError } from "./LearningUI";
 import { useStudio } from "./CourseStudio";
 import { useWorkspace } from "@/lib/workspace";
@@ -96,28 +97,33 @@ export function GenerateWizard() {
         {taskStatus && <span aria-hidden="true">{taskStatus}</span>}
       </Link>
     </nav>
-    {showTask ? <CourseTask hasModelNotice={!!canRetry && !!modelNotice}>
-      {canRetry && job && <>
-        {modelNotice}
-        <div className="course-retry">
-          {persistentJobs && modelPicker("继续生成的模型", displayModel, model => setRetryModel({id: job.id, model}))}
-          {persistentJobs && job.budget_usd != null && <label className="text-sm">
-            继续预算（美元）
-            <input type="number" min="0.01" max="1000" step="0.01" value={jobBudget}
-              onChange={event => setRetryBudget({id: job.id, value: event.target.value})}
-              className="ml-2 w-24 rounded border bg-transparent px-2 py-1"/>
-          </label>}
-          <Action disabled={persistentJobs && modelIndex(displayModel) < 0} onClick={() => {
-            const budget = jobBudget ? Number(jobBudget) : undefined;
-            void retry(undefined, jobModel, Number.isFinite(budget) && budget! > 0 ? budget : undefined);
-          }}>
-            <RotateCw size={15} aria-hidden="true"/>
-            {job.kind === "lesson" ? "继续准备课件" : job.all_lessons && job.course ? "继续生成剩余课时"
-              : job.course ? "继续生成第一课" : "继续规划大纲"}
-          </Action>
-        </div>
-      </>}
-    </CourseTask> : <CourseAssistant selectedModel={selectedModel} modelNotice={modelNotice} hydrated={hydrated}
+    {showTask ? <>
+      <CourseTask hasModelNotice={!!canRetry && !!modelNotice}>
+        {canRetry && job && <>
+          {modelNotice}
+          <div className="course-retry">
+            {persistentJobs && modelPicker("继续生成的模型", displayModel, model => setRetryModel({id: job.id, model}))}
+            {persistentJobs && job.budget_usd != null && <label className="text-sm">
+              继续预算（美元）
+              <input type="number" min="0.01" max="1000" step="0.01" value={jobBudget}
+                onChange={event => setRetryBudget({id: job.id, value: event.target.value})}
+                className="ml-2 w-24 rounded border bg-transparent px-2 py-1"/>
+            </label>}
+            <Action disabled={persistentJobs && modelIndex(displayModel) < 0} onClick={() => {
+              const budget = jobBudget ? Number(jobBudget) : undefined;
+              void retry(undefined, jobModel, Number.isFinite(budget) && budget! > 0 ? budget : undefined);
+            }}>
+              <RotateCw size={15} aria-hidden="true"/>
+              {job.kind === "lesson" ? "继续准备课件" : job.all_lessons && job.course ? "继续生成剩余课时"
+                : job.course ? "继续生成第一课" : "继续规划大纲"}
+            </Action>
+          </div>
+        </>}
+      </CourseTask>
+      <div className="course-panel course-task-history">
+        <CourseJobHistory slug={job?.course?.target.slug}/>
+      </div>
+    </> : <CourseAssistant selectedModel={selectedModel} modelNotice={modelNotice} hydrated={hydrated}
       modelField={persistentJobs && modelPicker("课程生成模型", selectedModel, model => setDraft(current => ({...current, model})))}/>}
   </div>;
 }

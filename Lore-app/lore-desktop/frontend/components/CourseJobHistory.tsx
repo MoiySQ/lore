@@ -8,7 +8,7 @@ import { friendlyError, lessonURL, type CourseJob } from "@/lib/learning";
 import { useStudio } from "./CourseStudio";
 import { Action } from "./LearningUI";
 
-export function CourseJobHistory({slug}: {slug: string}) {
+export function CourseJobHistory({slug}: {slug?: string}) {
   const {job, busy, retry} = useStudio();
   const [open, setOpen] = useState(false);
   const [history, setHistory] = useState<CourseJob[]>();
@@ -28,6 +28,12 @@ export function CourseJobHistory({slug}: {slug: string}) {
   }, [slug]);
   useEffect(() => {
     if (!open) return;
+    if (!slug) {
+      setHistory(undefined);
+      setHistorySlug(undefined);
+      setError("");
+      return;
+    }
     const controller = new AbortController();
     api.getLessonJobHistory(slug, controller.signal).then(rows => {
       if (!controller.signal.aborted) {
@@ -69,7 +75,7 @@ export function CourseJobHistory({slug}: {slug: string}) {
   // loaded slug keeps stale rows and errors out of that render synchronously.
   const currentHistory = historySlug === slug ? history : undefined;
   const currentError = historySlug === slug ? error : "";
-  return <div className="course-job-history text-sm">
+  return <section className="course-job-history text-sm" aria-label="开课任务记录">
     <details className="mb-1" onToggle={event => setSummaryOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-[var(--link)]">全部开课任务</summary>
       {summaryOpen && <div className="mt-2 max-h-[min(36vh,20rem)] overflow-y-auto rounded-xl border" style={{borderColor: "var(--border)"}}>
@@ -88,7 +94,7 @@ export function CourseJobHistory({slug}: {slug: string}) {
         </ul>}
       </div>}
     </details>
-    <details className="course-job-history-records"
+    {slug && <details className="course-job-history-records"
     onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-[var(--link)]">课件生成记录</summary>
     {open && <div className="max-h-[min(40vh,22rem)] overflow-y-auto py-2">
@@ -132,5 +138,6 @@ export function CourseJobHistory({slug}: {slug: string}) {
       </ul>}
     </div>}
     </details>
-  </div>;
+    }
+  </section>;
 }
