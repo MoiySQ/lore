@@ -214,21 +214,16 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                    "找不到证据则仅作为建议。复审仅核对 prior_findings 及被修订字段实际引入的错误；"
                    "不要拓展任务或新增验收标准。已消除原错误即通过。issue 和 fix 各不超过120字。"
                    "最多报告6项有证据的问题，无问题返回空数组。" + field_rule),
-            cc.Review, lambda review: review.grounded(objects), fresh=regenerate,
+            cc.Review, fresh=regenerate,
             max_repair_attempts=max_repair_attempts,
             repair_rule="阻断证据只取目标字段中一个字符串内的连续原文，不拼接字段、不加省略号或解释。请逐字核对。",
             retry_transport=retry_transport)
         def evidence_matches(finding):
-            source = objects.get(finding.target)
-            if source is None:
+            try:
+                cc.Review(findings=[finding]).grounded(objects)
+            except ValueError:
                 return False
-            value = source.get(finding.field) if isinstance(source, dict) else getattr(source, finding.field, None)
-            if value is None:
-                return False
-            text = cc.canonical(value)
-            evidence = str(finding.evidence or "")
-            compact = lambda item: re.sub(r"\s+", "", str(item))
-            return evidence in text or compact(evidence) in compact(text)
+            return True
 
         # A reviewer can identify a plausible issue while quoting a paraphrase
         # instead of the source text. Keep that information as a non-blocking
@@ -331,10 +326,19 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         def merge(revised):
             merged = tasks.model_copy(update={field: getattr(revised, field) for field in fields})
             merged.validate_for(scope)
+            if fields and all(
+                digest(getattr(revised, field)) == digest(getattr(tasks, field))
+                for field in fields
+            ):
+                raise ValueError(
+                    "局部修订未改动被指出的字段 " + "、".join(sorted(fields))
+                    + "。请逐条落实 repair 中指向 activities 的修改意见，"
+                    "同步修订 apply 的 sample_code、outputs 与说明，并输出完整的新对象。"
+                )
             return merged
         revised = await call("activities", dict(
             data, original=tasks, repair=findings, revise_only=sorted(fields),
-            repair_rule="只修订指定字段，保留其他题目和独立验收的所有约定。"),
+            repair_rule="必须真实改动被指出的字段以消除修复意见中的问题，保留其他题目和独立验收的所有约定。"),
             cc.Activities, lambda updated: merge(updated), fresh=regenerate)
         return merge(revised)
 
@@ -406,13 +410,27 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
 
             async def fix_section(target):
                 target_findings = [f for f in blocked if f.target == target]
+                fields = {f.field for f in target_findings if f.field in ("title", "body", "uses")}
+                def merge(revised):
+                    check_section(revised)
+                    if fields and all(
+                        digest(getattr(revised, field)) == digest(getattr(objects[target], field))
+                        for field in fields
+                    ):
+                        raise ValueError(
+                            "局部修订未改动被指出的字段 " + "、".join(sorted(fields))
+                            + "。请逐条落实 repair 中指向 " + target + " 的修改意见，"
+                            "真实改写被指出的示例、预期或讲解段落，使其与当前 tasks 一致，"
+                            "并输出完整的新对象。"
+                        )
+                    return revised
                 return target, await call(target, dict(directions(activities),
                     original=objects[target], repair=target_findings,
-                    revise_only=target,
+                    revise_only=sorted(fields),
                     repair_rule="只修订指出的字段。对涉及事实、计算、代码行为或示例的意见，"
                                 "先按题面输入逐步重算，再同步改写解释和示例，确保二者描述同一结果；"
                                 "不得保留已指出的矛盾，也不得引入新的规则或前置要求。"),
-                    cc.Section, check_section, fresh=regenerate)
+                    cc.Section, merge, fresh=regenerate)
             updates = await parallel(*(fix_section(target) for target in repairs if target != "activities"))
             objects.update(updates)
             if objects["explain"].title.strip() == objects["example"].title.strip():

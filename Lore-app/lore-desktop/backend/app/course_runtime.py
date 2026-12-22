@@ -236,6 +236,11 @@ class Run:
                 "\n若 scope.lesson.design 非空，它是反推引擎给出的逐课设计："
                 "apply 必须落实 design.practice，quick/challenge 只考 design.demo 与已教能力；"
                 "不得引入设计未包含的新工具、新规则或新前置知识。"
+                "\n若输入包含 repair 与 revise_only，这是局部修订任务而非重新出题："
+                "逐条落实 repair 中指向 activities 的 fix，只修改 revise_only 列出的字段，"
+                "其余字段保持原样。被修订的 apply 必须同步改到修复意见所指的代码、输出或说明，"
+                "并重新核对 instruction、fixture、sample_code 与 outputs 彼此一致；"
+                "不得原样返回未改动的对象。输出完整的新 activities 对象。"
             )
         elif role in ("explain", "example"):
             system += (
@@ -244,6 +249,14 @@ class Run:
                 "recover 是纠错策略。explain 围绕 design.demo 的关键步骤与原理展开，"
                 "example 给出与 design.demo 一致的完整可运行示范；不得偏离设计引入新前置知识。"
             )
+            if isinstance(data, dict) and "repair" in data:
+                system += (
+                    "\n若输入包含 original、repair 与 revise_only，这是对已有 Section 的局部修订"
+                    "而非重新写作：逐条落实 repair 中指向本角色的 fix，只修改被指出的字段"
+                    "（title、body、uses），其余字段保持原样。对涉及路径、命令、代码行为或输出"
+                    "矛盾的意见，必须真实改写 body 中对应段落与示例代码，使示例、预期现象与"
+                    "当前 tasks 的交付约定一致；不得原样返回未改动的对象。输出完整的新 Section 对象。"
+                )
         elif role == "roadmap":
             system += (
                 "\nproject.plugins 必须返回空数组。课程环境的 plugin 与 project_plugin 固定由"

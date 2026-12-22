@@ -250,6 +250,11 @@ def fixture(role: str, data: dict) -> dict:
     apply = dict(instruction="统计 GET 请求。", fixture="GET\nPOST\nGET",
                  outputs=[dict(name="GET 数量", meaning="GET 记录的数量，整数。", value="2")],
                  hint="每行是一条记录。", explanation="首尾两行符合条件。", sample_code="print(['GET','POST','GET'].count('GET'))")
+    if "repair" in data:
+        # Activity repairs must make a real edit: the engine rejects a revision
+        # that returns the flagged field unchanged.
+        apply["instruction"] = apply["instruction"] + "（按复核意见修订）"
+        apply["hint"] = apply["hint"] + " 修订后重新核对答案。"
     return dict(quick=quick, apply=apply,
                 challenge=dict(question="没有任何记录时有几个 GET？", options=["1", "0"], correct=1,
                                hint="先看记录总数。", why="没有请求。"),

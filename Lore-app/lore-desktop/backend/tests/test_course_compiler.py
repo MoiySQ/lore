@@ -241,6 +241,19 @@ def test_section_coercion_keeps_fenced_blank_lines_and_lists_verbatim():
     assert "- 第一步：运行脚本\n- 第二步：核对输出" in coerced
 
 
+def test_section_coercion_preserves_inline_code_when_splitting_long_prose():
+    code = "运行 `python cli.py --input demo/a.log --level ERROR` 后检查 `dir.csv` 的 `args.export` 输出。"
+    quoted = "注意 `print(\"你好。世界\")` 的输出规则不能拆开。"
+    paragraph = code * 12 + quoted * 6
+    coerced = facts.coerce_section_payload({"body": paragraph})["body"]
+    assert "`python cli.py --input demo/a.log --level ERROR`" in coerced
+    assert "`dir.csv`" in coerced
+    assert "`args.export`" in coerced
+    assert '`print("你好。世界")`' in coerced
+    assert "cli. py" not in coerced and "dir. csv" not in coerced
+    assert len([block for block in re.split(r"\n[ \t]*\n", coerced) if block.strip()]) >= 2
+
+
 def test_quiz_rejects_normalized_duplicate_content():
     scope = course().scope(1)
     activities = spec_for(scope).activities

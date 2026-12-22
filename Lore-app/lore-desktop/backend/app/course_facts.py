@@ -570,8 +570,121 @@ def _fence_closes(line: str, marker: str) -> bool:
     ))
 
 
+def _inline_code_spans(text: str) -> list[tuple[int, int]]:
+    """Return the character ranges occupied by inline code spans."""
+    spans: list[tuple[int, int]] = []
+    opened_at: int | None = None
+    opened_length = 0
+    index = 0
+    while index < len(text):
+        if text[index] != "`":
+            index += 1
+            continue
+        end = index
+        while end < len(text) and text[end] == "`":
+            end += 1
+        length = end - index
+        if opened_at is None:
+            opened_at, opened_length = index, length
+        elif length == opened_length:
+            spans.append((opened_at, end))
+            opened_at = None
+        index = end
+    if opened_at is not None:
+        spans.append((opened_at, len(text)))
+    return spans
+
+
+def _compact_prose(raw: str) -> str:
+    """Collapse whitespace outside inline code while keeping code spans verbatim."""
+    spans = _inline_code_spans(raw)
+    ends = dict(spans)
+    out: list[str] = []
+    index = 0
+    in_space = False
+    while index < len(raw):
+        if index in ends:
+            end = ends[index]
+            out.append(raw[index:end])
+            index = end
+            in_space = False
+            continue
+        if raw[index].isspace():
+            if not in_space:
+                out.append(" ")
+            in_space = True
+        else:
+            out.append(raw[index])
+            in_space = False
+        index += 1
+    return "".join(out).strip()
+
+
+def _safe_cut(piece: str, limit: int = 440) -> int:
+    """Choose a break point outside inline code spans, preferring punctuation or spaces."""
+    spans = _inline_code_spans(piece)
+
+    def inside_code(position: int) -> bool:
+        return any(start < position < end for start, end in spans)
+
+    window = min(limit, len(piece))
+    for cut in range(window, min(220, window), -1):
+        if not inside_code(cut) and piece[cut - 1] in "，,、：:；; ":
+            return cut
+    cut = window
+    for start, end in spans:
+        if start < cut < end:
+            return start if start > 0 else end
+    return max(1, cut)
+
+
 def _split_long_paragraph(compact: str) -> list[str]:
-    pieces = [item.strip() for item in re.split(r"(?<=[。！？.!?；;])\s*", compact) if item.strip()]
+    """Split long prose at real sentence boundaries without altering inline code."""
+    boundaries: list[int] = []
+    index = 0
+    code_length = 0
+    while index < len(compact):
+        char = compact[index]
+        if char == "`":
+            end = index
+            while end < len(compact) and compact[end] == "`":
+                end += 1
+            length = end - index
+            if code_length == 0:
+                code_length = length
+            elif length == code_length:
+                code_length = 0
+            index = end
+            continue
+        if code_length == 0:
+            if char in "。！？；":
+                end = index + 1
+                while end < len(compact) and compact[end] in "。！？；":
+                    end += 1
+                while end < len(compact) and compact[end] in "”’」』）)\"'":
+                    end += 1
+                boundaries.append(end)
+                index = end
+                continue
+            if char in ".!?;":
+                following = compact[index + 1] if index + 1 < len(compact) else ""
+                if not following or following.isspace():
+                    boundaries.append(index + 1)
+                    index += 1
+                    continue
+        index += 1
+    pieces: list[str] = []
+    start = 0
+    for boundary in boundaries:
+        piece = compact[start:boundary].strip()
+        if piece:
+            pieces.append(piece)
+        start = boundary
+    tail = compact[start:].strip()
+    if tail:
+        pieces.append(tail)
+    if not pieces:
+        pieces = [compact]
     normalized: list[str] = []
     current = ""
     for piece in pieces:
@@ -579,9 +692,7 @@ def _split_long_paragraph(compact: str) -> list[str]:
             if current:
                 normalized.append(current)
                 current = ""
-            window = piece[:440]
-            cut = max(window.rfind(ch) for ch in "，,、：:；; ")
-            cut = cut + 1 if cut >= 220 else 440
+            cut = _safe_cut(piece)
             normalized.append(piece[:cut].strip())
             piece = piece[cut:].lstrip()
         if not piece:
@@ -618,7 +729,7 @@ def _normalize_body_layout(body: str) -> str:
             separate()
             out.extend(raw.split("\n"))
             return
-        compact = " ".join(raw.split())
+        compact = _compact_prose(raw)
         paragraphs = [compact] if len(compact) <= 480 else _split_long_paragraph(compact)
         separate()
         for index, text in enumerate(paragraphs):
