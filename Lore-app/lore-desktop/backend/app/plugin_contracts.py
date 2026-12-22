@@ -174,7 +174,7 @@ class ValidationRun(BaseModel):
     id: str
     plan_id: str
     lesson_id: str
-    status: Literal["passed", "partial", "failed", "blocked"]
+    status: Literal["passed", "partial", "failed", "blocked", "unverified"]
     execution_status: Literal["passed", "partial", "failed", "skipped"] = "skipped"
     evidence: list[ValidationEvidence] = Field(default_factory=list, max_length=32)
     workspace_relative_path: str = Field(default=".lore/validation-runs", max_length=512)

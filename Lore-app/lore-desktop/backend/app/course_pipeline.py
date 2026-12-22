@@ -145,6 +145,10 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         "数字、代码运行输出、短标签或有序列表。禁止把解释、需求访谈结论、设计取舍、待确认规则、"
         "自由描述或一句自然语言作为精确匹配答案。即便本课目标是设计或需求分析，也可以给定一个"
         "规则已确定的小样本，只考其中可观察的具体结果；开放设计证据放在 assessment。"
+        "编程领域（scope.domain.domain_id == 'programming'）教授构建类能力（kind == 'construction'）的课时，"
+        "apply 必须是带完整可运行 sample_code 的编程实操，只比较程序完整标准输出，"
+        "严禁用空 sample_code 的纯文本填空代替；示例代码必须完整实现课文声明的全部规则"
+        "（校验项、优先级、边界与错误输出），照抄示例要能得到课文所述结果。"
         "apply.instruction 只写操作目标和步骤，不写提交格式。outputs 每项定义一个有唯一答案的字段，"
         "meaning 明确取值来源、单位、排序等判定口径；编译器统一生成提交格式和答案。"
         "若 apply.sample_code 非空，outputs 只能有 1 个字段，其 value 是程序完整标准输出："
@@ -449,7 +453,8 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         raise HTTPException(422, f"{node_id} · {finding.target} 复审未通过。{finding.fix}")
     reviews.extend(review.findings)
     await emit(dict(event="stage", stage="检查", status="done"))
-    validation_status = "passed" if validation.status == "passed" else (
+    validation_status = (
+        validation.status if validation.status in {"passed", "unverified"} else
         "failed" if validation.status in {"failed", "blocked"} else "partial"
     )
     execution_status = validation.execution_status

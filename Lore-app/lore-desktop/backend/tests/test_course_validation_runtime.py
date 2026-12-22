@@ -102,3 +102,14 @@ def test_multiline_programming_output_passes_execution(tmp_path):
 
     assert result.status == "passed"
     assert result.evidence[0].stdout == "line one\nline two"
+
+
+def test_lesson_without_actions_is_unverified_not_passed(tmp_path):
+    result = runtime.validate_lesson_spec(tmp_path, "测试课程", "cap.1", _spec(""))
+
+    assert result.status == "unverified"
+    assert result.execution_status == "skipped"
+    assert result.evidence == []
+    summary = runtime.latest_summary(tmp_path)
+    assert summary["status"] == "unverified"
+    assert summary["execution_status"] == "skipped"

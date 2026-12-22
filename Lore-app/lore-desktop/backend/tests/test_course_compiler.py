@@ -251,6 +251,24 @@ def test_quiz_rejects_normalized_duplicate_content():
     with pytest.raises(ValueError, match="变式题重复"):
         activities.validate_for(scope)
 
+
+def test_programming_construction_lesson_requires_runnable_practice():
+    raw = course().model_dump()
+    raw["contract"]["subject"] = "Python 编程入门"
+    raw["domain"] = facts.domain_profile("Python 编程入门").model_dump()
+    raw["plan"]["capabilities"][0]["kind"] = "construction"
+    scope = facts.CourseFacts.model_validate(raw).scope(1)
+    activities = spec_for(scope).activities
+    activities.validate_for(scope)
+    activities.apply = activities.apply.model_copy(update={"sample_code": ""})
+    with pytest.raises(ValueError, match="sample_code"):
+        activities.validate_for(scope)
+    network_scope = course().scope(1)
+    network = spec_for(network_scope).activities
+    network.apply = network.apply.model_copy(update={"sample_code": ""})
+    network.validate_for(network_scope)
+
+
 def test_semantic_review_requires_evidence_from_the_target_field():
     scope = course().scope(1)
     spec = spec_for(scope)

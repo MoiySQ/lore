@@ -316,13 +316,19 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
     planned: "待生成", configured: "已配置", starting: "启动中", ready: "运行中",
     completed: "已完成", offline: "未运行", error: "异常",
   };
+  const validationStatusLabels: Record<string, string> = {
+    passed: "已验证", partial: "部分验证", failed: "验证失败", blocked: "验证未通过", unverified: "未验证",
+  };
+  const executionStatusLabels: Record<string, string> = {
+    passed: "已执行并通过", partial: "部分执行", failed: "执行失败", skipped: "未执行代码",
+  };
   return <section className="course-resources min-h-0 min-w-0 flex-1 overflow-y-auto px-5 py-6 sm:px-8">
     <div className="mx-auto max-w-3xl space-y-5">
       <section className="rounded-2xl border bg-[var(--surface-card)] p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-xl font-semibold">课件验证</h2>
           <span className={course.validation?.status === "passed" ? "text-sm text-green-700" : "text-sm text-secondary"}>
-            {course.validation?.status === "passed" ? "已验证" : course.validation?.status === "failed" ? "验证失败" : "尚未验证"}
+            {validationStatusLabels[course.validation?.status ?? ""] ?? "尚未验证"}
           </span>
         </div>
         <p className="mt-2 text-sm text-secondary">
@@ -332,8 +338,11 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
           <div><p className="text-secondary">运行次数</p><p className="mt-1 font-medium">{course.validation.runs}</p></div>
           <div><p className="text-secondary">通过动作</p><p className="mt-1 font-medium">{course.validation.passed_actions}</p></div>
           <div><p className="text-secondary">失败动作</p><p className="mt-1 font-medium">{course.validation.failed_actions}</p></div>
-          <div><p className="text-secondary">执行状态</p><p className="mt-1 font-medium">{course.validation.execution_status}</p></div>
+          <div><p className="text-secondary">执行状态</p><p className="mt-1 font-medium">{executionStatusLabels[course.validation.execution_status] ?? course.validation.execution_status}</p></div>
         </div>}
+        {course.validation?.status === "unverified" && <p className="mt-3 text-xs text-secondary">
+          尚未产生可自动执行的示例验证记录：这表示没有运行过示例代码，不等于已经验证通过。
+        </p>}
       </section>
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-xl font-semibold">课程环境</h2>

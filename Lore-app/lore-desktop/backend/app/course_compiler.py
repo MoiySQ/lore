@@ -157,6 +157,29 @@ class Activities(Fact):
         questions = {" ".join(item.question.split()).casefold() for item in (self.quick, self.challenge)}
         if len(questions) != 2:
             raise ValueError("快速自测和变式题重复")
+        domain = scope.get("domain")
+        domain_id = getattr(domain, "domain_id", None) or (
+            domain.get("domain_id") if isinstance(domain, dict) else None
+        )
+        if domain_id == "programming" and not self.apply.sample_code.strip():
+            taught = set(scope["lesson"].get("teaches") or [])
+            building: list[str] = []
+            for capability in scope.get("capabilities") or []:
+                if isinstance(capability, dict):
+                    cid, kind, name = (
+                        capability.get("id"), capability.get("kind"), capability.get("name") or "",
+                    )
+                else:
+                    cid = getattr(capability, "id", None)
+                    kind = getattr(capability, "kind", None)
+                    name = getattr(capability, "name", "") or ""
+                if kind == "construction" and (not taught or cid in taught):
+                    building.append(str(name or cid))
+            if building:
+                raise ValueError(
+                    f"本课在编程领域教授构建类能力（{'、'.join(building[:3])}），apply 必须提供完整可运行的 "
+                    "sample_code 编程实操，只比较示例程序的完整标准输出；禁止用空 sample_code 的纯文本填空代替编程任务"
+                )
 
 
 _markdown = MarkdownIt("commonmark")

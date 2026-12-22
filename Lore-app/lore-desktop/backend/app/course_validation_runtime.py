@@ -318,7 +318,7 @@ def run_plan(base: Path, plan: ValidationPlan, *, run_id: str | None = None) -> 
         and action_by_id[item.action_id].kind == "python_syntax_check"
     ]
     if not evidence:
-        status = "passed"
+        status = "unverified"
         execution_status = "skipped"
     elif all(item.status == "passed" for item in evidence):
         status = "passed"

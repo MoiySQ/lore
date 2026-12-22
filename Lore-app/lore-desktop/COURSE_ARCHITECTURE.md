@@ -11,9 +11,9 @@
 | 理解目标 | `LearningContract` 记录已知能力、环境、成果、限制、必学项与验收要求。用户给出的课数和时间限制参与范围计算。 | [规划策略](backend/app/course_planning.py)、[资料检索](backend/app/course_research.py) |
 | 反推大纲 | `reverse_assess` 从交付成果反推验收检查项，`reverse_outline` 按验收证据反推每课能力、标题、示范、练习、证据与恢复安排。确定性引擎绑定检查项与课时，计算能力闭包、先修关系、顺序、时间预算、资源与环境约束，并模拟学习路径；不满足约束的提案先按规则返修。 | [反推编排](backend/app/course_reverse.py)、[引擎适配](backend/app/lce_adapter.py)、[反向审计](../curriculum-engine/src/lore_curriculum/reverse.py) |
 | 投影与校验 | 引擎计划经校验后投影为 `CourseFacts`：里程碑含阶段成果与课时，课时引用能力，能力记录先修关系与需求编号。再检查能力依赖、需求覆盖和课程图；通过后保存 `course-facts.json`，从同一份事实生成大纲、图谱与单课上下文。 | [课程事实](backend/app/course_facts.py)、[质量检查](backend/app/course_gates.py)、[课程存储](backend/app/curriculum_store.py) |
-| 设计课时 | `activities` 先产出快速自测、独立实操和进阶挑战。里程碑末课另有独立验收。`explain` 和 `example` 各生成一个 `Section`，并核对引用的能力。 | [生成编排](backend/app/course_pipeline.py)、[角色数据结构](backend/app/course_compiler.py) |
-| 复核与返修 | `review` 把问题定位到具体对象、字段和证据。先修题目，再修受影响的讲解或示例。修改题目后重新核对两段课文。最多两轮内容返修，仍有阻断项则失败。 | [生成编排](backend/app/course_pipeline.py) |
-| 编译与发布 | `LessonSpec` 生成课件、实操材料、参考解答与规格文件。临时目录通过校验后逐个替换文件，最后写入 `manifests/<课时 ID>.json`。文件操作出错时尝试回滚。 | [编译器](backend/app/course_compiler.py)、[发布校验](backend/app/course_validation.py) |
+| 设计课时 | `activities` 先产出快速自测、独立实操和进阶挑战。里程碑末课另有独立验收。编程领域教授构建类能力（`kind=construction`）的课时，`apply` 必须是带完整可运行 `sample_code` 的编程实操，只比较程序标准输出，禁止用空 `sample_code` 的纯文本填空替代。`explain` 和 `example` 各生成一个 `Section`，并核对引用的能力。 | [生成编排](backend/app/course_pipeline.py)、[角色数据结构](backend/app/course_compiler.py) |
+| 复核与返修 | `review` 把问题定位到具体对象、字段和证据。示例或参考代码与课文规则冲突、缺少已声明校验、照抄示例得不到所述结果、概念口径自相矛盾等影响正确性或可复现性的问题必须标为阻断项，不能降格为建议放过。先修题目，再修受影响的讲解或示例。修改题目后重新核对两段课文。最多两轮内容返修，仍有阻断项则失败。 | [生成编排](backend/app/course_pipeline.py) |
+| 编译与发布 | `LessonSpec` 生成课件、实操材料、参考解答与规格文件。示例代码先由受控运行时执行或做静态语法检查；没有产生自动执行动作时验证状态记为 `unverified`（未验证），不会记为 `passed`。临时目录通过校验后逐个替换文件，最后写入 `manifests/<课时 ID>.json`。文件操作出错时尝试回滚。 | [编译器](backend/app/course_compiler.py)、[发布校验](backend/app/course_validation.py)、[验证运行时](backend/app/course_validation_runtime.py) |
 | 学习与验收 | 阅读页加载课件与练习。作答记录关联题目版本。完成验收课时还需核对前置课、材料与提交记录，进度在课程事务内更新。 | [阅读页](frontend/components/LessonReader.tsx)、[学习记录](backend/app/learning_activity.py)、[进度](backend/app/course_progress.py) |
 
 ## 哪些工作可以并行或复用
@@ -46,7 +46,7 @@
 
 [课程任务](backend/app/course_jobs.py) 的 `metrics` 记录 `planning_strategy`（反推链为 `reverse`）、`engine_score` / `engine_findings`、请求数、对象缓存与前缀缓存命中、供应商 token、估算费用、`output_budget_bumps` 与 `last_failure`。任务页在失败时展示出错阶段、最近一次失败类型（空回复 / 截断 / 结构 / 事实校验）、模型与原因；推理模型输出被截断或返回空回复时，运行时会结束该次尝试并按需放宽输出预算重试。重试可换用其他已启用模型并调整继续预算；规划产物和已发布且通过清单校验的课件会被复用，预算上限或总时长用尽时以 429 结束并保留已核验对象。估算费用按模型价格表计算，仅作预算参考，实际扣费以服务商账单为准。
 
-课程概览中的「课程质量报告（按需检查）」调用本地 `GET /api/quality/courses/{slug}?sample_size=5`，由[课程门禁](backend/app/course_gates.py)按结构、目标覆盖、正文与练习抽样给出分维度评分、待改进项和状态，不调用大模型。缺少 `course-facts.json` 的旧版课程会返回不可用并提示。报告中的 `unverified` 表示该实操证据未在隔离环境执行（如纸笔、纯文本课程），是“未验证”而不是“已通过”；评分与问题清单只是复核线索，不能替代人工试学、独立复算和真实模型验证。
+课程概览中的「课程质量报告（按需检查）」调用本地 `GET /api/quality/courses/{slug}?sample_size=5`，由[课程门禁](backend/app/course_gates.py)按结构、目标覆盖、正文与练习抽样给出分维度评分、待改进项和状态，不调用大模型。缺少 `course-facts.json` 的旧版课程会返回不可用并提示。报告中的 `unverified` 表示该实操证据未在隔离环境执行（如纸笔、纯文本课程），是“未验证”而不是“已通过”；课件验证记录同样区分 `passed` 与 `unverified`，界面把没有自动执行证据的示例显示为「未验证」并说明未运行过示例代码。评分与问题清单只是复核线索，不能替代人工试学、独立复算和真实模型验证。
 
 ## 如何验收一门课
 
