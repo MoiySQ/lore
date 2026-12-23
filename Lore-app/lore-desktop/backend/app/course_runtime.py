@@ -262,6 +262,13 @@ class Run:
                 "\nproject.plugins 必须返回空数组。课程环境的 plugin 与 project_plugin 固定由"
                 "Lore 运行时管理，不要填写自定义插件 ID、配置、命令或 URL。"
             )
+        elif role == "lab_files":
+            system += (
+                "\n只返回 {\"files\": {相对路径: 完整文本}}。生成的是可直接随课发布的文本文件"
+                "（数据表、日志、配置、说明、示例源码等），不得包含二进制、驱动、调试器、虚拟机、符号文件，"
+                "不得依赖尚未生成的其它文件。若任务需要学员自备工具/系统/样本，返回 {\"files\": {}}，"
+                "不得编造课程提供的文件。路径不得覆盖 README.md 或跳出课程目录。"
+            )
         raw = canonical(data)
         params = {k: provider.get(k) for k in ("provider_id", "id", "api_format", "base_url", "model",
                   "reasoning", "reasoning_variant", "_course_effort", "max_output_tokens")}
@@ -638,7 +645,15 @@ class Run:
                 if repair_rule:
                     final_parts.append(repair_rule)
                 final_key = digest(final_parts)
-                if not provider.get("api_key") or provider["api_key"] not in payload:
+                # A blocking review is a verdict about one concrete revision,
+                # not a reusable proposal. Caching it made every retry replay
+                # the same findings in milliseconds without giving the course
+                # a chance to be reviewed or repaired again after prompt fixes.
+                review_blocked = (
+                    role == "review"
+                    and any(bool(getattr(finding, "blocking", False)) for finding in getattr(obj, "findings", ()))
+                )
+                if not review_blocked and (not provider.get("api_key") or provider["api_key"] not in payload):
                     cache(final_key, (role, provider.get("model"), digest(raw), payload, usage, ttl))
                 future.set_result(obj.model_dump())
                 self.report(approved=self.stats["approved"]+1)

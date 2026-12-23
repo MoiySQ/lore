@@ -12,7 +12,7 @@ from typing import Literal, Self
 from decimal import Decimal, InvalidOperation
 
 from markdown_it import MarkdownIt
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from .course_validation import validate_publication
 from .course_templates import compare_result
@@ -302,6 +302,12 @@ class LessonSpec(Fact):
     activities: Activities
     review: Review
     revisions: list[Finding] = Field(default_factory=list)
+    lab_files: dict[str, str] = Field(default_factory=dict, max_length=30)
+
+    @field_validator("lab_files")
+    @classmethod
+    def check_lab_files(cls, value: dict[str, str]) -> dict[str, str]:
+        return check_lab_files(value)
 
     def validate_for(self, scope: dict) -> None:
         if self.id != scope["lesson"]["id"] or self.source_hash != digest(scope):
@@ -317,6 +323,38 @@ class LessonSpec(Fact):
             raise ValueError("评审仍有阻断项")
 
 
+def check_lab_files(value: dict[str, str]) -> dict[str, str]:
+    """Validate the text materials that are actually shipped with one lesson."""
+    binary_suffixes = {
+        ".exe", ".dll", ".sys", ".pdb", ".drv", ".ko", ".bin", ".iso", ".img",
+        ".vmdk", ".vdi", ".ova", ".zip", ".7z", ".rar", ".gz", ".dmp", ".pcap", ".pcapng",
+    }
+    total = 0
+    for name, data in value.items():
+        if (not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,79}", name)
+                or name.startswith("/") or ".." in name.split("/") or "\\" in name
+                or name.casefold() == "readme.md"
+                or any(name.casefold().endswith(suffix) for suffix in binary_suffixes)
+                or name.casefold().startswith(".lore/")):
+            raise ValueError("lab_files 路径必须是安全的相对路径，且不能覆盖 README.md")
+        text = str(data or "")
+        if len(text.encode("utf-8")) > 12000:
+            raise ValueError(f"随课文件 {name} 超过 12KB 上限")
+        total += len(text.encode("utf-8"))
+    if total > 40000:
+        raise ValueError("本课随课文件总计超过 40KB 上限")
+    return value
+
+
+class LabFiles(Fact):
+    files: dict[str, str] = Field(default_factory=dict, max_length=30)
+
+    @field_validator("files")
+    @classmethod
+    def check_files(cls, value: dict[str, str]) -> dict[str, str]:
+        return check_lab_files(value)
+
+
 class ArtifactManifest(Fact):
     compiler_version: str = VERSION
     lesson_id: LessonKey
@@ -328,6 +366,10 @@ class ArtifactManifest(Fact):
 def paths(index: int, key: str) -> tuple[str, ...]:
     return (lesson_rel(index, key, "md"), lesson_rel(index, key, "quiz.json"),
             lab_rel(index), lab_solution_rel(index), f"specs/{key}.json")
+
+
+def lab_asset_rel(index: int, name: str) -> str:
+    return f"lab/{index:04d}-stage/{name}"
 
 
 def manifest_path(key: str) -> str:
@@ -398,9 +440,14 @@ def compile_files(scope: dict, spec: LessonSpec) -> dict[str, str]:
     guide = f"# 参考解\n\n{brief}\n\n## 预期结果\n\n{block(task.expected)}\n\n{task.explanation}"
     if task.sample_code:
         guide += f"\n\n## 参考示例\n\n{block(task.sample_code)}"
-    return {page: "\n\n".join(md) + "\n", quiz: canonical(bank), source: canonical(spec),
-            lab: f"# 实操任务\n\n{brief}\n\n## 自查清单\n\n" + "\n".join(f"- {v}" for v in criteria.splitlines()),
-            solution: guide}
+    files = {
+        page: "\n\n".join(md) + "\n", quiz: canonical(bank), source: canonical(spec),
+        lab: f"# 实操任务\n\n{brief}\n\n## 自查清单\n\n" + "\n".join(f"- {v}" for v in criteria.splitlines()),
+        solution: guide,
+    }
+    for name, data in sorted(spec.lab_files.items()):
+        files[lab_asset_rel(index, name)] = data
+    return files
 
 
 def verified(base: Path, index: int, key: str, facts: CourseFacts | None = None, *,
@@ -420,10 +467,16 @@ def verified(base: Path, index: int, key: str, facts: CourseFacts | None = None,
             return False
         scope = facts.scope(index, outlines=outlines)
         required = paths(index, key)
+        spec = LessonSpec.model_validate_json((base / required[-1]).read_bytes())
+        stored = spec.model_dump(mode="json")
+        legacy = {key: value for key, value in stored.items() if key != "lab_files"}
+        spec_ok = manifest.spec_hash in {digest(spec), digest(legacy)}
+        assets = [p for p in manifest.artifacts if p.startswith(f"lab/{index:04d}-stage/")]
+        expected = set(required) | set(assets)
         return (scope["lesson"]["id"] == key and manifest.source_hash == digest(scope)
-                and manifest.spec_hash == manifest.artifacts[required[-1]]
-                and set(manifest.artifacts) == set(required)
-                and all(digest((base / path).read_bytes()) == manifest.artifacts[path] for path in required))
+                and spec_ok
+                and set(manifest.artifacts) == expected
+                and all(digest((base / path).read_bytes()) == manifest.artifacts[path] for path in expected))
     except (OSError, ValueError, IndexError, KeyError):
         return False
 

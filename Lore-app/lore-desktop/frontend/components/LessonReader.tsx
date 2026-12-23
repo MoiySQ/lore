@@ -201,7 +201,7 @@ function EnvironmentCards({items, target}: {items: CourseEnvironment[]; target?:
   if (!current.length) return null;
   const labels: Record<string, string> = {
     ready: "运行中", configured: "已配置", starting: "启动中", planned: "待生成", completed: "已完成",
-    offline: "未运行", error: "异常",
+    offline: "未运行", error: "异常", external: "需自备环境",
   };
   async function environmentAction(action: "provision" | "start" | "health" | "stop", item: CourseEnvironment) {
     if (!target) return;
@@ -237,10 +237,22 @@ function EnvironmentCards({items, target}: {items: CourseEnvironment[]; target?:
               onClick={event => {event.preventDefault(); openCourseSource(new URL(item.entry_url!));}}>
               打开环境 <ArrowUpRight size={14} className="ml-1" aria-hidden="true"/>
             </a>
+          : (item.external || item.kind === "external" || item.kind === "generic")
+            ? <p className="mt-2 text-xs text-secondary">该环境不由 Lore 安装或启动；请按下面的步骤自行准备并验证。</p>
           : item.entry_path
             ? <p className="mt-2 text-xs text-secondary">工作区入口 · {item.entry_path}</p>
             : <p className="mt-2 text-xs text-secondary">课程环境会在需要时启动</p>}
-        {target && <div className="mt-2 flex flex-wrap gap-2 text-xs">
+        {(item.external || item.kind === "external" || item.kind === "generic") && (
+          <div className="mt-2 space-y-1 text-xs text-secondary">
+            {item.setup.length > 0 && <div><span className="font-medium text-primary">前置准备</span>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.setup.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
+            {item.verify.length > 0 && <div><span className="font-medium text-primary">自检</span>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.verify.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
+            {item.cleanup.length > 0 && <div><span className="font-medium text-primary">完成后清理</span>
+              <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.cleanup.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
+          </div>
+        )}
+        {target && !(item.external || item.kind === "external" || item.kind === "generic") && <div className="mt-2 flex flex-wrap gap-2 text-xs">
           {item.actions?.provision && <button type="button" className="text-[var(--link)] disabled:opacity-50"
             disabled={!!busy} onClick={() => void environmentAction("provision", item)}>创建</button>}
           {item.actions?.start && <button type="button" className="text-[var(--link)] disabled:opacity-50"

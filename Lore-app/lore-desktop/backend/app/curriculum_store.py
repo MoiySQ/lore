@@ -386,6 +386,8 @@ def create_subject(
             from . import environment_runtime
 
             for spec in facts.plan.project.environments:
+                if spec.kind in {"external", "generic"}:
+                    continue
                 environment_runtime.provision(pending, resolved, spec)
             pending.rename(target)
         return subject_summary(resolved)

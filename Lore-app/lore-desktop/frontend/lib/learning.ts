@@ -11,13 +11,14 @@ export type LearningContract = {
 };
 export type CourseEnvironment = {
   id: string; name: string; kind: string; purpose: string; runtime: string;
-  status: "planned" | "configured" | "starting" | "ready" | "offline" | "completed" | "error";
+  status: "planned" | "configured" | "starting" | "ready" | "offline" | "completed" | "error" | "external";
   entry_url?: string | null; entry_path?: string | null; setup: string[]; verify: string[];
   cleanup: string[]; network: string; resources: Record<string, string>; plugin: string;
   plugin_name?: string; project_plugin?: string; project_plugin_name?: string;
   artifacts?: {id: string; name: string; kind: string; path?: string | null; produced_by: string; status: string}[];
   can_open: boolean; warnings: string[]; course_slug?: string;
-  pid?: number | null; health?: "unknown" | "ready" | "unreachable" | "failed" | "stopped";
+  pid?: number | null; health?: "unknown" | "ready" | "unreachable" | "failed" | "stopped" | "external" | "static";
+  external?: boolean;
   error?: string | null; last_health_check?: number | null;
   actions?: {provision: boolean; start: boolean; run: boolean; health: boolean; stop: boolean; cleanup: boolean};
 };

@@ -396,3 +396,27 @@ def test_reverse_review_reasoning_exhaustion_retries_once_with_widened_budget(tm
     assert run.stats["output_budget_bumps"] == 1
     assert run.stats["last_failure"]["kind"] == "truncated"
     assert not runtime._pending
+
+
+def test_blocking_review_is_not_cached_for_retry(calls, monkeypatch):
+    async def blocking(provider, messages, **options):
+        calls.append((provider, messages, options))
+        await asyncio.sleep(0)
+        observe = runtime.llm.request_observer.get()
+        observe("model_first_chunk")
+        observe("model_usage", prompt_tokens=15, completion_tokens=6)
+        return json.dumps({"findings": [{
+            "target": "activities", "field": "quick", "perspective": "答案核对",
+            "blocking": True, "evidence": '"correct":2', "issue": "选项错位", "fix": "改为 3",
+        }]})
+
+    monkeypatch.setattr(runtime.llm, "chat_once", blocking)
+    run = runtime.Run()
+    data = {"scope": {"lesson": {"id": "cap.1"}}}
+
+    first = asyncio.run(run.call(PROVIDER, "review", data, Review))
+    second = asyncio.run(run.call(PROVIDER, "review", data, Review))
+
+    assert first.findings[0].blocking is True
+    assert second.findings[0].blocking is True
+    assert len(calls) == 2

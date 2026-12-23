@@ -13,6 +13,9 @@ from .config import load_settings
 
 ENVIRONMENT_STATUSES = {"planned", "configured", "starting", "ready", "offline", "completed", "error"}
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+MANAGED_KINDS = {"web_lab", "python_runtime", "node_runtime"}
+STATIC_KINDS = {"data_workspace"}
+EXTERNAL_KINDS = {"external", "generic"}
 
 
 def safe_entry_url(value: str | None) -> str | None:
@@ -64,10 +67,19 @@ def environment_card(base: Path, slug: str, spec: EnvironmentSpec) -> dict[str, 
     state = _state(base, spec.id)
     declared_url = safe_entry_url(spec.entry_url)
     state_url = safe_entry_url(state.get("entry_url"))
-    entry_url = state_url
+    external = spec.kind in EXTERNAL_KINDS
+    static = spec.kind in STATIC_KINDS
+    entry_url = None if (external or static) else state_url
     raw_status = state.get("status")
-    status = raw_status if raw_status in ENVIRONMENT_STATUSES else ("configured" if entry_url else "planned")
+    if external:
+        status = "external"
+    elif static:
+        status = "configured" if state or (base / ".lore" / "environments" / spec.id).exists() else "planned"
+    else:
+        status = raw_status if raw_status in ENVIRONMENT_STATUSES else ("configured" if entry_url else "planned")
     warnings: list[str] = []
+    if external:
+        warnings.append("该环境需按清单自行准备；Lore 不会创建虚拟机、安装调试器或提供课程未生成的样本")
     if spec.entry_url and not declared_url:
         warnings.append("声明的入口地址不是本机回环 HTTP(S)，已禁用点击跳转")
     if state.get("entry_url") and not state_url:
@@ -94,6 +106,7 @@ def environment_card(base: Path, slug: str, spec: EnvironmentSpec) -> dict[str, 
         "status": status,
         "entry_url": entry_url,
         "entry_path": safe_workspace_path(base, state.get("entry_path") or spec.entry_path),
+        "external": external,
         "setup": list(spec.setup),
         "verify": list(spec.verify),
         "cleanup": list(spec.cleanup),
@@ -104,21 +117,21 @@ def environment_card(base: Path, slug: str, spec: EnvironmentSpec) -> dict[str, 
         "project_plugin": spec.project_plugin,
         "project_plugin_name": creator.display_name if creator else spec.project_plugin,
         "artifacts": artifacts,
-        "can_open": bool(entry_url and status in {"starting", "ready"}),
+        "can_open": bool(entry_url and status in {"starting", "ready"} and not (external or static)),
         "warnings": warnings,
-        "pid": state.get("pid"),
-        "health": state.get("health", "unknown"),
-        "error": state.get("error"),
+        "pid": None if (external or static) else state.get("pid"),
+        "health": ("external" if external else ("static" if static else state.get("health", "unknown"))),
+        "error": None if (external or static) else state.get("error"),
         "last_health_check": state.get("last_health_check"),
         "actions": {
-            "provision": status in {"planned", "error"},
-            "start": status in {"planned", "configured", "offline", "error", "completed"}
+            "provision": not (external or static) and status in {"planned", "error"},
+            "start": not (external or static) and status in {"planned", "configured", "offline", "error", "completed"}
             and (spec.kind != "web_lab" or bool(features.get("web_container_runtime"))),
-            "run": bool(features.get("project_command_execution"))
+            "run": False if (external or static) else bool(features.get("project_command_execution"))
             and status in {"configured", "offline", "completed"},
-            "health": status in {"configured", "starting", "ready", "offline", "error"},
-            "stop": status in {"starting", "ready"},
-            "cleanup": status != "planned",
+            "health": not (external or static) and status in {"configured", "starting", "ready", "offline", "error"},
+            "stop": not (external or static) and status in {"starting", "ready"},
+            "cleanup": not (external or static) and status != "planned",
         },
         "course_slug": slug,
     }

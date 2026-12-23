@@ -28,6 +28,9 @@ STARTUP_TIMEOUT = 20
 MAX_LIFETIME = 4 * 60 * 60
 _PROCESSES: dict[str, subprocess.Popen] = {}
 _PROCESS_LOCK = RLock()
+MANAGED_KINDS = {"web_lab", "python_runtime", "node_runtime"}
+STATIC_KINDS = {"data_workspace"}
+EXTERNAL_KINDS = {"external", "generic"}
 
 
 class EnvironmentRuntimeError(RuntimeError):
@@ -36,6 +39,8 @@ class EnvironmentRuntimeError(RuntimeError):
 
 def plugin_allowed(spec: EnvironmentSpec, course: str) -> bool:
     from . import plugins
+    if spec.kind in EXTERNAL_KINDS:
+        return True
     return (plugins.allowed(spec.plugin, "environment", course)
             and plugins.allowed(spec.project_plugin, "artifact", course))
 
@@ -81,6 +86,8 @@ def _active_count(base: Path) -> int:
 
 
 def provision(base: Path, slug: str, spec: EnvironmentSpec) -> dict[str, Any]:
+    if spec.kind in EXTERNAL_KINDS:
+        raise EnvironmentRuntimeError("该环境需按清单自行准备，Lore 不会代装或启动外部工具")
     if not plugin_allowed(spec, slug):
         raise EnvironmentRuntimeError("课程环境插件已被停用或未获授权")
     with _PROCESS_LOCK:
@@ -164,19 +171,25 @@ def _process_environment() -> dict[str, str]:
 
 
 def start(base: Path, slug: str, spec: EnvironmentSpec) -> dict[str, Any]:
+    if spec.kind in EXTERNAL_KINDS:
+        raise EnvironmentRuntimeError("该环境需按清单自行准备，Lore 不会代装或启动外部工具")
     if not plugin_allowed(spec, slug):
         raise EnvironmentRuntimeError("课程环境插件已被停用或未获授权")
     with _PROCESS_LOCK:
         state = provision(base, "", spec)
+        if spec.kind in STATIC_KINDS:
+            # Static data workspaces only provide files; never claim a process or URL.
+            return _write_state(base, spec.id, {
+                **state, "status": "configured", "health": "static",
+                "pid": None, "entry_url": None, "error": None,
+            })
         if state.get("status") in {"starting", "ready"} and _process_alive(base, spec.id):
             return health(base, "", spec)
         if state.get("pid") is not None:
             state = _write_state(base, spec.id, {**state, "pid": None, "entry_url": None, "status": "configured"})
         entry_path = state.get("entry_path")
         if not entry_path:
-            return _write_state(base, spec.id, {
-                **state, "status": "ready", "health": "ready", "error": None,
-            })
+            raise EnvironmentRuntimeError("课程环境缺少可启动入口，请先按清单准备环境")
         workspace = (base / entry_path).parent.resolve()
         if not workspace.is_relative_to(base.resolve()):
             raise EnvironmentRuntimeError("课程环境路径越界")
@@ -194,9 +207,7 @@ def start(base: Path, slug: str, spec: EnvironmentSpec) -> dict[str, Any]:
                     raise EnvironmentRuntimeError("未找到 Node.js 运行时")
                 command = [node, str((base / entry_path).resolve())]
             else:
-                return _write_state(base, spec.id, {
-                    **state, "status": "ready", "health": "ready", "error": None,
-                })
+                raise EnvironmentRuntimeError(f"环境类型 {spec.kind} 不支持由 Lore 启动")
             process = subprocess.Popen(
                 command,
                 cwd=workspace,
@@ -334,4 +345,3 @@ def cleanup(base: Path, slug: str, spec: EnvironmentSpec) -> dict[str, Any]:
         "entry_path": None,
         "removed": True,
     }
-

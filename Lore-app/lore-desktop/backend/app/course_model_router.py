@@ -12,7 +12,7 @@ from typing import Any, Iterable
 
 FAST_ROLES = {
     "interview", "contract", "discipline", "teaching", "explain", "example",
-    "activities", "produce_content", "produce_quiz", "summary", "grading",
+    "activities", "lab_files", "produce_content", "produce_quiz", "summary", "grading",
 }
 DEEP_ROLES = {
     "plan", "roadmap", "stage_lessons", "review", "course_blueprint",

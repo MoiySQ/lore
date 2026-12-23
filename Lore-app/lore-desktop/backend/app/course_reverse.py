@@ -16,6 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import lce_adapter
+from . import course_authenticity as authenticity
 
 
 class ReverseError(ValueError):
@@ -129,14 +130,14 @@ class ReverseLesson(BaseModel):
         return _key(value)
 
 
-ENVIRONMENT_KINDS = ("web_lab", "python_runtime", "node_runtime", "data_workspace", "generic")
+ENVIRONMENT_KINDS = ("web_lab", "python_runtime", "node_runtime", "data_workspace", "external", "generic")
 _ENV_KIND_ALIASES = {
     "python": "python_runtime", "python_runtime": "python_runtime", "python3": "python_runtime",
     "node": "node_runtime", "node_runtime": "node_runtime", "javascript": "node_runtime",
     "web": "web_lab", "web_lab": "web_lab", "browser": "web_lab",
     "data": "data_workspace", "data_workspace": "data_workspace", "dataset": "data_workspace",
-    "generic": "generic", "local": "generic", "shell": "generic", "terminal": "generic",
-    "workspace": "generic",
+    "external": "external", "local": "external", "shell": "external", "terminal": "external",
+    "workspace": "external", "generic": "generic",
 }
 
 
@@ -976,7 +977,11 @@ async def reverse_plan(
             "顶层 terms 声明本课程核心术语（key 用小写英文或拼音 slug 如 variable/quote；term、meaning、purpose 必填，"
             "example、misconception 尽量填写；每课 terms 列出本课首次讲解的术语 key，所有声明术语都必须至少出现一次）；"
             "顶层 environments 声明本课程实践环境（key 用小写英文或拼音 slug；name、kind、purpose、setup 步骤、verify 步骤必填，"
-            f"kind 只允许 {'、'.join(ENVIRONMENT_KINDS)}；每课 environment 填本课使用的环境 key，所有声明环境都必须至少被一课使用）；"
+            f"kind 只允许 {'、'.join(ENVIRONMENT_KINDS)}；web_lab、python_runtime、node_runtime 是 Lore 能托管的环境，"
+            "data_workspace 是只读静态数据目录；需要 WinDbg、虚拟机、内核驱动、Docker、Wireshark、IDA、本地大模型/GPU 等"
+            "外部工具或系统时必须声明 external，并在 setup 写明工具版本、权限、安装/启动操作，verify 写明可观察的验收步骤，"
+            "严禁把需要外部工具的环境伪装成 generic 或托管环境；generic 仅为兼容旧数据保留，新大纲不要使用。"
+            "每课 environment 填本课使用的环境 key，所有声明环境都必须至少被一课使用）；"
             "术语只在概念首次出现的课讲解，不要在后面课时提前列未到教学时机的术语；"
             "环境 setup/verify 要具体到学习者能照做的本地操作，不新增未提供的外部服务或网络资源。"
             "environment 是大纲层的环境契约，不是课件正文：每项环境只能选定一套确定的工具/镜像（含标签）/库/模型/数据集，"
@@ -984,7 +989,11 @@ async def reverse_plan(
             "同时必须保留课程必需的全部环境能力（如带登录角色、可注入载荷的靶场，本地模型与训练依赖，问答应用与漏洞样例的运行环境），"
             "不得为了简化而换成能力更弱的环境或删除依赖。"
             "本课要学员运行或创建的脚本（训练/采集/审计脚本等）、问答应用骨架、含已知漏洞的示例代码、样例日志或配置文件，"
-            "由后续课时生成阶段的 demo、practice、recover 与材料给出；setup 只写它们的路径/入口/接口与依赖，不把完整脚本源码或算法公式塞进 setup。"
+            "由后续课时生成阶段的 demo、practice、recover 与文本随课材料给出；setup 只写它们的路径/入口/接口与依赖，不把完整脚本源码或算法公式塞进 setup。"
+            "课件只能声称课程提供实际生成的文本随课文件；驱动样本、调试符号、虚拟机镜像、调试器等二进制或外部系统"
+            "不能由课程提供，必须写成需自备并写进 external 环境的 setup 和 verify。"
+            "demo、practice、evidence、recover 不得使用“其余按课程/样本定义确认”等占位表述，"
+            "声称 N 个步骤时必须逐一列出 N 个，不得只列一部分或用数量与实际清单不一致。"
             "但 setup 必须写明本课所需的全部环境依赖、模型、数据集、工作目录、安装/启动/验证命令，"
             "不能让学习者猜测镜像名、库名、模型名、数据来源或哪些脚本需要自己从零编写。"
             "容量与先修硬规则：起点只以 contract.level 与 contract.known 为准，超出起点的技能必须在首次使用前安排教学（同课 terms 列出并在该课讲解），不能默认已会；"
@@ -1137,6 +1146,23 @@ async def reverse_plan(
             validate_review,
             review_rule,
         )
+        deterministic = [
+            ReverseFinding(
+                severity="blocking",
+                category=item.get("category") if item.get("category") in {
+                    "requirements", "prerequisites", "terms", "environment", "assessment", "stage", "load"
+                } else "requirements",
+                evidence=(str(item.get("evidence") or "课程大纲存在真实性问题")[:390]),
+                suggestion=(str(item.get("suggestion") or "按修复意见补齐真实可交付内容")[:390]),
+                lessons=list(item.get("lessons") or [])[:120],
+            )
+            for item in authenticity.outline_issues(outline, contract)
+        ]
+        if deterministic:
+            review = ReverseReview(
+                findings=(list(review.findings) + deterministic)[:40],
+                additional_lessons=review.additional_lessons,
+            )
         blocking = [item for item in review.findings if item.severity == "blocking"]
         if not blocking:
             break

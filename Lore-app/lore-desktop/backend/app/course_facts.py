@@ -871,7 +871,7 @@ class Format(Fact):
 
 EnvironmentKind = Literal[
     "web_lab", "python_runtime", "node_runtime", "sql_runtime",
-    "notebook", "data_workspace", "image_workspace", "simulation", "generic",
+    "notebook", "data_workspace", "image_workspace", "simulation", "generic", "external",
 ]
 EnvironmentNetwork = Literal["none", "local", "restricted", "internet"]
 

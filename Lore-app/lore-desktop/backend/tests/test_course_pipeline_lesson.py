@@ -81,6 +81,38 @@ def test_ungrounded_blocking_review_is_downgraded_to_suggestion(tmp_path, monkey
     assert compiler.verified(tmp_path, 1, node_id)
 
 
+def test_review_receives_zero_based_answer_key(tmp_path, monkeypatch):
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    node_id = course.outlines()[0]["id"]
+    original_call = course_runtime.Run.call
+    captured = {}
+
+    async def capture_review(self, provider, role, data, *args, **kwargs):
+        if role == "review":
+            captured["data"] = data
+        return await original_call(self, provider, role, data, *args, **kwargs)
+
+    async def emit(event):
+        return None
+
+    monkeypatch.setattr(course_runtime.Run, "call", capture_review)
+    asyncio.run(course_pipeline.design(
+        tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit,
+    ))
+
+    assert compiler.verified(tmp_path, 1, node_id)
+    data = captured["data"]
+    quick = data["activities"].quick
+    assert data["answer_key"]["quick"] == {
+        "index_base": 0,
+        "correct_index": quick.correct,
+        "correct_option": quick.options[quick.correct],
+    }
+    assert "从 0 开始的下标" in data["rubric"]
+
+
 def test_noop_activity_repair_is_rejected_and_retried(tmp_path, monkeypatch):
     contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
     course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from . import course_research, curriculum_store as cs, llm, course_validation_runtime
 from . import course_compiler as cc
+from . import course_authenticity as authenticity
 from .course_facts import (
     CourseFacts,
     LearningContract,
@@ -123,7 +124,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         role_count += 1
         role_id = f"{role}:{role_count}"
         names = {"activities": "出题", "explain": "原理讲解", "example": "示例",
-                 "review": "质量复核"}
+                 "review": "质量复核", "lab_files": "随课材料"}
         await emit(dict(event="role_start", role_id=role_id, role=names[role],
                         execution_mode="single_call"))
         try:
@@ -180,12 +181,32 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                                 lambda a: a.validate_for(scope), fresh=regenerate)
     revisions = []
     reviews = []
+    lab_files = None
 
     async def inspect(objects, *, prior=None, review_fields=None,
                       max_repair_attempts=2, retry_transport=True):
         review_scope = {k: v for k, v in scope.items() if k not in {"research_hash", "template", "minutes"}}
+        if lab_files is not None:
+            review_scope["lab_files"] = sorted(lab_files.files)
         field_rule = ""
         evidence_sources = {}
+        answer_key = {}
+        activities_for_key = objects.get("activities")
+        if activities_for_key is not None:
+            for name in ("quick", "challenge"):
+                item = (activities_for_key.get(name) if isinstance(activities_for_key, dict)
+                        else getattr(activities_for_key, name, None))
+                if item is None:
+                    continue
+                options = item.get("options") if isinstance(item, dict) else getattr(item, "options", None)
+                correct = item.get("correct") if isinstance(item, dict) else getattr(item, "correct", None)
+                if (isinstance(options, (list, tuple)) and type(correct) is int
+                        and 0 <= correct < len(options)):
+                    answer_key[name] = {
+                        "index_base": 0,
+                        "correct_index": correct,
+                        "correct_option": options[correct],
+                    }
         if review_fields:
             field_rule = (
                 "本轮只检查 review_fields 指定的字段。field 必须从指定字段中选择，"
@@ -203,6 +224,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
             scope=review_scope, **objects, review_targets=[target for target in objects if target != "tasks"],
             review_fields=review_fields or {},
             evidence_sources=evidence_sources,
+            answer_key=answer_key,
             prior_findings=prior or [],
             rubric="仅检查 review_targets 指定对象中的可复现错误。逐项核对题目是否有唯一明确的判定口径，"
                    "参考实现是否有对应输出，独立验收是否符合本课已教及已知能力。"
@@ -211,7 +233,12 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                    "评估开放证据时允许多种合理设计及对缺失信息的明确说明。"
                    "同名人物、项目等非答案信息的重复不构成阻断。允许多种正确实现。"
                    "field 指向对象的具体字段，evidence 只引用该字段中一个连续原文片段。"
-                   '数值可引用原始 JSON 片段，例如 "correct":1 或 "name":"总数","value":"2"。'
+                   '数值可引用原始 JSON 片段，例如 "name":"总数","value":"2"。'
+                   "activities 的 quick.correct 与 challenge.correct 都是从 0 开始的下标：0 是 options 的第一个选项，"
+                   "1 是第二个，依次类推；判断选项与 why 是否一致时，先看 answer_key 给出的 correct_option"
+                   "（运行时按 options[correct] 计算），也可自行按 options[correct] 核对。"
+                   "不得把 correct 当成从 1 开始的下标而报告“选项错位”。"
+                   "answer_key 只是辅助核对，不能作为 evidence 的来源。"
                    "找不到证据则仅作为建议。复审仅核对 prior_findings 及被修订字段实际引入的错误；"
                    "不要拓展任务或新增验收标准。已消除原错误即通过。issue 和 fix 各不超过120字。"
                    "最多报告6项有证据的问题，无问题返回空数组。" + field_rule),
@@ -352,15 +379,59 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     activities.validate_for(scope)
     await emit(dict(event="stage", stage="出题", status="done"))
 
+    scope_envs = [item for item in (scope.get("environments") or []) if isinstance(item, dict)]
+    managed_lesson = any(
+        str(item.get("kind") or "").lower() in {"web_lab", "python_runtime", "node_runtime", "data_workspace"}
+        for item in scope_envs
+    )
+    if isinstance(design, dict):
+        design_values = list(design.values())
+    elif hasattr(design, "model_dump"):
+        design_values = list(design.model_dump(mode="json").values())
+    else:
+        design_values = []
+    design_text = " ".join(str(value or "") for value in design_values)
+    material_text = " ".join([
+        design_text, activities.apply.instruction, activities.apply.fixture,
+        activities.assessment.instruction if activities.assessment else "",
+        activities.assessment.fixture if activities.assessment else "",
+    ]).casefold()
+    material_keywords = ("随课", "课程提供", "样本文件", "日志文件", "数据文件", "配置文件", "读取", "打开",
+                         "载入", "导入", "目录", "文本文件", ".txt", ".log", ".csv", ".json", ".yaml", ".yml", ".md")
+    lab_files = cc.LabFiles()
+    if managed_lesson and any(word in material_text for word in material_keywords):
+        await emit(dict(event="lesson_section", label="准备随课文本材料"))
+        lab_files = await call("lab_files", dict(
+            scope=teaching_scope, signal=signal, research=research_context,
+            environments=scope.get("environments", []),
+            tasks=[dict(instruction=activities.apply.instruction, fixture=activities.apply.fixture)]
+            + ([dict(instruction=activities.assessment.instruction, fixture=activities.assessment.fixture)]
+               if activities.assessment else []),
+            rule="只生成能在本机直接读取的随课文本文件（数据表、日志、配置、说明等），每个文件用相对路径；"
+                 "不得生成驱动、调试器、虚拟机、符号文件等二进制或外部系统，也不得声称课程提供了 files 之外的文件。"
+                 "如果任务依赖需学习者自备的工具/系统/样本，返回空 files，由环境 setup 写明自备条件。"
+                 "如生成文件，必须与下面任务和课文将引用的文件名一致；返回 {\"files\": {文件名: 完整文本}}。",
+        ), cc.LabFiles, lambda files: files, fresh=regenerate)
+
+    def authenticity_findings():
+        problems = authenticity.audit_objects(scope, objects, lab_files.files if lab_files else {})
+        return [cc.Finding(
+            target=item["target"], field=item["field"], perspective="课程真实性检查",
+            blocking=True, evidence=item["evidence"][:200], issue=item["issue"][:200],
+            fix=item["fix"][:200],
+        ) for item in problems]
+
     def directions(tasks):
         # The two writers need the same constraints, but never the answer key.
         return dict(scope=scope, signal=signal, research=research_context,
                     uses_rule="uses 直接复制 required_ids；如确有必要，可额外引用 optional_ids。禁止翻译、转义或新建能力 ID。",
                     required_ids=scope["lesson"]["teaches"],
                     optional_ids=[c.id for c in scope["capabilities"] if c.id not in scope["lesson"]["teaches"]],
+                    lab_files=sorted(lab_files.files) if lab_files else [],
                     teaching_rule="下列任务说明是唯一的交付约定。先示范完成任务所需的每个新操作，使用另一个样本，保持格式和步骤一致。"
                                   "不得为任务新增限制；明确区分通用做法与任务规定。"
-                                  "遵守原理与示例各自的角色，不把练习材料或答案写入课文。",
+                                  "遵守原理与示例各自的角色，不把练习材料或答案写入课文。"
+                                  "若正文声称课程提供文件，只能引用 lab_files 列出的真实文件；没有列出的材料必须写为需自备或题面输入。",
                     tasks=[dict(instruction=tasks.apply.instruction, fixture=tasks.apply.fixture,
                                 output_fields=[f.model_dump(exclude={"value"}) for f in tasks.apply.outputs])]
                           + ([tasks.assessment.model_dump(include={"instruction", "fixture"})] if tasks.assessment else []),
@@ -387,7 +458,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     await emit(dict(event="stage", stage="检查", status="start"))
     objects = {"activities": activities, **objects}
     review = await reviewed(objects | {"tasks": directions(activities)["tasks"]})
-    blocked = [f for f in review.findings if f.blocking]
+    blocked = [f for f in review.findings if f.blocking] + authenticity_findings()
     repair_round = 0
     spec = None
     validation = None
@@ -442,9 +513,10 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
             review_targets = objects if "activities" in repairs else {target: objects[target] for target in repairs}
             review = await reviewed(review_targets |
                                     {"tasks": directions(activities)["tasks"]}, prior=blocked)
-            blocked = [f for f in review.findings if f.blocking]
+            blocked = [f for f in review.findings if f.blocking] + authenticity_findings()
             continue
-        spec = cc.LessonSpec(id=node_id, source_hash=digest(scope), **objects,
+        spec = cc.LessonSpec(id=node_id, source_hash=digest(scope), lab_files=lab_files.files if lab_files else {},
+                             **objects,
                              review=cc.Review(findings=(reviews + review.findings)[:6]),
                              revisions=revisions)
         if run.check:
@@ -472,7 +544,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         activities = await fix_activities(activities, [finding])
         objects["activities"] = activities
         review = await reviewed(objects | {"tasks": directions(activities)["tasks"]}, prior=[finding])
-        blocked = [f for f in review.findings if f.blocking]
+        blocked = [f for f in review.findings if f.blocking] + authenticity_findings()
     if blocked:
         finding = blocked[0]
         raise HTTPException(422, f"{node_id} · {finding.target} 复审未通过。{finding.fix}")

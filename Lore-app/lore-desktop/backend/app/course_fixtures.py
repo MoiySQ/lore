@@ -140,6 +140,8 @@ def scenario_fixture(role: str, data: dict) -> dict | None:
                     final_checks=[1, 2])
     if role == "review":
         return {"findings": []}
+    if role == "lab_files":
+        return {"files": {}}
     row = scope["lesson"]
     i = row["sequence"] - 1
     title, goal, sample, expected = scenario["lessons"][i]
@@ -238,6 +240,8 @@ def fixture(role: str, data: dict) -> dict:
                     final_checks=[1])
     if role == "review":
         return {"findings": []}
+    if role == "lab_files":
+        return {"files": {}}
     row = data["scope"]["lesson"]
     if role in ("explain", "example"):
         return dict(title="观察网络请求" if role == "explain" else "筛选并核对请求",

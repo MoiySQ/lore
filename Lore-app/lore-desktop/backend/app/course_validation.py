@@ -14,6 +14,7 @@ from markdown_it import MarkdownIt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .course_facts import CourseFacts
+from . import course_authenticity
 from .lesson_paths import lesson_rel
 
 
@@ -211,4 +212,5 @@ def validate_publication(base: Path, facts: CourseFacts, index: int, lesson: Pat
     problems.extend(validate_lesson(lesson, quiz, expected_facts={
         "title": scope["lesson"]["title"], "goal": scope["lesson"]["goal"],
     }))
+    problems.extend(course_authenticity.audit_publication(base, facts, index, lesson, quiz))
     return problems[:40]

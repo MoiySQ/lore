@@ -311,7 +311,7 @@ def facts_from_plan(
         purpose = clip(item.get("purpose"), 600, "用于完成本课程的实践任务")
         name = clip(item.get("name"), 80, "") or purpose[:60]
         kind = str(item.get("kind") or "generic").strip().lower()
-        if kind not in {"web_lab", "python_runtime", "node_runtime", "data_workspace", "generic"}:
+        if kind not in {"web_lab", "python_runtime", "node_runtime", "data_workspace", "external", "generic"}:
             kind = "generic"
 
         def steps(key: str, limit: int = 12) -> list[str]:
