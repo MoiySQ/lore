@@ -42,7 +42,7 @@ description: 在 Lore（MoiySQ/lore）发布桌面版新版本时使用：统一
    - 提交版本文件与发布说明（可用 `github-auto-sync` 技能），确认 `git push origin main` 成功，且工作区已干净。
 
 5. **打标签并等待 CI**
-   - `python .dsh/skills/lore-release/scripts/release.py tag <x.y.z>`：校验版本与工作区干净、HEAD 与 `origin/main` 一致；创建 annotated tag `v<x.y.z>` 并推送。远端同点幂等；标签指向不同提交时默认拒绝，只有明确决定重跑时才加 `--move`。
+   - `python .dsh/skills/lore-release/scripts/release.py tag <x.y.z>`：校验版本与工作区干净、HEAD 与 `origin/main` 一致；创建 annotated tag `v<x.y.z>` 并推送。远端同点幂等；标签指向不同提交时默认拒绝。**已对外发布（Release 已 publish 或资产可下载）的版本禁止 `--move`**；发现已发布版本有缺陷时，必须升级补丁版本（如 `v3.0.0` → `v3.0.1`）重新走完整发布流程，保证 tag/源码/安装包不可变且可追溯。`--move` 仅允许在 Release 尚未发布的同一次发布操作中修正标签。
    - `python .dsh/skills/lore-release/scripts/release.py ci <x.y.z> --wait`：轮询标签触发的运行，打印 job/step 状态；失败时自动下载失败 job 日志到 `.runs/release-logs/` 并打印末尾（`--tail N` 可调）。不等待则直接返回当前状态；也可 `--run-id <id>` 指定运行。
 
 6. **创建/更新 Release 并上传安装包**
@@ -57,7 +57,7 @@ description: 在 Lore（MoiySQ/lore）发布桌面版新版本时使用：统一
 ## 失败处理
 
 - **标签 CI 失败**：`ci <ver> --wait`（或 `ci --run-id <id> --tail 150`）会打印失败 job 的日志末尾；完整日志在 `.runs/release-logs/ci-<run>-<job>.log`。修复真实原因（测试、打包、导入校验、安装/启动）→ 提交推送 `main` → 重新打标签（见下）→ 重新 `ci --wait`。
-- **重打标签（移动同一版本）**：仅用于 Release 刚由本次创建、需要把同一版本号重新指向修复提交的情形。确认没有其他人依赖旧标签后，`tag <ver> --move` 会 `git tag -f -a` 并 `git push --force origin refs/tags/v<ver>`。不要移动旧版本标签。旧标签触发的 run 不会自动改变。
+- **修复已发布版本**：若该版本已经发布过 Release 或安装包可被下载，**禁止移动标签**；按语义化版本升级补丁位（`bump <x.y.z+1>`），写新的发布说明，推送 `main` 后创建新标签并走完整 CI/资产/verify 流程。旧版本的 Release 保留为历史记录，不做 `--replace-asset` 覆盖（除非是本次尚未对外发布的发布修正）。旧标签触发的 run 不会自动改变。
 - **重打标签后资产摘要不一致**：标签 CI 不会替换已存在的 Release 资产；本地重新 `build` 后先用 `manifest <ver>` 更新 `docs/releases/v<ver>.md` 的校验表，再 `publish <ver> --replace-asset`（会同步 Release 正文；若正文变化，CI 的 Publish 在之后也可能 PATCH 为仓库中同一份说明文件），最后 `ci <ver> --wait` 与 `verify <ver>`。
 - **Release 资产缺失但 CI Publish 通过**：检查 Publish job 日志；若是并发/权限/网络问题可重跑或直接 `publish <ver>` 上传本地验证过的安装包，然后 `verify <ver>` 确认摘要和大小。
 - **Windows 构建通过但 Linux 测试失败（或相反）**：以标签 CI 的完整结果为准；环境路径/大小写/换行/子进程启动顺序等问题常只在单平台暴露。
