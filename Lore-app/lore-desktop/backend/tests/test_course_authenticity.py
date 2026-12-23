@@ -36,6 +36,18 @@ def test_text_issues_finds_placeholder_and_count_mismatch():
     assert any("只列出 5 个" in item["issue"] for item in problems)
     assert any("占位" in item["issue"] for item in problems)
     assert authenticity.text_issues("本课提供清晰的学习路径，共三个阶段：观察、分析、验证。") == []
+    # “三部分；”后面是接下来的动作，不是对三部分的枚举；不能把分号后的
+    # 普通叙述误算成清单。真实课件里这条误报曾让局部修订反复空转。
+    prose = (
+        "上一课你已经能用 split(maxsplit=2) 把一行拆成三部分；"
+        "本课要做的，是把这三部分装进一个字典，再把所有字典放进列表，方便后面统计和筛选。"
+    )
+    assert authenticity.text_issues(prose) == []
+    # 没有冒号/列举动词的数量表述不应被当作清单开头。
+    assert authenticity.text_issues("把一条记录拆成四个部分，然后依次讲解。") == []
+    # 显式列举仍然要检查数量是否与清单一致。
+    mismatch = authenticity.text_issues("三个步骤：读取、解析、统计、导出。")
+    assert any("只列出 4 个" in item["issue"] for item in mismatch)
 
 
 def test_claim_issues_rejects_undeliverable_materials_and_allows_plain_prose():
@@ -64,3 +76,13 @@ def test_environment_issues_flags_managed_environment_requiring_external_tool():
            "purpose": "使用 WinDbg 分析崩溃", "setup": ["pip install -r requirements.txt"], "verify": ["python app.py"]}
     problems = authenticity.environment_issues([env], "")
     assert any(item["field"] == "kind" and "windbg" in item["issue"].casefold() for item in problems)
+
+
+
+def test_claim_issues_ignores_negated_disclaimer():
+    from app.course_authenticity import claim_issues
+
+    assert claim_issues("使用自备的样例日志目录（需自行准备，课程不随课发放样例文件）或自建目录。", []) == []
+    assert claim_issues("课程不提供随课样例文件，学员需自备。", []) == []
+    flagged = claim_issues("使用课程提供的样例日志目录运行测试。", [])
+    assert flagged and flagged[0]["issue"] == "声称课程提供随课材料，但本课没有任何随课文件"

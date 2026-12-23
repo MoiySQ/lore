@@ -257,6 +257,15 @@ class Run:
                     "矛盾的意见，必须真实改写 body 中对应段落与示例代码，使示例、预期现象与"
                     "当前 tasks 的交付约定一致；不得原样返回未改动的对象。输出完整的新 Section 对象。"
                 )
+            if isinstance(data, dict) and "sibling" in data:
+                system += (
+                    "\n若输入包含 sibling，这是跨段一致性修订：sibling 是同一课另一段课文的当前版本。"
+                    "以 activities 的任务、标准答案、示例运行结果和 questions（quick、challenge）为准，"
+                    "判断 original 与 sibling 谁与权威任务矛盾，并直接修正本段中与权威任务或另一段"
+                    "不一致之处；若矛盾实际来自另一段，不要为了迁就它而修改本段正确内容，可依据权威"
+                    "任务重写本段表述并保持与任务一致。不得新增任务未规定的规则、提示或前置要求，"
+                    "也不得原样返回未改动的对象。输出完整的新 Section 对象。"
+                )
         elif role == "roadmap":
             system += (
                 "\nproject.plugins 必须返回空数组。课程环境的 plugin 与 project_plugin 固定由"

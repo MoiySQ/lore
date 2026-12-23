@@ -47,7 +47,12 @@ _PLACEHOLDER_RES = (
 )
 _COUNT_RE = re.compile(
     r"([一二两三四五六七八九十百零〇\d]+)\s*个?\s*(阶段|步骤|环节|要点|部分)"
-    r"(?:可概括为|包括|依次为|分别是|分为|概括为)?\s*[：:]?\s*([^。！？\n]{0,200})"
+    r"(?:\s*(?:可概括为|包括|依次为|分别是|分为|概括为)\s*[：:]?|\s*[：:])\s*"
+    # Only an explicit colon or enumeration verb introduces a list.  Without
+    # this, ordinary prose such as “拆成三部分；本课要做的……” captured the
+    # following clause and reported a bogus count mismatch, which also made
+    # deterministic lesson revisions loop forever against a flawless section.
+    r"([^。！？；;\n]{0,200})"
 )
 _NUMBER = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
            "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
@@ -137,8 +142,11 @@ def claim_issues(text: str, lab_files: Iterable[str]) -> list[dict[str, str]]:
     for match in _CLAIM_RE.finditer(value):
         snippet = match.group(0)[:160]
         prefix = value[max(0, match.start() - 18):match.start()]
-        if re.search(r"(?:不代表|不是|并非|不意味着|没有|并未|未|不会|不提供|不能声称)[^。；;\n]{0,6}$", prefix):
-            # “这不代表课程发放了样本”等否定句是诚实声明，不是材料承诺。
+        if re.search(
+            r"(?:不代表|不是|并非|不意味着|没有|并未|未|不会|不提供|不能声称)[^。；;\n]{0,6}$|不$",
+            prefix,
+        ):
+            # “这不代表课程发放了样本”“课程不随课发放样例文件”等否定句是诚实声明，不是材料承诺。
             continue
         if not _MATERIAL_RE.search(snippet):
             # “课程提供了清晰的学习路径”之类的普通表述不是材料声明。

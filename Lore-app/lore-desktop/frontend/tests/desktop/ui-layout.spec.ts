@@ -1,5 +1,4 @@
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
-import type {Core} from "cytoscape";
 
 const desktopViewports = [
   {width: 1920, height: 1080},
@@ -197,66 +196,80 @@ test("the smallest desktop window keeps the course action and search disclosure 
   await expect(page.getByRole("heading", {name: "暂无开课任务"})).toBeVisible();
 });
 
-test("course graph fits after resize and respects manual zoom until reset", async ({page}) => {
+test("course mind map fits after resize and respects manual zoom until reset", async ({page}) => {
   await page.emulateMedia({reducedMotion: "reduce"});
   const nodes = ["基础概念", "动手练习", "综合应用"].map((title, index) =>
     ({id: `unit${index}`, index: index + 1, title, status: "未开始", kind: "概念"}));
   const edges = nodes.slice(1).map((node, index) => ({from: nodes[index].id, to: node.id}));
   await page.route("**/api/courses/resize-demo*", route => route.fulfill({json: {
-    subject: {slug: "resize-demo", name: "图谱适配", status: "进行中"}, graph: {nodes, edges},
+    subject: {slug: "resize-demo", name: "图谱适配", status: "进行中"},
+    goal: "用思维导图理解课程路线",
+    graph: {nodes, edges},
+    coherence: {milestones: [
+      {id: "stage-1", index: 1, deliverable: "完成基础练习", lesson_ids: ["unit0", "unit1", "unit2"]},
+    ]},
   }}));
   const large = desktopViewports[3];
   const small = {width: 880, height: 600};
   await page.setViewportSize(large);
   await page.goto("/courses?subject=resize-demo&view=graph");
   const canvas = page.getByTestId("course-graph-canvas");
-  await expect(canvas.locator("canvas").first()).toBeVisible();
-  // Read actual rendered node bounds, including the canvas transform, after real input.
+  await expect(page.getByTestId("mindmap-root")).toBeVisible();
+  await expect(page.getByTestId("mindmap-stage-stage-1")).toBeVisible();
+  for (const id of ["unit0", "unit1", "unit2"]) {
+    await expect(page.getByTestId(`graph-node-${id}`)).toBeVisible();
+  }
+  // 读取 DOM 节点的实际包围盒，检查自适应缩放后的最小留白与缩放比。
   const viewport = () => canvas.evaluate(element => {
-    const cy = (element as HTMLElement & {_cyreg: {cy: Core}})._cyreg.cy;
-    const bounds = cy.nodes().renderedBoundingBox();
-    const inset = Math.min(bounds.x1, bounds.y1, element.clientWidth - bounds.x2, element.clientHeight - bounds.y2);
+    const world = element.querySelector('[data-testid="mindmap-world"]') as HTMLElement;
+    const matrix = new DOMMatrix(getComputedStyle(world).transform);
+    const box = element.getBoundingClientRect();
+    const rects = Array.from(element.querySelectorAll('[data-mindmap-node="true"]'))
+      .map(node => node.getBoundingClientRect());
+    const inset = Math.min(...rects.map(rect => Math.min(
+      rect.left - box.left, rect.top - box.top, box.right - rect.right, box.bottom - rect.bottom,
+    )));
     return {
-      zoom: cy.zoom(), inset, height: cy.height(), width: cy.width(),
+      zoom: matrix.a, inset,
       containerWidth: element.clientWidth, containerHeight: element.clientHeight,
     };
   });
-  // ResizeObserver -> requestAnimationFrame updates Cytoscape a frame or more after the
-  // viewport changes. Poll until the graph has adopted the container's new size, so a
-  // snapshot never mixes the previous canvas size with the new CSS layout.
-  const settled = () => expect.poll(async () => {
+  // ResizeObserver 更新尺寸后会重新适配视口；等待节点落进画布且缩放不超过上限。
+  const withinCanvas = () => expect.poll(async () => {
     const value = await viewport();
-    return value.width === value.containerWidth && value.height === value.containerHeight;
+    return value.inset >= 26 && value.zoom <= 1.1001;
   }).toBe(true);
-  await settled();
-  await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
+  await withinCanvas();
   const original = await viewport();
   for (const size of [{width: 1280, height: 760}, ...desktopViewports]) {
     await page.setViewportSize(size);
-    await settled();
-    await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
+    await page.waitForTimeout(150);
+    await withinCanvas();
   }
   await page.setViewportSize(small);
-  await settled();
   await expect.poll(async () => (await viewport()).zoom).toBeLessThan(original.zoom);
-  await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
+  await expect.poll(async () => (await viewport()).inset).toBeGreaterThanOrEqual(26);
   const compact = await viewport();
   await canvas.hover();
   await page.mouse.wheel(0, 120);
   await expect.poll(async () => (await viewport()).zoom).toBeLessThan(compact.zoom);
   const manual = await viewport();
   await page.setViewportSize(large);
-  await settled();
-  await expect.poll(async () => (await viewport()).height).toBe(original.height);
-  expect((await viewport()).zoom).toBeCloseTo(manual.zoom);
-  await page.getByTitle("重置视口").click();
-  await expect.poll(async () => (await viewport()).zoom).toBeCloseTo(original.zoom);
+  await page.waitForTimeout(250);
+  expect((await viewport()).zoom).toBeCloseTo(manual.zoom, 3);
+  await page.getByTestId("mindmap-fit").click();
+  await expect.poll(async () => {
+    const value = await viewport();
+    return Math.abs(value.zoom - original.zoom) < 0.002 && value.inset >= 26;
+  }).toBe(true);
   await page.setViewportSize(small);
-  await settled();
-  await expect.poll(async () => (await viewport()).zoom).toBeCloseTo(compact.zoom);
+  await expect.poll(async () => {
+    const value = await viewport();
+    return Math.abs(value.zoom - compact.zoom) < 0.002 && value.inset >= 26;
+  }).toBe(true);
 });
 
-test("course graph keeps long multilingual lesson labels inside their nodes", async ({page}) => {
+test("course mind map keeps long multilingual lesson labels inside their nodes", async ({page}) => {
   const titles = [
     "通过网络请求追踪和诊断跨域资源访问过程中发生的状态变化",
     "UnderstandingAsynchronousRequestLifecycleAndErrorRecovery",
@@ -271,20 +284,28 @@ test("course graph keeps long multilingual lesson labels inside their nodes", as
   await page.setViewportSize({width: 880, height: 600});
   await page.goto("/courses?subject=long-label-demo&view=graph");
   const canvas = page.getByTestId("course-graph-canvas");
-  await expect(canvas.locator("canvas").first()).toBeVisible();
-  const boundsFit = () => canvas.evaluate(element => {
-    const cy = (element as HTMLElement & {_cyreg: {cy: Core}})._cyreg.cy;
-    return cy.nodes().length === 3 && cy.nodes().every(node => {
-      const body = node.boundingBox({includeLabels: false, includeOverlays: false});
-      const label = node.boundingBox({includeNodes: false, includeEdges: false, includeOverlays: false});
-      return body.w <= 150 && label.x1 >= body.x1 && label.x2 <= body.x2 &&
-        label.y1 >= body.y1 && label.y2 <= body.y2;
+  await expect(page.getByTestId("mindmap-root")).toBeVisible();
+  await expect(page.getByTestId("graph-node-lesson1")).toContainText(titles[1]);
+  const labelsFit = () => canvas.evaluate(element => {
+    const nodes = Array.from(element.querySelectorAll('[data-testid^="graph-node-"]')) as HTMLElement[];
+    return nodes.length === 3 && nodes.every(node => {
+      const rect = node.getBoundingClientRect();
+      const label = node.querySelector("span.break-words") as HTMLElement | null;
+      if (!label) return false;
+      const labelRect = label.getBoundingClientRect();
+      return node.offsetWidth <= 300 && labelRect.left >= rect.left - 1 && labelRect.right <= rect.right + 1 &&
+        labelRect.top >= rect.top - 1 && labelRect.bottom <= rect.bottom + 1 &&
+        node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1;
     });
   });
-  await expect.poll(boundsFit).toBe(true);
+  await expect.poll(labelsFit).toBe(true);
   await page.getByRole("button", {name: "切换到暗夜模式"}).click();
   await page.setViewportSize(desktopViewports[0]);
-  await expect.poll(boundsFit).toBe(true);
+  await expect.poll(() => canvas.evaluate(element => {
+    const world = element.querySelector('[data-testid="mindmap-world"]') as HTMLElement;
+    return new DOMMatrix(getComputedStyle(world).transform).a;
+  })).toBeGreaterThan(1);
+  await expect.poll(labelsFit).toBe(true);
 });
 
 test("concept editor keeps actions in view and restores keyboard focus", async ({page}) => {

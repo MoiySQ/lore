@@ -6,7 +6,7 @@ import type { Parent, Root, RootContent } from "mdast";
 import Link from "next/link";
 import { ArrowUpRight, CheckCircle2, ClipboardList, Lightbulb, TriangleAlert } from "lucide-react";
 import type { GlossaryEntry, LessonReading, LessonSignal } from "@/lib/types";
-import type { CourseEnvironment, EmbeddedTool } from "@/lib/learning";
+import type { EmbeddedTool } from "@/lib/learning";
 import { api } from "@/lib/api";
 import { usePracticeHelp } from "@/lib/usePracticeHelp";
 import { openCourseSource } from "@/lib/learning";
@@ -191,81 +191,6 @@ function jumpTo(id: string) {
 
 function output(value: string) {
   return value.replace(/\r\n?/g, "\n").replace(/\n+$/, "");
-}
-
-function EnvironmentCards({items, target}: {items: CourseEnvironment[]; target?: ReaderTarget}) {
-  const [current, setCurrent] = useState(items);
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  useEffect(() => setCurrent(items), [items]);
-  if (!current.length) return null;
-  const labels: Record<string, string> = {
-    ready: "运行中", configured: "已配置", starting: "启动中", planned: "待生成", completed: "已完成",
-    offline: "未运行", error: "异常", external: "需自备环境",
-  };
-  async function environmentAction(action: "provision" | "start" | "health" | "stop", item: CourseEnvironment) {
-    if (!target) return;
-    setBusy(`${item.id}:${action}`);
-    setError("");
-    try {
-      const updated = action === "provision"
-        ? await api.provisionCourseEnvironment(target.slug, item.id, target.workspace)
-        : action === "start"
-          ? await api.startCourseEnvironment(target.slug, item.id, target.workspace)
-          : action === "health"
-            ? await api.healthCourseEnvironment(target.slug, item.id, target.workspace)
-            : await api.stopCourseEnvironment(target.slug, item.id, target.workspace);
-      setCurrent(value => value.map(entry => entry.id === item.id ? updated : entry));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "环境操作失败。");
-    } finally {
-      setBusy("");
-    }
-  }
-  return <section className="mb-4 space-y-2 rounded-xl border bg-[var(--surface-subtle)] p-3" aria-label="课程配套环境">
-    <h2 className="text-sm font-semibold">课程配套环境</h2>
-    {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
-    <div className="grid gap-2 sm:grid-cols-2">
-      {current.map(item => <div key={item.id} className="rounded-lg border bg-[var(--surface-card)] p-3 text-sm">
-        <div className="flex items-center justify-between gap-2">
-          <strong>{item.name}</strong><span className="text-xs text-secondary">{labels[item.status] ?? item.status}</span>
-        </div>
-        <p className="mt-1 text-secondary">{item.purpose}</p>
-        {item.runtime && <p className="mt-1 text-xs text-secondary">运行时 · {item.runtime}</p>}
-        {item.can_open && item.entry_url
-          ? <a href={item.entry_url} className="mt-2 inline-flex text-[var(--link)] hover:underline"
-              onClick={event => {event.preventDefault(); openCourseSource(new URL(item.entry_url!));}}>
-              打开环境 <ArrowUpRight size={14} className="ml-1" aria-hidden="true"/>
-            </a>
-          : (item.external || item.kind === "external" || item.kind === "generic")
-            ? <p className="mt-2 text-xs text-secondary">该环境不由 Lore 安装或启动；请按下面的步骤自行准备并验证。</p>
-          : item.entry_path
-            ? <p className="mt-2 text-xs text-secondary">工作区入口 · {item.entry_path}</p>
-            : <p className="mt-2 text-xs text-secondary">课程环境会在需要时启动</p>}
-        {(item.external || item.kind === "external" || item.kind === "generic") && (
-          <div className="mt-2 space-y-1 text-xs text-secondary">
-            {item.setup.length > 0 && <div><span className="font-medium text-primary">前置准备</span>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.setup.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
-            {item.verify.length > 0 && <div><span className="font-medium text-primary">自检</span>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.verify.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
-            {item.cleanup.length > 0 && <div><span className="font-medium text-primary">完成后清理</span>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.cleanup.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
-          </div>
-        )}
-        {target && !(item.external || item.kind === "external" || item.kind === "generic") && <div className="mt-2 flex flex-wrap gap-2 text-xs">
-          {item.actions?.provision && <button type="button" className="text-[var(--link)] disabled:opacity-50"
-            disabled={!!busy} onClick={() => void environmentAction("provision", item)}>创建</button>}
-          {item.actions?.start && <button type="button" className="text-[var(--link)] disabled:opacity-50"
-            disabled={!!busy} onClick={() => void environmentAction("start", item)}>启动</button>}
-          {item.actions?.health && <button type="button" className="text-[var(--link)] disabled:opacity-50"
-            disabled={!!busy} onClick={() => void environmentAction("health", item)}>检查</button>}
-          {item.actions?.stop && <button type="button" className="text-[var(--link)] disabled:opacity-50"
-            disabled={!!busy} onClick={() => void environmentAction("stop", item)}>停止</button>}
-        </div>}
-        {item.warnings.map(warning => <p key={warning} className="mt-1 text-xs text-amber-700">{warning}</p>)}
-      </div>)}
-    </div>
-  </section>;
 }
 
 type SaveAnswer = (question: string, value: string, assisted: boolean, operation: string) => Promise<void>;
@@ -513,6 +438,9 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref, targ
 
   return <article aria-label="课件正文" className="lesson-document">
     {reading.task && <p className="mb-3 text-sm leading-6"><strong>学习任务</strong> · {reading.task}</p>}
+    {!!reading.environments?.length && <p className="mb-3 rounded-lg bg-[var(--surface-subtle)] px-3 py-2 text-sm leading-6">
+      <strong>开课前准备</strong> · 本课用到 {reading.environments.map(item => item.name).join("、")}，请先在「课程环境」中完成准备与自检。
+    </p>}
     {!!(reading.concepts?.length || reading.prerequisites?.length) && <details className="mb-3 text-sm leading-6">
       <summary className="cursor-pointer text-[var(--link)]">本课能力与前置课时</summary>
       {!!reading.concepts?.length && <p><strong>本课能力</strong> · {reading.concepts.join("、")}</p>}
@@ -541,10 +469,7 @@ export function LessonReader({reading, fileUrl, checkpoint, checkpointHref, targ
       {section.title && <div className="lesson-section-title">{markdown(`## ${section.title}`)}</div>}
       {section.blocks.map((block, n) => {
         if (block.kind === "markdown") return <div key={n}>{markdown(block.text)}</div>;
-        if (block.name === "environment") {
-          const item = reading.environments?.find(environment => environment.id === block.label);
-          return item ? <EnvironmentCards key={n} items={[item]} target={target}/> : null;
-        }
+        if (block.name === "environment") return null;
         if (block.name === "plugin") {
           const tool = reading.embedded_tools?.find(embed => embed.id === block.label);
           return tool ? <EmbeddedRunner key={n} tool={tool} target={target}

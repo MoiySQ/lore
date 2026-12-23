@@ -400,3 +400,13 @@ def test_failed_publication_keeps_previous_spec(tmp_path, monkeypatch):
         asyncio.run(compiler.publish(tmp_path, course_data, 1, spec))
     assert original == {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
     assert compiler.verified(tmp_path, 1, spec.id)
+
+
+
+def test_output_field_value_allows_long_capstone_summary():
+    from app import course_compiler as compiler
+
+    value = "\n".join(f"第 {i} 课：完成练习并提交验证记录。" for i in range(1, 131))
+    assert len(value) > 2000
+    field_model = compiler.OutputField(name="成果记录", meaning="课程练习成果汇总", value=value)
+    assert field_model.value == value

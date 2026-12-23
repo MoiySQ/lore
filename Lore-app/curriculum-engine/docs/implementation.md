@@ -61,6 +61,16 @@
   - 审校循环改为 `while review_round < review_rounds`：某轮批准增长（包括原定最后一轮）时为该轮追加一次修订+审校机会并重设规划预算，不再在批准后立即抛 `outline_review`；用户/合同锁定课数时审校规则明确 `additional_lessons` 必须为 0。
 - 2026-12-23 18:37 真实复测（用户原始 `e1c6a1f3-...` 任务的“AI 攻防与信息安全双主线”目标，`deepseek-v4.1-flash-1214`，隔离 root `lore-compiler-ai-rmv4q408`，任务 `fb1811ba-657a-4447-8b08-68cbdb9b72dd`）：审校驱动的有界增长真实发生 22→24→26→27 课（上限 5），6 次修订、17 次规划请求、22 次总请求、411.87 秒、估算费用 $0.1379；最终 `status=ready`、`outline_count=27`、`engine_score=1.0`、`engine_findings=0`、`coherence=100`，首课阅读、3 道练习与 1 个验收入口通过，27 课均在同一能力闭包中并覆盖 4 个阶段验收点；该轮 `quality=80.7 review` 仅因默认只生成首课、其余 26 课无正文 (可加 `--all-lessons` 全量生成)，不是规划失败。
 
+### 2.3 逐课生成闭环补强（2026-12-23 晚）
+
+- **确定性判分**：`activities` 角色明确要求选项答案键唯一且 `answer_key` 的 0 起算下标与 `correct` 互相对应；`validate_activities` 同时检查答案键下标与正确选项一致性，避免审校误报和练习判分错误。`selected` 只能是答案键之一或空串。
+- **跨段一致性返修**：当语义复核指出 `explain` / `example` 与权威任务（`activities`）矛盾且被指字段未改动时，不再直接报“未改动被指出的字段”，而是把解释与示例两段连同 `activities` 的判分依据一起交给模型核对并整体重写冲突段落，再以 `explain+example` 为被审对象复核；若仍无改动则明确失败，避免空转重试。
+- **活动规则确定性检查**：同一组 `activities` 因复核而重试时，除原样重放外也接受返回题目、正确项、答案键、选项集合与解析完全一致的结果，防止模型在题面未变时触发无意义返修。
+- **对自身产出的反思**：用户目标要求“总结/反思/改进”时，课程必须真实包含反思任务、验收与练习内容；`course_facts` / `course_compiler` 的确定性检查与修复提示会拦截缺少反思环节的产物。
+- **真实性否定句**：`课程不随课发放样例文件` 这类否定表述不再被当成“随课发放附件”的虚假能力声明。
+- **长交付物**：`OutputField.value` 上限提升到 8000 字符，允许结课整理课提交多行成果记录，不再把完整交付摘要判成超长。
+- **长课实测**：`deepseek-v4.1-flash-1214`（交叉评审 `qwen3.8-flash`）续跑 30 课 Python 课程至 30/30 完成，最终 `ready`、质量 `100`、连贯性 `100`、结构校验 `1.0`，覆盖 30 个能力与 4 个阶段验收；总请求 199、返修 43、估算费用约 $0.445、耗时约 908 秒。该轮 30 课均由反推大纲驱动，课程含 90 道练习与 4 个阶段验收。
+
 接入后端后的真实模型端到端验证（2026-12-22，`backend/scripts/verify_course_compiler.py python --all`，使用本机桌面设置中的 `deepseek-v4.1-flash-1214`，隔离临时目录 `lore-compiler-iaer2dlm`）：
 
 - 首次真实运行在 `reverse_outline` 返回空回复（`finish_reason=length`，3960 个 completion tokens 全部被模型的 reasoning 流用完）；`reverse_assess` 也因 4200 预算触发过一次截断重试。提高两个反推角色的输出预算（`reverse_assess=9000`，`reverse_outline=max(12000+课数×400, …)`，上限 30000，含 `test_model_runtime.py` 断言）后恢复任务成功。

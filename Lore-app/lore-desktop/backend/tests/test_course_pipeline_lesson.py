@@ -217,3 +217,198 @@ def test_noop_example_repair_is_rejected_and_retried(tmp_path, monkeypatch):
     assert state["example_calls"] == 3
     assert state["repaired"]
     assert compiler.verified(tmp_path, 1, node_id)
+
+
+def test_cross_section_finding_can_revise_the_correct_sibling(tmp_path, monkeypatch):
+    """复核误指正确的一侧时，以任务为权威同时重看两段课文，而不是死重试。"""
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    node_id = course.outlines()[0]["id"]
+    original_fixture = course_fixtures.fixture
+    state = {"review_calls": 0, "sibling_calls": [], "initial": {}, "reconciled": False}
+
+    def controlled_fixture(role, data):
+        if role in ("explain", "example"):
+            if "sibling" in data:
+                state["sibling_calls"].append(role)
+                original = data["original"]
+                revised = (
+                    original.model_dump(mode="json") if hasattr(original, "model_dump")
+                    else json.loads(json.dumps(original))
+                )
+                if role == "explain":
+                    # 被点名的是 example，但真正与 tasks 矛盾的是 explain。
+                    revised["body"] = revised["body"] + "\n\n（跨段修订：空目录时以 task 的标准答案为准。）"
+                    state["reconciled"] = True
+                return revised
+            result = original_fixture(role, data)
+            state["initial"][role] = json.loads(json.dumps(result))
+            return result
+        if role == "review":
+            state["review_calls"] += 1
+            if state["reconciled"]:
+                assert "explain" in data and "example" in data
+                return {"findings": []}
+            body = state["initial"]["example"]["body"]
+            return {"findings": [{
+                "target": "example", "field": "body", "perspective": "课程质量复核",
+                "blocking": True, "evidence": body[:12],
+                "issue": "示例与讲解对空目录的输出描述矛盾",
+                "fix": "使示例与讲解保持一致",
+            }]}
+        return original_fixture(role, data)
+
+    async def emit(event):
+        return None
+
+    monkeypatch.setattr(course_fixtures, "fixture", controlled_fixture)
+    monkeypatch.setattr(course_runtime, "cache", lambda key, entry=None: None)
+    asyncio.run(course_pipeline.design(
+        tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit,
+    ))
+
+    assert sorted(state["sibling_calls"]) == ["example", "explain"]
+    assert state["review_calls"] == 2
+    assert state["reconciled"]
+    assert compiler.verified(tmp_path, 1, node_id)
+
+
+def test_activity_finding_can_revise_related_field(tmp_path, monkeypatch):
+    """验收命令在 assessment 里，缺陷却在 apply.sample_code；修订必须能落到 apply。"""
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    node_id = course.outlines()[0]["id"]
+    original_fixture = course_fixtures.fixture
+    state = {"activities_calls": 0, "review_calls": 0, "captured": None, "repaired": False, "repair_attempts": 0}
+
+    def controlled_fixture(role, data):
+        if role == "activities":
+            state["activities_calls"] += 1
+            if "repair" in data:
+                state["repair_attempts"] += 1
+                revised = json.loads(json.dumps(state["captured"]))
+                # 只修 apply；assessment 在文本上仍与原来一致。原实现会丢弃这处修改。
+                revised["apply"]["sample_code"] = revised["apply"]["sample_code"] + "\n# --output supported\n"
+                state["captured"] = revised
+                state["repaired"] = True
+                return revised
+            result = original_fixture(role, data)
+            state["captured"] = json.loads(json.dumps(result))
+            return result
+        if role == "review":
+            state["review_calls"] += 1
+            if state["repaired"]:
+                return {"findings": []}
+            acts = data["activities"]
+            assessment = acts.get("assessment") if isinstance(acts, dict) else acts.assessment
+            instruction = (
+                assessment.get("instruction") if isinstance(assessment, dict)
+                else assessment.instruction
+            )
+            return {"findings": [{
+                "target": "activities", "field": "assessment", "perspective": "课程质量复核",
+                "blocking": True, "evidence": (instruction or "")[:12],
+                "issue": "apply 的 sample_code 只定义 --input-dir 与 --level，没有 --output，验收命令无法执行",
+                "fix": "给 apply 的 sample_code 增加 --output 参数并写出 CSV，使验收命令与参考实现一致",
+            }]}
+        return original_fixture(role, data)
+
+    async def emit(event):
+        return None
+
+    monkeypatch.setattr(course_fixtures, "fixture", controlled_fixture)
+    monkeypatch.setattr(course_runtime, "cache", lambda key, entry=None: None)
+    asyncio.run(course_pipeline.design(
+        tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit,
+    ))
+
+    assert state["repair_attempts"] == 1
+    assert state["repaired"]
+    assert "# --output supported" in state["captured"]["apply"]["sample_code"]
+    assert compiler.verified(tmp_path, 1, node_id)
+
+
+def test_review_rounds_can_fix_activities_then_example(tmp_path, monkeypatch):
+    """先修参考实现、再修验收口径、最后修示例：三轮真实问题不能被 2 轮上限截断。"""
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    node_id = course.outlines()[0]["id"]
+    original_fixture = course_fixtures.fixture
+    state = {
+        "review_calls": 0, "activity_repairs": 0, "example_repairs": 0,
+        "activities": None, "example": None,
+    }
+
+    def field(obj, name):
+        return obj.get(name) if isinstance(obj, dict) else getattr(obj, name)
+
+    def controlled_fixture(role, data):
+        if role == "activities":
+            if "repair" in data:
+                state["activity_repairs"] += 1
+                revised = json.loads(json.dumps(state["activities"]))
+                if state["activity_repairs"] == 1:
+                    revised["apply"]["instruction"] += "（补齐参考实现的输出说明）"
+                else:
+                    revised["assessment"]["instruction"] += "（对齐验收命令与参考实现）"
+                state["activities"] = revised
+                return revised
+            result = original_fixture(role, data)
+            state["activities"] = json.loads(json.dumps(result))
+            return result
+        if role == "example":
+            if "repair" in data:
+                state["example_repairs"] += 1
+                revised = json.loads(json.dumps(state["example"]))
+                revised["body"] += "\n\n（示例已按题面修订。）"
+                state["example"] = revised
+                return revised
+            result = original_fixture(role, data)
+            state["example"] = json.loads(json.dumps(result))
+            return result
+        if role == "review":
+            state["review_calls"] += 1
+            phase = state["review_calls"]
+            if phase == 1:
+                evidence = field(state["activities"], "apply")["instruction"][:10]
+                return {"findings": [{
+                    "target": "activities", "field": "apply", "perspective": "课程质量复核",
+                    "blocking": True, "evidence": evidence,
+                    "issue": "参考实现与题面要求不一致",
+                    "fix": "修订 apply 的实现与输出，使其符合题面要求",
+                }]}
+            if phase == 2:
+                evidence = field(state["activities"], "assessment")["instruction"][:12]
+                return {"findings": [{
+                    "target": "activities", "field": "assessment", "perspective": "课程质量复核",
+                    "blocking": True, "evidence": evidence,
+                    "issue": "apply 的参考实现与 assessment 验收命令冲突",
+                    "fix": "同步修订 apply 与 assessment，使验收命令与参考实现一致",
+                }]}
+            if phase == 3:
+                body = field(data["example"], "body")
+                return {"findings": [{
+                    "target": "example", "field": "body", "perspective": "课程质量复核",
+                    "blocking": True, "evidence": body[:12],
+                    "issue": "示例正文与题面要求不一致",
+                    "fix": "修订示例正文，使其符合题面与参考实现",
+                }]}
+            return {"findings": []}
+        return original_fixture(role, data)
+
+    async def emit(event):
+        return None
+
+    monkeypatch.setattr(course_fixtures, "fixture", controlled_fixture)
+    monkeypatch.setattr(course_runtime, "cache", lambda key, entry=None: None)
+    asyncio.run(course_pipeline.design(
+        tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit,
+    ))
+
+    assert state["activity_repairs"] == 2
+    assert state["example_repairs"] == 1
+    assert state["review_calls"] == 4
+    assert compiler.verified(tmp_path, 1, node_id)

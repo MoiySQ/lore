@@ -64,7 +64,7 @@ class OutputField(Fact):
     meaning: Text
     # 程序的标准输出可以是多行文本（多个 print 或循环输出），因此 value 允许换行；
     # 单行数字/标签题仍只占一行，长度上限保持有界。
-    value: str = Field(min_length=1, max_length=2000)
+    value: str = Field(min_length=1, max_length=8000)
 
 
 class ResultTask(Fact):

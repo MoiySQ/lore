@@ -289,7 +289,7 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
   const contract = course.design?.contract;
   const statusLabels: Record<string, string> = {
     planned: "待生成", configured: "已配置", starting: "启动中", ready: "运行中",
-    completed: "已完成", offline: "未运行", error: "异常",
+    completed: "已完成", offline: "未运行", error: "异常", external: "需自备环境",
   };
   const validationStatusLabels: Record<string, string> = {
     passed: "已验证", partial: "部分验证", failed: "验证失败", blocked: "验证未通过", unverified: "未验证",
@@ -340,7 +340,17 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
           </div>
           <p className="mt-1 text-secondary">{item.purpose}</p>
           {item.runtime && <p className="mt-2 text-xs text-secondary">运行时 · {item.runtime}</p>}
-          <p className="mt-2 text-xs text-secondary">课程环境按需准备</p>
+          {(item.external || item.kind === "external" || item.kind === "generic")
+            ? <div className="mt-2 space-y-1 text-xs text-secondary">
+                <p>该环境不由 Lore 安装或启动；请按下面的步骤自行准备并验证。</p>
+                {item.setup.length > 0 && <div><p className="font-medium text-primary">准备步骤</p>
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.setup.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
+                {item.verify.length > 0 && <div><p className="font-medium text-primary">自检</p>
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.verify.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
+                {item.cleanup.length > 0 && <div><p className="font-medium text-primary">完成后清理</p>
+                  <ol className="mt-1 list-decimal space-y-0.5 pl-4">{item.cleanup.map((step, i) => <li key={i}>{step}</li>)}</ol></div>}
+              </div>
+            : <p className="mt-2 text-xs text-secondary">课程环境按需准备</p>}
           {!!item.artifacts?.length && <details className="my-3 rounded-lg border px-3 py-2">
             <summary className="min-h-8 cursor-pointer content-center font-medium">项目产物（{item.artifacts.length}）</summary>
             <ul className="divide-y">
@@ -384,7 +394,9 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
                 onClick={event => {event.preventDefault(); openCourseSource(new URL(item.entry_url!));}}>
                 打开课程环境 <ExternalLink size={14} className="ml-1" aria-hidden="true"/>
               </a>
-            : <p className="mt-3 text-xs text-secondary">环境会在需要时准备</p>}
+            : !(item.external || item.kind === "external" || item.kind === "generic")
+              ? <p className="mt-3 text-xs text-secondary">环境会在需要时准备</p>
+              : null}
         </div>)}
       </div>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}

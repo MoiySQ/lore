@@ -357,22 +357,33 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
 
     async def fix_activities(tasks, findings):
         fields = {f.field for f in findings}
+        # 一个 activities 内部各字段互相引用：复核常把证据落在 assessment，
+        # 但真正要改的是 apply.sample_code（或反过来）。只允许改被指出的
+        # 字段会把正确的局部修复丢掉，模型随后被判“未改动”而死循环。
+        finding_text = " ".join(
+            f"{f.issue} {f.fix} {f.evidence}" for f in findings
+        )
+        fields.update(
+            name for name in ("quick", "apply", "challenge", "assessment")
+            if name in finding_text
+        )
         def merge(revised):
-            merged = tasks.model_copy(update={field: getattr(revised, field) for field in fields})
-            merged.validate_for(scope)
+            revised.validate_for(scope)
             if fields and all(
                 digest(getattr(revised, field)) == digest(getattr(tasks, field))
                 for field in fields
             ):
                 raise ValueError(
-                    "局部修订未改动被指出的字段 " + "、".join(sorted(fields))
+                    "局部修订未改动复核指向或说明涉及的内容 " + "、".join(sorted(fields))
                     + "。请逐条落实 repair 中指向 activities 的修改意见，"
-                    "同步修订 apply 的 sample_code、outputs 与说明，并输出完整的新对象。"
+                    "同步修订 apply 的 sample_code、outputs、验收命令与说明，并输出完整的新对象。"
                 )
-            return merged
+            return revised
         revised = await call("activities", dict(
             data, original=tasks, repair=findings, revise_only=sorted(fields),
-            repair_rule="必须真实改动被指出的字段以消除修复意见中的问题，保留其他题目和独立验收的所有约定。"),
+            repair_rule="必须真实改动复核指向或说明涉及的字段以消除问题；如果验收命令与参考实现冲突，"
+                        "同步修订 apply、assessment 等相互关联的字段，使命令、参考代码、输出与验收标准一致。"
+                        "保留其他题目和独立验收的约定。"),
             cc.Activities, lambda updated: merge(updated), fresh=regenerate)
         return merge(revised)
 
@@ -452,6 +463,14 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         if set(scope["lesson"]["teaches"]) - set(section.uses):
             raise ValueError(f'uses 须完整包含 {scope["lesson"]["teaches"]}')
 
+    class UnchangedRevision(Exception):
+        """局部修订原样返回，需要转入跨段一致性修复。
+
+        不继承 ValueError：Run.call 会把 ValueError 当作局部事实失败并
+        重新请求同一角色，耗尽重试后抛 ProposalRejected，从而永远到不了
+        这里的跨段 reconcile 分支。
+        """
+
     parts = ("explain", "example")
     sections = await parallel(*(call(role, section_data, cc.Section, check_section,
                                          fresh=regenerate) for role in parts))
@@ -465,12 +484,15 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     objects = {"activities": activities, **objects}
     review = await reviewed(objects | {"tasks": directions(activities)["tasks"]})
     blocked = [f for f in review.findings if f.blocking] + authenticity_findings()
+    # 一轮复习可能先暴露题目/参考实现问题，修完后再暴露讲解与示例问题；
+    # cap.16 实测第 3 轮才发现示例的 4 处具体不一致。允许至多 4 轮局部修订，
+    # 每轮仍要求真实改动被指出的字段并经整份复核，不做无限重试。
     repair_round = 0
     spec = None
     validation = None
     while True:
         if blocked:
-            if repair_round >= 2:
+            if repair_round >= 4:
                 finding = blocked[0]
                 raise HTTPException(422, f"{node_id} · {finding.target} 复审未通过。{finding.fix}")
             repair_round += 1
@@ -495,7 +517,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                         digest(getattr(revised, field)) == digest(getattr(objects[target], field))
                         for field in fields
                     ):
-                        raise ValueError(
+                        raise UnchangedRevision(
                             "局部修订未改动被指出的字段 " + "、".join(sorted(fields))
                             + "。请逐条落实 repair 中指向 " + target + " 的修改意见，"
                             "真实改写被指出的示例、预期或讲解段落，使其与当前 tasks 一致，"
@@ -509,14 +531,56 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                                 "先按题面输入逐步重算，再同步改写解释和示例，确保二者描述同一结果；"
                                 "不得保留已指出的矛盾，也不得引入新的规则或前置要求。"),
                     cc.Section, merge, fresh=regenerate)
-            updates = await parallel(*(fix_section(target) for target in repairs if target != "activities"))
-            objects.update(updates)
+            try:
+                updates = await parallel(*(fix_section(target) for target in repairs if target != "activities"))
+                objects.update(updates)
+            except UnchangedRevision:
+                # 复核意见可能指向跨段矛盾中“没错”的那一侧：例如 explain 写了错误
+                # 的空目录行为，复核却要求 example 改得与 explain 一致。此时只修
+                # 被点名的一节会反复原样返回。把两段课文一起重看，以 activities 与
+                # 标准答案为权威，允许直接修改真正与任务矛盾的那一节。
+                prose = [name for name in ("explain", "example") if name in objects]
+                if len(prose) < 2:
+                    raise
+                prose_findings = [item for item in blocked if item.target in prose]
+                async def reconcile(name):
+                    sibling_name = next(other for other in prose if other != name)
+                    def accept(revised):
+                        check_section(revised)
+                        return revised
+                    return name, await call(name, dict(
+                        directions(activities),
+                        original=objects[name],
+                        sibling={sibling_name: objects[sibling_name]},
+                        repair=prose_findings,
+                        revise_only=["body"],
+                        repair_rule="以 activities 的任务、标准答案、示例运行结果和 questions 为准。"
+                                    "先核对 original 与 sibling 谁与权威任务矛盾，再真实改写本段中"
+                                    "与权威任务或另一段不一致的正文；若被复核点名的字段本身正确，"
+                                    "而矛盾来自另一段课文，请直接修正本段使其与权威任务和另一段一致，"
+                                    "不得为了迁就错误描述新增规则或前置要求，也不得原样返回。",
+                    ), cc.Section, accept, fresh=regenerate)
+                reconciled = dict(await parallel(*(reconcile(name) for name in prose)))
+                if all(digest(reconciled[name].body) == digest(objects[name].body) for name in prose):
+                    raise HTTPException(
+                        422,
+                        "课程讲解与操作示例仍有矛盾，跨段修订未能完成。请重试本课。",
+                    )
+                objects.update(reconciled)
+                repairs = sorted(set(repairs) | set(prose))
             if objects["explain"].title.strip() == objects["example"].title.strip():
                 objects["example"] = objects["example"].model_copy(
                     update={"title": f"{objects['example'].title.strip()} · 操作示例"}
                 )
             activities = objects["activities"]
-            review_targets = objects if "activities" in repairs else {target: objects[target] for target in repairs}
+            if "activities" in repairs:
+                review_targets = objects
+            elif set(repairs) & {"explain", "example"}:
+                # 两段课文共同构成一份讲解；只要改了其中一段，就整份复核，
+                # 避免修复后的段落与被保留的另一段再次互相矛盾。
+                review_targets = {name: objects[name] for name in ("explain", "example") if name in objects}
+            else:
+                review_targets = {target: objects[target] for target in repairs}
             review = await reviewed(review_targets |
                                     {"tasks": directions(activities)["tasks"]}, prior=blocked)
             blocked = [f for f in review.findings if f.blocking] + authenticity_findings()
@@ -532,7 +596,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         )
         if validation.status not in {"failed", "blocked"}:
             break
-        if repair_round >= 2:
+        if repair_round >= 4:
             break
         repair_round += 1
         detail = next((item.error for item in validation.evidence if item.error), "示例验证未通过")
