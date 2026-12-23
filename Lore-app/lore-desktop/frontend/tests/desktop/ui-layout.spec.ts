@@ -216,15 +216,28 @@ test("course graph fits after resize and respects manual zoom until reset", asyn
     const cy = (element as HTMLElement & {_cyreg: {cy: Core}})._cyreg.cy;
     const bounds = cy.nodes().renderedBoundingBox();
     const inset = Math.min(bounds.x1, bounds.y1, element.clientWidth - bounds.x2, element.clientHeight - bounds.y2);
-    return {zoom: cy.zoom(), inset, height: cy.height()};
+    return {
+      zoom: cy.zoom(), inset, height: cy.height(), width: cy.width(),
+      containerWidth: element.clientWidth, containerHeight: element.clientHeight,
+    };
   });
+  // ResizeObserver -> requestAnimationFrame updates Cytoscape a frame or more after the
+  // viewport changes. Poll until the graph has adopted the container's new size, so a
+  // snapshot never mixes the previous canvas size with the new CSS layout.
+  const settled = () => expect.poll(async () => {
+    const value = await viewport();
+    return value.width === value.containerWidth && value.height === value.containerHeight;
+  }).toBe(true);
+  await settled();
   await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
   const original = await viewport();
   for (const size of [{width: 1280, height: 760}, ...desktopViewports]) {
     await page.setViewportSize(size);
+    await settled();
     await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
   }
   await page.setViewportSize(small);
+  await settled();
   await expect.poll(async () => (await viewport()).zoom).toBeLessThan(original.zoom);
   await expect.poll(async () => (await viewport()).inset).toBeCloseTo(24, 0);
   const compact = await viewport();
@@ -233,11 +246,13 @@ test("course graph fits after resize and respects manual zoom until reset", asyn
   await expect.poll(async () => (await viewport()).zoom).toBeLessThan(compact.zoom);
   const manual = await viewport();
   await page.setViewportSize(large);
+  await settled();
   await expect.poll(async () => (await viewport()).height).toBe(original.height);
   expect((await viewport()).zoom).toBeCloseTo(manual.zoom);
   await page.getByTitle("重置视口").click();
   await expect.poll(async () => (await viewport()).zoom).toBeCloseTo(original.zoom);
   await page.setViewportSize(small);
+  await settled();
   await expect.poll(async () => (await viewport()).zoom).toBeCloseTo(compact.zoom);
 });
 
