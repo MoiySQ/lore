@@ -255,6 +255,45 @@ def test_planning_depth_and_constraints():
     assert requested_count("总共 1 课") == 1
 
 
+def test_auto_lesson_count_scales_with_topic_scope_not_bullet_count():
+    from app.course_planning import LearningIntent, PlanningStrategy, lesson_scope_units
+
+    goal = (
+        "我想系统学习 AI 攻防与信息安全，方向两者兼顾：既学习 AI 自身的安全问题，"
+        "也学习如何用 AI 做安全防护与攻防实践；目前学习起点已经明确，我掌握一门编程语言"
+        "（如 Python），并了解基本网络和操作系统知识，属于有基础。总课时范围、每日学习时间"
+        "与预算我尚未确定，希望由你根据自动判断来安排。"
+    )
+    contract = course_facts.LearningContract(
+        subject="AI 攻防与信息安全（AI 自身安全 + 用 AI 做安全防护与攻防实践）",
+        level="有基础",
+        known=["掌握一门编程语言（如 Python）", "了解基本网络和操作系统知识"],
+        environment="Windows x64 本地隔离环境（本地模型与数据集）",
+        deliverable="一条系统化的 AI 攻防与信息安全学习路线与可复现的结业综合项目",
+        must_have=[
+            "AI 自身安全主线：对抗样本与模型鲁棒性、数据投毒与后门、模型窃取与成员推断等隐私攻击、提示注入与越狱、LLM 应用安全与防护",
+            "用 AI 做安全主线：AI 辅助威胁检测与异常识别、AI 辅助漏洞发现与代码审计、AI 辅助日志与告警分析、AI 辅助安全运营与响应",
+            "信息安全基础补齐：威胁建模、常见攻击面与防御原则、Web 与网络攻防基础、身份与访问控制、密码学基础应用",
+            "攻防实验环境搭建：在 Windows x64 上配置隔离靶场、本地模型与数据集，并给出可复现的安装与验证步骤",
+            "每课配套练习与实验任务，含可运行代码或操作步骤与预期结果",
+            "阶段验收标准与结业综合项目（同时体现 AI 自身安全与用 AI 做安全两个方向）",
+            "学习路线的时间安排建议：总课时、每课课时与阶段划分由课程设计方给出",
+        ],
+        acceptance=["提交同时覆盖两条主线的结业综合项目与逐阶段验收清单"],
+        minutes_per_lesson=45,
+    )
+    strategy = PlanningStrategy.select(LearningIntent(goal=goal, level="有基础"), contract)
+    units = lesson_scope_units(contract.must_have)
+    assert strategy.depth == "按需"
+    assert units == 22
+    # 自动模式下按 must_have 打包的主题数定课时，而不是只按 7 条 must_have 定 7 课。
+    assert strategy.lesson_count(len(contract.must_have), units) == 22
+
+    # 用户显式要求课时数时，优先级高于自动容量估算。
+    explicit = PlanningStrategy(count=6, low=None, high=None, depth="按需")
+    assert explicit.lesson_count(len(contract.must_have), units) == 6
+
+
 @pytest.mark.parametrize(("role", "sibling"), [("reverse_assess", "reverse_outline"),
                                               ("reverse_outline", "reverse_assess")])
 def test_failed_planning_role_keeps_valid_sibling_for_retry(monkeypatch, role, sibling):

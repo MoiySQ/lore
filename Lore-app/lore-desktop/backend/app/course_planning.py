@@ -85,6 +85,28 @@ def requested_count(goal: str) -> int | None:
     return None
 
 
+_SCOPE_SPLIT = re.compile(r"[、，,；;]")
+_SCOPE_PAREN = re.compile(r"[（(][^（）()]*[）)]")
+
+
+def lesson_scope_units(must_have: list[str] | tuple[str, ...]) -> int:
+    """Estimate how many teachable topics the contract's must-have list packs.
+
+    A must-have bullet often bundles several independent topics (for example
+    "对抗样本、数据投毒、模型窃取、提示注入").  Automatic sizing has to follow
+    that scope rather than the bullet count, otherwise a broad multi-track goal
+    is squeezed into a handful of 45-minute lessons and the independent reviewer
+    rightly rejects every outline as overloaded while the fixed lesson count
+    makes the requested split impossible.
+    """
+    units = 0
+    for item in must_have:
+        text = _SCOPE_PAREN.sub("", str(item))
+        parts = [part.strip() for part in _SCOPE_SPLIT.split(text) if part.strip()]
+        units += max(1, len(parts))
+    return max(1, units)
+
+
 @dataclass(frozen=True)
 class PlanningStrategy:
     count: int | None
@@ -108,8 +130,9 @@ class PlanningStrategy:
     def candidate_limit(self) -> int:
         return min(40, max(3, self.count or self.low or (12 if self.depth == "深入" else 8)))
 
-    def lesson_count(self, size: int) -> int:
-        derived = {"深入": max(24, size * 2), "项目": max(12, size), "精简": 4}.get(self.depth, max(2, size))
+    def lesson_count(self, size: int, units: int | None = None) -> int:
+        base = size if units is None else units
+        derived = {"深入": max(24, size * 2), "项目": max(12, size), "精简": 4}.get(self.depth, max(2, base))
         count = min(max(self.count or min(derived, 48), self.low or 1), self.high or 120)
         if not 1 <= count <= 120 or (self.low and count < self.low):
             raise HTTPException(422, "请把单门课程安排在 1 到 120 课内。")

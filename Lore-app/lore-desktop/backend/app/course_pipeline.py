@@ -31,7 +31,7 @@ async def parallel(*requests):
 
 async def plan(intent, slug, provider, update, check):
     from .course_gates import plan_quality, run_curriculum_gate
-    from .course_planning import PlanningStrategy
+    from .course_planning import PlanningStrategy, lesson_scope_units, requested_count
     from . import course_reverse
 
     run = current.get() or Run(check=check)
@@ -49,7 +49,7 @@ async def plan(intent, slug, provider, update, check):
         contract.level = intent.level
     strategy = PlanningStrategy.select(intent, contract)
     contract.route = strategy.depth
-    count = strategy.lesson_count(len(contract.must_have))
+    count = strategy.lesson_count(len(contract.must_have), lesson_scope_units(contract.must_have))
     contract = contract.model_copy(update={"lessons": count})
     domain = domain_profile(f"{intent.goal} {contract.subject} {contract.deliverable}")
     research_hash = research.evidence_hash()
@@ -65,6 +65,7 @@ async def plan(intent, slug, provider, update, check):
         facts, compiled = await course_reverse.plan_with_engine(
             run, provider, contract, domain,
             research_hash=research_hash, research_context=research.model_context(), update=update,
+            allow_lesson_growth=requested_count(intent.goal) is None,
         )
     except course_reverse.ReverseError as exc:
         # ReverseError is a ValueError used by both the standalone engine and

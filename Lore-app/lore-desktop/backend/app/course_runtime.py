@@ -265,8 +265,15 @@ class Run:
         raw = canonical(data)
         params = {k: provider.get(k) for k in ("provider_id", "id", "api_format", "base_url", "model",
                   "reasoning", "reasoning_variant", "_course_effort", "max_output_tokens")}
-        key = digest([VERSION, llm.is_fixture_mode(), model_runtime.profile_cache_key(provider),
-                      params, llm.TEMPERATURE, system, raw])
+        # The repair rule is part of the prompt (it is appended on validation
+        # feedback and also describes the role's fixed constraints).  Omitting
+        # it reused an old validated outline/review after the rules were
+        # tightened, so a retry replayed a stale blocking review in seconds.
+        key_parts = [VERSION, llm.is_fixture_mode(), model_runtime.profile_cache_key(provider),
+                     params, llm.TEMPERATURE, system, raw]
+        if repair_rule:
+            key_parts.append(repair_rule)
+        key = digest(key_parts)
         identity = (asyncio.get_running_loop(), cache_path(), key, fresh, max_repair_attempts,
                     repair_rule, stop_on_duplicate_failure, retry_transport)
 
@@ -623,11 +630,14 @@ class Run:
                         "max_output_tokens",
                     )
                 }
-                final_key = digest([
+                final_parts = [
                     VERSION, llm.is_fixture_mode(),
                     model_runtime.profile_cache_key(provider),
                     final_params, llm.TEMPERATURE, system, raw,
-                ])
+                ]
+                if repair_rule:
+                    final_parts.append(repair_rule)
+                final_key = digest(final_parts)
                 if not provider.get("api_key") or provider["api_key"] not in payload:
                     cache(final_key, (role, provider.get("model"), digest(raw), payload, usage, ttl))
                 future.set_result(obj.model_dump())

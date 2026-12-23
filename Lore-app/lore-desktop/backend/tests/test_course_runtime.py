@@ -73,6 +73,24 @@ def test_cache_identity_persistence_scoping_and_usage(calls, monkeypatch):
     assert len(calls) == 7
 
 
+def test_cache_key_includes_repair_rule(calls):
+    run = runtime.Run()
+    data = {"scope": {"lesson": {"id": "cap.1"}}}
+
+    def ask(rule):
+        return asyncio.run(run.call(PROVIDER, "review", data, Review, repair_rule=rule))
+
+    first = ask("规则 A：只允许修改被指出的字段")
+    second = ask("规则 B：允许重写全部字段")
+    assert first == second
+    assert len(calls) == 2
+
+    runtime._hot.clear()
+    ask("规则 A：只允许修改被指出的字段")
+    assert len(calls) == 2
+    assert run.stats["hits"] == 1
+
+
 def test_shared_request_and_cancelled_owner(calls, monkeypatch):
     async def scenario():
         run = runtime.Run()

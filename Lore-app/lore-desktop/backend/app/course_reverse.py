@@ -78,7 +78,7 @@ class ReverseLesson(BaseModel):
     model_config = ConfigDict(extra="forbid")
     n: int = Field(ge=1, le=120)
     title: str = Field(min_length=2, max_length=80)
-    requires: list[int] = Field(default_factory=list, max_length=12)
+    requires: list[int] = Field(default_factory=list, max_length=120)
     stage: str = Field(min_length=1, max_length=80)
     demo: str = Field(min_length=4, max_length=1600)
     practice: str = Field(min_length=4, max_length=1600)
@@ -241,7 +241,7 @@ class ReverseFinding(BaseModel):
     category: Literal["requirements", "prerequisites", "terms", "environment", "assessment", "stage", "load"]
     evidence: str = Field(min_length=2, max_length=400)
     suggestion: str = Field(min_length=2, max_length=400)
-    lessons: list[int] = Field(default_factory=list, max_length=12)
+    lessons: list[int] = Field(default_factory=list, max_length=120)
 
     @field_validator("evidence", "suggestion", mode="before")
     @classmethod
@@ -253,7 +253,12 @@ class ReverseReview(BaseModel):
     """Independent review of an outline before it is compiled into facts."""
 
     model_config = ConfigDict(extra="forbid")
-    findings: list[ReverseFinding] = Field(default_factory=list, max_length=16)
+    findings: list[ReverseFinding] = Field(default_factory=list, max_length=40)
+    # A reviewer that finds a genuinely overloaded lesson (45 minutes cannot
+    # cover the required capability) may ask for extra lessons.  The engine
+    # grants the request under a bounded growth budget instead of deadlocking
+    # on a fixed lesson count.
+    additional_lessons: int = Field(default=0, ge=0, le=40)
 
 
 def coerce_reverse_review_payload(value: Any) -> Any:
@@ -698,6 +703,31 @@ def validate_reverse_review(
             raise ValueError("blocking 发现的 suggestion 必须给出具体的修改方向，不能复述 evidence")
 
 
+_NEGATED_LESSON_GROWTH_RE = re.compile(
+    r"(?:不|不必|不用|不要|无需|无须|不得|不能|勿|禁止|避免|不应|不需)"
+    r"[^。；;，,\n]{0,8}(?:拆课|拆(?:分)?(?:为|成|到|作)|分为|分成|新增|增加|增设|加课|增课)"
+)
+_LESSON_GROWTH_REQUEST_RE = re.compile(
+    r"拆课|(?:拆(?:分)?(?:为|成|到|作)|分为|分成)[^。；;\n]{0,20}(?:课时|课(?!内|程)|节)"
+    r"|(?:新增|增加|增设|另设|单设|补|加)[^。；;\n]{0,8}(?:课时|课(?!内|程)|节)"
+)
+
+
+def _review_requests_lesson_split(text: str) -> bool:
+    """Whether a review suggestion actually asks for more lessons.
+
+    Reviewers phrase the same capacity request in many ways ("拆分为两课",
+    "拆到独立课时", "新增一课"...).  A negated phrase such as "无需拆课" is not
+    a request; matching it would wrongly grow the course.
+    """
+
+    if not text:
+        return False
+    if _NEGATED_LESSON_GROWTH_RE.search(text):
+        return False
+    return bool(_LESSON_GROWTH_REQUEST_RE.search(text))
+
+
 def compile_reverse(
     assessment: ReverseAssessment,
     outline: ReverseOutline,
@@ -848,6 +878,7 @@ async def reverse_plan(
     research_context: dict[str, Any] | None = None,
     update=None,
     emit=None,
+    allow_lesson_growth: bool = True,
 ) -> Any:
     """Ask the model for assessment + roadmap, then deterministically validate and project."""
     update = update or (lambda *_args, **_kwargs: None)
@@ -860,6 +891,21 @@ async def reverse_plan(
                 await result
 
     review_rounds = 5
+    lesson_count = int(getattr(contract, "lessons", 0) or 0)
+    original_lesson_count = lesson_count
+    # Growth is only granted when the independent reviewer explicitly reports
+    # that required content cannot fit in the current budget, and never grows
+    # by more than roughly a quarter of the planned course (2..8 extra
+    # lessons per plan).  This keeps 22-lesson dual-track courses feasible
+    # without letting unconstrained lesson inflation run away.
+    growth_cap = max(2, min(8, lesson_count // 4)) if lesson_count else 0
+    grown_lessons = 0
+
+    def contract_dump() -> dict[str, Any]:
+        data = contract.model_dump() if hasattr(contract, "model_dump") else contract
+        if isinstance(data, dict) and data.get("lessons") != lesson_count:
+            data = {**data, "lessons": lesson_count}
+        return data
     # A reverse plan can spend up to `review_rounds` rounds of (outline + review),
     # and each round carries the whole outline in its prompt. Seed the run budget
     # from the lesson count before the first call; the default 120k prompt-token
@@ -919,36 +965,58 @@ async def reverse_plan(
     def validate_outline(value: ReverseOutline) -> None:
         validate_reverse_outline(value, stage_task, int(contract.lessons or 0))
 
-    outline_rule = (
-        f"必须恰好返回 {contract.lessons} 课，n 从 1 连续递增；"
-        "每课一个可观察的新能力，requires 只填更早课号；"
-        "assesses 只填 assessment.checks 的 key，每个 key 全课恰好一次，final 项必须由最后一课绑定；"
-        "同一阶段的课时必须连续排列且 stage 名称完全一致，阶段不能中断后重新出现；"
-        "每个新阶段第一课的 requires 必须至少包含上一阶段的一课；"
-        "每课补齐 demo、practice、evidence、recover；"
-        "顶层 terms 声明本课程核心术语（key 用小写英文或拼音 slug 如 variable/quote；term、meaning、purpose 必填，"
-        "example、misconception 尽量填写；每课 terms 列出本课首次讲解的术语 key，所有声明术语都必须至少出现一次）；"
-        "顶层 environments 声明本课程实践环境（key 用小写英文或拼音 slug；name、kind、purpose、setup 步骤、verify 步骤必填，"
-        f"kind 只允许 {'、'.join(ENVIRONMENT_KINDS)}；每课 environment 填本课使用的环境 key，所有声明环境都必须至少被一课使用）；"
-        "术语只在概念首次出现的课讲解，不要在后面课时提前列未到教学时机的术语；"
-        "环境 setup/verify 要具体到学习者能照做的本地操作，不新增未提供的外部服务或网络资源。"
-        "容量与先修硬规则：起点只以 contract.level 与 contract.known 为准，超出起点的技能必须在首次使用前安排教学（同课 terms 列出并在该课讲解），不能默认已会；"
-        "合同与验收没有要求的可选机制（例如为美化报错额外加 try/except、额外参数校验、重构函数）不要加入；"
-        "每课只围绕 1 个主能力，demo 最多 3 个连续步骤、practice 最多 2 项任务；"
-        "若完成某课所需时间超过 minutes_per_lesson，必须删减演示/练习或后移内容，不能靠堆叠步骤硬塞。"
-        "若输入包含 current_outline 与 review_feedback，必须基于 current_outline 逐条落实 review_feedback 中全部 blocking 意见，"
-        "保留未被指出的术语、环境、前置与验收绑定，只做必要修改后输出完整的新 outline。"
-        "多条意见冲突时按此优先级处理：load 意见优先——按 suggestion 删减、压缩或后移，修订后本课不得新增演示步骤或新前置；"
-        "prerequisites 意见若要求补一项本课放不下的前置，应把依赖该前置的动作后移到后续课（在那里先教后用）；"
-        "若该动作不是交付或验收所必需的，直接删去该可选动作；不得把新知识点堆进已经排满的课；"
-        "terms 意见把术语补到首次讲解课；assessment 意见由 assessment 修订处理，outline 只调整被指出的验收绑定。"
-        "每条 blocking 都要解决，不能为修复一条而引入新的前置缺口、术语缺失或内容超载。"
-    )
+    def outline_rule_for(total: int) -> str:
+        return (
+            f"必须恰好返回 {total} 课，n 从 1 连续递增；"
+            "每课一个可观察的新能力，requires 只填更早课号；"
+            "assesses 只填 assessment.checks 的 key，每个 key 全课恰好一次，final 项必须由最后一课绑定；"
+            "同一阶段的课时必须连续排列且 stage 名称完全一致，阶段不能中断后重新出现；"
+            "每个新阶段第一课的 requires 必须至少包含上一阶段的一课；"
+            "每课补齐 demo、practice、evidence、recover；"
+            "顶层 terms 声明本课程核心术语（key 用小写英文或拼音 slug 如 variable/quote；term、meaning、purpose 必填，"
+            "example、misconception 尽量填写；每课 terms 列出本课首次讲解的术语 key，所有声明术语都必须至少出现一次）；"
+            "顶层 environments 声明本课程实践环境（key 用小写英文或拼音 slug；name、kind、purpose、setup 步骤、verify 步骤必填，"
+            f"kind 只允许 {'、'.join(ENVIRONMENT_KINDS)}；每课 environment 填本课使用的环境 key，所有声明环境都必须至少被一课使用）；"
+            "术语只在概念首次出现的课讲解，不要在后面课时提前列未到教学时机的术语；"
+            "环境 setup/verify 要具体到学习者能照做的本地操作，不新增未提供的外部服务或网络资源。"
+            "environment 是大纲层的环境契约，不是课件正文：每项环境只能选定一套确定的工具/镜像（含标签）/库/模型/数据集，"
+            "写的端口映射、登录方式、访问地址与启动命令必须匹配所选镜像和版本，不能同时列多个候选却共用一套参数；"
+            "同时必须保留课程必需的全部环境能力（如带登录角色、可注入载荷的靶场，本地模型与训练依赖，问答应用与漏洞样例的运行环境），"
+            "不得为了简化而换成能力更弱的环境或删除依赖。"
+            "本课要学员运行或创建的脚本（训练/采集/审计脚本等）、问答应用骨架、含已知漏洞的示例代码、样例日志或配置文件，"
+            "由后续课时生成阶段的 demo、practice、recover 与材料给出；setup 只写它们的路径/入口/接口与依赖，不把完整脚本源码或算法公式塞进 setup。"
+            "但 setup 必须写明本课所需的全部环境依赖、模型、数据集、工作目录、安装/启动/验证命令，"
+            "不能让学习者猜测镜像名、库名、模型名、数据来源或哪些脚本需要自己从零编写。"
+            "容量与先修硬规则：起点只以 contract.level 与 contract.known 为准，超出起点的技能必须在首次使用前安排教学（同课 terms 列出并在该课讲解），不能默认已会；"
+            "合同与验收没有要求的可选机制（例如为美化报错额外加 try/except、额外参数校验、重构函数）不要加入；"
+            "每课只围绕 1 个主能力，demo 最多 3 个连续步骤、practice 最多 2 项任务；"
+            "若完成某课所需时间超过 minutes_per_lesson，必须删减演示/练习或后移内容，不能靠堆叠步骤硬塞。"
+            "若输入包含 current_outline 与 review_feedback，必须基于 current_outline 逐条落实 review_feedback 中全部 blocking 意见，"
+            "保留未被指出的术语、环境、前置与验收绑定，只做必要修改后输出完整的新 outline。"
+            "多条意见冲突时按此优先级处理：load 意见优先——按 suggestion 删减、压缩或后移，修订后本课不得新增演示步骤或新前置；"
+            "prerequisites 意见若要求补一项本课放不下的前置，应把依赖该前置的动作后移到后续课（在那里先教后用）；"
+            "若该动作不是交付或验收所必需的，直接删去该可选动作；不得把新知识点堆进已经排满的课；"
+            "terms 意见把术语补到首次讲解课；assessment 意见由 assessment 修订处理，outline 只调整被指出的验收绑定。"
+            f"本轮课时预算：lessons={total}（n 必须从 1 连续到 {total}），minutes_per_lesson={contract.minutes_per_lesson}；"
+            "若输入包含 lesson_change，表示审校已批准增加总课时，必须按其中的拆分说明把超载内容拆成更小的独立课，"
+            f"补齐到 {total} 课，同时保留全部 must_have 覆盖、原有能力、术语、环境与验收项，"
+            f"并保持阶段连续、验收绑定每个 check 恰好一次、每课都能沿 requires 链通向第 {total} 课；"
+            "必须真正增加课数并完成拆分，不得只把新课放进 lesson_change 说明或只改标题、仍返回旧课数。"
+            f"若本轮 lessons 与 current_outline 的课数相同且审校仍要求拆课/加课，则不得增加课数："
+            "必须利用已有课时重新分配内容——合并重复或可并行的任务、删去非验收必需的拓展与可选内容、"
+            "把次要内容标为选做或压缩为可照抄步骤，优先保证必需能力与验收项都有落点；"
+            "如果某个必需知识点挤占了原定内容，就删减原定内容中优先级更低的部分；"
+            "不得通过返回超过本轮预算的课数、增加每课演示/练习步骤数或修改契约来规避。"
+            "每条 blocking 都要解决，不能为修复一条而引入新的前置缺口、术语缺失或内容超载。"
+        )
     await emit_event(stage="讲解", status="start", message="由验收动作反推逐课能力路线")
     feedback = ""
     outline: ReverseOutline | None = None
     review: ReverseReview | None = None
     compiled: dict[str, Any] | None = None
+    last_blocking_signature: tuple[Any, ...] | None = None
+    last_reviewed_outline: str | None = None
+    growth_note = ""
 
     def structure_feedback(reason: str) -> str:
         return (
@@ -956,17 +1024,21 @@ async def reverse_plan(
             "suggestion: 严格按规则输出完整的新 outline，保留 current_outline 中未被指出的内容。"
         )
 
-    for review_round in range(1, review_rounds + 1):
+    review_round = 0
+    while review_round < review_rounds:
+        review_round += 1
         outline_data: dict[str, Any] = {
             "goal": contract.deliverable,
-            "contract": contract.model_dump(),
+            "contract": contract_dump(),
             "assessment": stage_task.model_dump(),
             "domain": domain.model_dump() if hasattr(domain, "model_dump") else domain,
-            "lessons": contract.lessons,
+            "lessons": lesson_count,
             "minutes_per_lesson": contract.minutes_per_lesson,
             "knowledge_hash": research_hash,
             "research": research_context,
         }
+        if growth_note:
+            outline_data["lesson_change"] = growth_note
         if feedback:
             outline_data["review_round"] = review_round
             outline_data["review_feedback"] = feedback
@@ -981,12 +1053,12 @@ async def reverse_plan(
                 outline_data,
                 ReverseOutline,
                 validate_outline,
-                outline_rule,
+                outline_rule_for(lesson_count),
             )
             # Compile before asking for an independent review.  This binds the
             # outline to the real engine plan and turns engine-side structural
             # rejections into concrete feedback instead of a late hard failure.
-            compiled = compile_reverse(stage_task, outline, contract, lessons=int(contract.lessons or 0))
+            compiled = compile_reverse(stage_task, outline, contract, lessons=lesson_count)
         except Exception as exc:
             detail = str(getattr(exc, "detail", exc))
             # call_role already retries schema/validation failures once with
@@ -1008,37 +1080,130 @@ async def reverse_plan(
         def validate_review(value: ReverseReview) -> None:
             validate_reverse_review(value, outline, stage_task, contract)
 
-        review = await call_role(
-            "reverse_review",
-            {
-                "goal": contract.deliverable,
-                "contract": contract.model_dump(),
-                "assessment": stage_task.model_dump(),
-                "outline": outline.model_dump(),
-                "domain": domain.model_dump() if hasattr(domain, "model_dump") else domain,
-                "lessons": contract.lessons,
-                "minutes_per_lesson": contract.minutes_per_lesson,
-            },
-            ReverseReview,
-            validate_review,
+        if allow_lesson_growth:
+            growth_policy = (
+                "若经过删减取舍后，必需能力仍无法在现有课时内完成，必须在 additional_lessons 中填写需要新增的课数"
+                "（0–8，每个被明确点名超载的课至少补 1 课），并把对应 load finding 标为 blocking，suggestion 写明新增后拆成哪些课；"
+                "不需要新增课时时 additional_lessons 必须为 0；不得只在 suggestion 写拆课/加课却把 additional_lessons 留 0。"
+            )
+        else:
+            growth_policy = (
+                "本次总课时已锁定，additional_lessons 必须为 0；load 超载只能通过删减、合并、选做或后移解决。"
+            )
+        review_rule = (
             "返回 findings 数组；没有实质缺陷时返回 {\"findings\": []}。"
             "每条 finding 含 severity(blocking|minor)、category(requirements|prerequisites|terms|environment|assessment|stage|load)、"
-            "evidence、suggestion、lessons（相关课号数组）。"
-            "blocking 仅用于会导致学习者无法达成交付目标、或无法按大纲实施与验收的实质缺陷："
-            "例如缺少关键前置能力或最终验收覆盖不到某课、术语首次讲解晚于实际使用、"
-            "环境 setup/verify 步骤无法完成本课实操、验收项与课程能力明显脱节、阶段容量与本课 minutes_per_lesson 明显冲突。"
+            "evidence、suggestion、lessons（相关课号数组），以及顶层 additional_lessons（默认 0）。"
+            "blocking 仅用于会导致学习者无法按大纲实施、达成交付目标或通过验收的实质缺陷："
+            "例如缺少关键前置能力或最终验收覆盖不到某课、术语首次讲解晚于实际使用、阶段容量与本课 minutes_per_lesson 明显冲突。"
+            "environment 审校边界：environments[].setup 负责环境层依赖与操作可复现——具体工具/容器镜像（含标签）/Python 库/"
+            "本地模型/数据集名称、版本或来源、安装与启动命令、工作路径、端口与访问地址、verify 命令。"
+            "大纲不是课件：本课要学员运行或创建的脚本（如训练/采集/审计脚本）、问答应用骨架、含已知漏洞的示例代码、"
+            "样例日志或配置文件、阶段验收清单与汇总脚本，由后续课时生成阶段在 demo、practice、recover 与材料中完整给出；"
+            "setup 只需写明它们的路径、入口或接口约定（必要时给最小签名）。"
+            "不得因为 setup 没有内嵌这些脚本或样例的完整源码、没有写准确率阈值或统计公式而标 environment blocking；"
+            "也不得要求把完整脚本源码写进 setup。"
+            "仅当环境缺少本课必需的依赖、模型、数据或权限能力，或给出的安装/启动/端口命令明显不可用，才标 environment blocking；"
+            "发现命令或端口映射写错时，指出具体错误并给出与所选镜像/版本匹配的正确命令，不要因此否定整个环境。"
+            "assessment 审校边界：只检查检查项与 evidence 是否可观察、可验证、与课程能力对应。"
+            "evidence 引用后续课时将产出的代码、报告或脚本输出属于正常设计；"
+            "不得仅因 setup 未给出该课脚本完整实现、准确率计算口径或阈值而标 assessment blocking。"
+            "只有 evidence 与能力不对应、无法观察或验证，或必需验收项完全缺失时才标 assessment blocking。"
             "判断 prerequisites 时，同一课内 outline.terms 已列出并在该课首次讲解的能力视为正在该课教学，不算缺少前置；"
             "只有直接要求学习者独立使用既未在 contract.known、更早课也未在本课 terms 出现的能力才标 blocking；"
             "可选扩展、可照抄示例的辅助步骤标 minor。"
             "判断 load 时，以 outline 的 demo 与 practice 在 minutes_per_lesson 内能否让 contract.level 水平的学习者完成演示与独立实操为准；"
             "若明显需要同时新增多个未掌握步骤而超出时长，标 blocking；仅表述可精简标 minor。"
+            "总课时以输入 contract.lessons 为当前预算：load 超载时先要求删去非验收必需的拓展、合并任务、把次要内容标为选做或改为可照抄步骤，"
+            "尽量在现有课时内解决；" + growth_policy +
+            "不得要求修改 contract.must_have；只有必需内容在现有大纲中完全没有落点时才标 requirements blocking，"
+            "并说明在现有课时内应替换或重排哪一课。"
             "evidence 必须逐字引用给定 outline、assessment 或 contract 中真实存在的原文（连续片段，不改写不概括），"
             "suggestion 写出具体修改方向；轻微措辞或可读性建议标 minor。"
-            "不要为了显得认真而编造问题；只有确实存在实质缺陷才标 blocking。",
+            "不要为了显得认真而编造问题；只有确实存在实质缺陷才标 blocking。"
+        )
+        review = await call_role(
+            "reverse_review",
+            {
+                "goal": contract.deliverable,
+                "contract": contract_dump(),
+                "assessment": stage_task.model_dump(),
+                "outline": outline.model_dump(),
+                "domain": domain.model_dump() if hasattr(domain, "model_dump") else domain,
+                "lessons": lesson_count,
+                "minutes_per_lesson": contract.minutes_per_lesson,
+            },
+            ReverseReview,
+            validate_review,
+            review_rule,
         )
         blocking = [item for item in review.findings if item.severity == "blocking"]
         if not blocking:
             break
+        # A reviewer may express the need for more capacity either through the
+        # explicit field or by asking to split specific overloaded lessons in
+        # its suggestion text.  Treat both as a capacity request, bounded by
+        # growth_cap, so a genuine 45-minute overload never deadlocks on a
+        # fixed lesson count.
+        requested_growth = int(getattr(review, "additional_lessons", 0) or 0)
+        if requested_growth <= 0:
+            split_lessons: set[int] = set()
+            for item in blocking:
+                if item.category != "load":
+                    continue
+                if _review_requests_lesson_split(item.suggestion):
+                    split_lessons.update(item.lessons or [])
+            if split_lessons:
+                requested_growth = len(split_lessons)
+        granted = 0
+        growth_note = ""
+        if allow_lesson_growth and requested_growth > 0 and any(item.category == "load" for item in blocking):
+            room = min(growth_cap - grown_lessons, 120 - lesson_count)
+            if room > 0:
+                granted = min(requested_growth, room)
+                if granted > 0:
+                    previous_lesson_count = lesson_count
+                    grown_lessons += granted
+                    lesson_count += granted
+                    contract.lessons = lesson_count
+                    growth_note = (
+                        f"上一版共 {previous_lesson_count} 课；独立审校指出部分课在 {contract.minutes_per_lesson} 分钟内无法容纳必需内容，"
+                        f"申请新增 {requested_growth} 课，本轮已批准新增 {granted} 课，总课时调整为 {lesson_count} 课。"
+                        "请基于 current_outline 保留全部 must_have 覆盖，把审校点名超载的课拆成更小的独立课，"
+                        "可同步调整后续课号、requires 链和阶段内课序；拆分后不得丢失任何原有能力、术语、环境与验收项，"
+                        f"最终必须输出完整的 {lesson_count} 课。"
+                    )
+                    if hasattr(run, "report"):
+                        run.report(contract=contract_dump(), lessons=lesson_count)
+                    # A granted growth needs one more revision + review cycle
+                    # even when it arrives on the final planned round; otherwise
+                    # the loop would raise before the model can emit the split.
+                    review_rounds += 1
+                    if hasattr(run, "planning_budget"):
+                        run.planning_budget(review_rounds, lesson_count)
+        signature = tuple(
+            (item.category, item.evidence, item.suggestion, tuple(item.lessons))
+            for item in blocking
+        )
+        reviewed_outline = json.dumps(outline.model_dump(), ensure_ascii=False, sort_keys=True)
+        if granted <= 0 and (
+            signature == last_blocking_signature
+            and reviewed_outline == last_reviewed_outline
+        ):
+            repeat = "；".join(
+                f"[{item.category}] {item.evidence[:80]} → {item.suggestion[:80]}"
+                for item in blocking[:4]
+            )
+            raise ReverseError(
+                "outline_review",
+                f"独立大纲审校连续两轮给出相同阻断问题且大纲没有修订：{repeat}",
+            )
+        if granted > 0:
+            last_blocking_signature = None
+            last_reviewed_outline = None
+        else:
+            last_blocking_signature = signature
+            last_reviewed_outline = reviewed_outline
         if review_round >= review_rounds:
             summary = "；".join(
                 f"[{item.category}] {item.evidence[:80]} → {item.suggestion[:80]}" for item in blocking[:4]
@@ -1049,6 +1214,23 @@ async def reverse_plan(
             + (f"；lessons: {item.lessons}" if item.lessons else "")
             for item in blocking[:8]
         )
+        if granted > 0:
+            feedback += (
+                f"\n- [engine] 已批准新增 {granted} 课（总课时 {lesson_count} 课）。"
+                "请按 lesson_change 把被点名超载的课拆成更小的独立课，输出完整的新 outline，"
+                "不得只返回旧课数或只改标题。"
+            )
+        elif requested_growth > 0:
+            feedback += (
+                f"\n- [engine] 当前总课时锁定为 {lesson_count} 课，本轮不能再增加课数；"
+                "请删除非验收必需内容、把次要实操改为可照抄步骤或选做，或后移到已有后续课，"
+                f"必须输出恰好 {lesson_count} 课。"
+            )
+        elif any(_review_requests_lesson_split(item.suggestion) or "调整总课时" in item.suggestion for item in blocking):
+            feedback += (
+                f"\n- [engine] 本轮总课时维持 {lesson_count} 课；"
+                f"不得拆课或加课，请改为在现有 {lesson_count} 课内删减、压缩或后移内容。"
+            )
         if any(item.category == "assessment" for item in blocking):
             # A blocking finding that quotes the assessment cannot be resolved by
             # revising the outline: revise the assessment first, then let the next
@@ -1065,18 +1247,23 @@ async def reverse_plan(
         await emit_event(stage="审校", status="retry", blocking=len(blocking))
 
     if compiled is None:  # pragma: no cover - the loop only breaks after a compiled outline
-        compiled = compile_reverse(stage_task, outline, contract, lessons=int(contract.lessons or 0))
-    compiled["review"] = review.model_dump() if review is not None else {"findings": []}
+        compiled = compile_reverse(stage_task, outline, contract, lessons=lesson_count)
+    review_data = review.model_dump() if review is not None else {"findings": []}
+    if not review_data.get("additional_lessons"):
+        review_data.pop("additional_lessons", None)
+    compiled["review"] = review_data
     await emit_event(stage="讲解", status="done", lessons=len(outline.lessons), milestones=len({item.stage for item in outline.lessons}))
     return compiled, stage_task, outline
 
 
 async def plan_with_engine(run, provider, contract, domain, *, research_hash: str = "",
-                           research_context: dict[str, Any] | None = None, update=None, emit=None):
+                           research_context: dict[str, Any] | None = None, update=None, emit=None,
+                           allow_lesson_growth: bool = True):
     """Full reverse-planning step returning validated Lore ``CourseFacts``."""
     compiled, _assessment, _outline = await reverse_plan(
         run, provider, contract, domain, research_hash,
-        research_context=research_context, update=update, emit=emit
+        research_context=research_context, update=update, emit=emit,
+        allow_lesson_growth=allow_lesson_growth,
     )
     facts = build_facts(compiled, contract, domain=domain, research_hash=research_hash)
     return facts, compiled

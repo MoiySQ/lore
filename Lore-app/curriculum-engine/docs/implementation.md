@@ -43,9 +43,23 @@
 - 工作区回放修正：`canonicalize_workspace` 与 `workspace_verification` 在回放 `other.txt` 等变体时，按声明先把变体改名为程序读取的主输入 `data.txt` 再运行，不再把“文件名不同”误报成 FileNotFoundError 并改写正确输出；评审同时收到回放实测的 `stdout`/`report` 与匹配结果。
 - 生成与修复提示词要求复习课完整贴出当前 `main.py`（即使计划写“保持不变”）；复习课沿用上一课主程序逻辑，空坏行时终端保留历史输出“坏行行号：”（空串）而 `report.txt` 写“坏行行号：无”；评审与修复提示阻止为迎合输出描述而修改历史代码。`planned.practice` 中“临时改名并恢复”等流程动作由确定性契约检查（生成内容缺改名/替换，或缺少“恢复/改回/还原”即判改写计划）与评审双重把关；计划正文中出现多个文件（如 `other.txt` 的“共4行”）时，行数断言只核对主输入文件。`strip()` 示意只需在真正讲授该方法的正文里精确解释，复习课复用代码不强制重讲。
 - 评审提示明确：带 workspace 的示范数据由引擎在示范前自动插入可见换行/Tab 图示与精确 PowerShell 写入命令，课件解释中写“系统会在示范前准备好 data.txt/输入材料”并省略重复手工创建步骤属于合法表述，不得因此判 blocking；只有计划明确要求学员亲手建文件或练习要求自行修改/改名/恢复而正文未给步骤时才检查手动步骤。
-- `tests/test_trials.py` 覆盖输出围栏识别、首次使用扫描、Tab 契约归一化、计划算术自洽、改名恢复流程、其他文件行数忽略、复习课 strip 解释与改名回退语义（引擎测试 142 项全部通过）。
+- `tests/test_trials.py` 覆盖输出围栏识别、首次使用扫描、Tab 契约归一化、计划算术自洽、改名恢复流程、其他文件行数忽略、复习课 strip 解释与改名回退语义。
 - 2026-12-23 真实验证：`deepseek-v4.1-flash-1214` 生成 Python 24 课长课（8 批×3 课，`qwen3.8-flash` 独立评审），最终 `complete=true`、`release_approved=true`、`lessons=24`、`minimum_review_score=95`、结构校验 `passed=true score=1.0`、`unresolved=[]`；运行产物在 `.runs/stage3-long-v47`（不入库）。
 - 2026-12-23 清链后的后端真实模型回归（`backend/scripts/verify_course_compiler.py python --all`，隔离目录 `lore-compiler-all-b44657cf`）：`deepseek-v4.1-flash-1214` 生成并验证全部 3 课，`status=ready`、`engine_score=1.0`、`engine_findings=0`、质量评估 `status=passed score=100`、`checked_lessons=3`、`exercise_count=9`，全部阅读正文、练习即时反馈与验收入口通过；16 次请求、73.45 秒、0 次修订。
+
+### 2.2 大纲审校驱动的有界课时增长（2026-12-23）
+
+- 真实失败日志暴露的闭环缺口：自动契约的 `lesson_count` 为 `None`，`PlanningStrategy` 曾把 7 条复合 `must_have` 当作 7 课、每课 45 分钟；独立审校在 load 维度反复要求拆课或删改 `must_have`，但固定课数大纲规则禁止增减课时，修订角色只能原样返回 7 课，最终 5 轮审校以 `outline_review` 失败。
+- 契约反推：`course_planning.lesson_scope_units` 把 `must_have` 中的“与/和/及/以及/、/；/，”等复合主题拆成可独立教学的能力单元；自动课数按单元数取值并限制在 12–120 之间。该示例的 AI 攻防双主线目标得到 22 个能力单元，对应 22 课。
+- 独立审校新增可选字段 `additional_lessons`（0–8）：仅当审校明确以 load 阻断指出某课在 `minutes_per_lesson` 内无法完成必需内容、且通过删减/压缩/后移仍无法解决时，允许建议新增课时。全课增长上限为 `max(2, min(8, 初始课数 // 4))`，且总课数不超过 120；`contract.must_have` 不能借加课改变。
+- 后端 `course_pipeline.plan` 仅在用户目标未显式写死课数（`requested_count(goal) is None`）时把 `allow_lesson_growth=True` 传给 `plan_with_engine`；用户说“固定 7 课”等明确要求时保持锁定并禁用增长。获批后 `reverse_plan` 更新合同课时、把 `lesson_change` 与增长后的课时数交给修订角色按拆分说明重排全部大纲，后续 `facts_from_plan`、编译、验收绑定与 `CourseFacts` 均按新课时生成；每轮仍有总上限与 `outline_contract_errors` 结构校验兜底。
+- 另外把 `repair_rule` 纳入模型响应缓存键，避免提示词/修订规则升级后仍命中旧缓存得到旧结论；独立审校若对同一份未修改大纲连续两轮给出相同阻断问题，直接返回明确的 `outline_review` 失败而不是空转剩余审校轮次。
+- 2026-12-23 下午进一步修复真实复测暴露的审校边界与增长闭环问题：
+  - 明确“大纲不是课件”：`environments[].setup` 只对环境依赖与操作可复现性负责（选定的一套镜像/标签、端口映射、库、模型、数据集、路径与命令），本课要运行的训练/采集/审计脚本、应用骨架、漏洞样例、阈值和公式由后续课件生成阶段的 demo/practice/recover 与材料给出。审校不得因 setup 未内嵌脚本全文、阈值或公式而标 environment/assessment blocking，也不得要求把完整脚本源码塞进 setup；只有缺少必需依赖、模型、数据、权限能力，或安装/启动/端口命令明显不可用，才可判环境阻断。
+  - 大纲提示词要求环境只选一套确定的工具/镜像/模型并让端口、登录方式与启动命令和所选版本匹配，同时保留全部必需能力（不可为简化换成静态 nginx 之类更弱的环境）；发现端口/命令错误时指出具体错误并给出正确命令。
+  - 审校提示在允许增长时要求“拆课/加课必须在 `additional_lessons` 填新增课数”；`_review_requests_lesson_split` 识别“拆分为独立课时/拆到独立课时/拆成两节/新增一课”等表达并排除“无需拆课/不建议拆分为两课/不得新增课时”等否定句。
+  - 审校循环改为 `while review_round < review_rounds`：某轮批准增长（包括原定最后一轮）时为该轮追加一次修订+审校机会并重设规划预算，不再在批准后立即抛 `outline_review`；用户/合同锁定课数时审校规则明确 `additional_lessons` 必须为 0。
+- 2026-12-23 18:37 真实复测（用户原始 `e1c6a1f3-...` 任务的“AI 攻防与信息安全双主线”目标，`deepseek-v4.1-flash-1214`，隔离 root `lore-compiler-ai-rmv4q408`，任务 `fb1811ba-657a-4447-8b08-68cbdb9b72dd`）：审校驱动的有界增长真实发生 22→24→26→27 课（上限 5），6 次修订、17 次规划请求、22 次总请求、411.87 秒、估算费用 $0.1379；最终 `status=ready`、`outline_count=27`、`engine_score=1.0`、`engine_findings=0`、`coherence=100`，首课阅读、3 道练习与 1 个验收入口通过，27 课均在同一能力闭包中并覆盖 4 个阶段验收点；该轮 `quality=80.7 review` 仅因默认只生成首课、其余 26 课无正文 (可加 `--all-lessons` 全量生成)，不是规划失败。
 
 接入后端后的真实模型端到端验证（2026-12-22，`backend/scripts/verify_course_compiler.py python --all`，使用本机桌面设置中的 `deepseek-v4.1-flash-1214`，隔离临时目录 `lore-compiler-iaer2dlm`）：
 
@@ -57,7 +71,7 @@
 后端 `app/course_pipeline.py` 的 `plan()` 已切换为反推链：
 
 1. `PlanningStrategy.select` 决定深度、路线与课数（1–120）。
-2. `course_reverse.plan_with_engine` 通过 `Run` 做结构化模型调用：`reverse_assess`（结课实作与可观察证据/失败条件/检查项）→ `reverse_outline`（每课目标、前置、示范、练习、证据、恢复、覆盖检查项，以及课程核心术语 terms 与本地实践环境 environments，每课声明首次讲解术语 terms 与使用环境 environment）→ `reverse_review`（独立审校，返回 findings；阻断项 evidence 必须逐字引用 outline/assessment/contract 的真实原文或序列化 JSON 片段，否则先行返修）。若有阻断项，把当前大纲（current_outline）与阻断意见一起交给 `reverse_outline` 修订后进入下一轮审校，最多 5 轮；阻断意见落在 assessment 上时先修订 assessment 再重写大纲；审校仅在能力既不在 contract.known、更早课也不在本课 terms 时判缺少前置，load 以 demo/practice 在 minutes_per_lesson 内可完成为准；冲突时 load 优先（删减或后移，不向已满课堆叠新前置与步骤）；5 轮后仍有阻断抛 `ReverseError("outline_review", ...)`，HTTP 422 且不写半成品。
+2. `course_reverse.plan_with_engine` 通过 `Run` 做结构化模型调用：`reverse_assess`（结课实作与可观察证据/失败条件/检查项）→ `reverse_outline`（每课目标、前置、示范、练习、证据、恢复、覆盖检查项，以及课程核心术语 terms 与本地实践环境 environments，每课声明首次讲解术语 terms 与使用环境 environment）→ `reverse_review`（独立审校，返回 findings 与可选 additional_lessons；阻断项 evidence 必须逐字引用 outline/assessment/contract 的真实原文或序列化 JSON 片段，否则先行返修）。若有阻断项，把当前大纲（current_outline）与阻断意见一起交给 `reverse_outline` 修订后进入下一轮审校，初始最多 5 轮；每次批准增长会为当前轮追加一轮“修订+审校”并重设规划预算。阻断意见落在 assessment 上时先修订 assessment 再重写大纲；审校仅在能力既不在 contract.known、更早课也不在本课 terms 时判缺少前置，load 以 demo/practice 在 minutes_per_lesson 内可完成为准；冲突时 load 优先（删减或后移，不向已满课堆叠新前置与步骤）。当合同/用户未锁定课数且审校指出 load 阻断、现有课时确实无法容纳必需内容时，按 2.2 节的有界增长机制批准新增课时并要求按拆分说明重排大纲；否则维持原课时。同一份未修改大纲连续出现相同阻断，或审校轮次耗尽后仍有阻断，抛 `ReverseError("outline_review", ...)`，HTTP 422 且不写半成品。
 3. 本地 `compile_reverse` 先做确定性反推审计（课数、先修顺序与闭包、检查项唯一绑定与最终验收归属、阶段承接、术语与环境声明/引用完整性），再调引擎 `design_curriculum` 与 `validate_curriculum`；不通过抛 `ReverseError("engine_reject", ...)` 或对应 `outline_*` 错误码，不写入半成品。
 4. `facts_from_plan` 把引擎计划投影为 `CourseFacts`（能力、课时、验收、术语表与课时环境），经 `plan_quality` 与 `run_curriculum_gate` 后写入 `course-facts.json`。
 
