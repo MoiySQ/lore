@@ -277,6 +277,10 @@ def test_python_first_three_cannot_be_split_across_seven_lessons():
     assert len(early_gaps(rows)) == 3
     assert not early_gaps([{"demo": "创建webtool，在PowerShell运行main.py并看到print结果"},
                            {"demo": "读取data.txt"}, {"demo": "更换文件内容并比较输出变化"}])
+    assert not early_gaps([{"demo": "创建webtool，在PowerShell运行main.py并看到print结果"},
+                           {"demo": "读取data.txt"},
+                           {"title": "更换输入并预测读取结果",
+                            "demo": "先预测终端会显示什么，再运行核对。"}])
 
 
 def test_python_outline_rejects_optional_structures_and_extra_report_fields():
@@ -374,6 +378,54 @@ def test_python_outline_does_not_treat_negative_bad_line_constraints_as_teaching
         for i in range(1, 25)
     ]
     assert not any("第2课只负责" in error for error in outline_errors(rows, "python"))
+
+
+def test_python_outline_accepts_honest_print_extra_blank_line():
+    from sample_courses import outline_errors
+
+    rows = [
+        {
+            "n": i,
+            "requires": list(range(1, i)),
+            "demo": (
+                "创建 webtool，从地址栏打开 PowerShell，确认路径以 webtool 结尾并理解工作目录，再运行 main.py 并看到 print 结果"
+                if i == 1 else
+                "新建 data.txt，UTF-8 保存，读取并显示"
+                if i == 2 else
+                "更换 data.txt 内容并比较输出"
+                if i == 3 else
+                "继续修改上一课程序并核对 report.txt"
+            ),
+            "practice": "换一份输入独立练习",
+            "evidence": "结果与输入一致",
+            "recover": "检查文件位置",
+            "introduces": [],
+        }
+        for i in range(1, 25)
+    ]
+    corrected = (
+        "在 webtool 根目录用记事本新建 data.txt，UTF-8 保存，内容两行：苹果\\n香蕉（末尾按回车）。"
+        "main.py 改为：f=open('data.txt','r',encoding='utf-8')；text=f.read()；print(text)；f.close()。"
+        "运行 python main.py，输出两行苹果、香蕉，末尾多一个空行（因 text 含末尾换行，print 又加一个换行）。"
+    )
+    rows[1]["demo"] = corrected
+    errors = outline_errors(rows, "python")
+    assert not any("第2课只负责" in error for error in errors)
+    assert not any("示范输出与文件末尾换行矛盾" in error for error in errors)
+
+    # An honest note in the evidence field, phrased as "会多一空行",
+    # must not be mistaken for introducing blank-line validation.
+    rows[1]["demo"] = "在 webtool 根目录用记事本新建 data.txt，写两行普通文本并保存为 UTF-8；main.py 读取全文并 print(text)。"
+    rows[1]["evidence"] = "终端显示data.txt完整文本；因print又加一个换行，输出末尾会多一空行。"
+    errors = outline_errors(rows, "python")
+    assert not any("第2课只负责" in error for error in errors)
+
+    # The same claim without acknowledging the extra newline is still a
+    # real contradiction and must be rejected.
+    rows[1]["evidence"] = "结果与输入一致"
+    rows[1]["demo"] = "text=f.read()；print(text)；文件末尾有换行，运行后输出两行苹果、香蕉"
+    errors = outline_errors(rows, "python")
+    assert any("示范输出与文件末尾换行矛盾" in error for error in errors)
 
 
 def test_python_outline_prompt_exposes_only_core_structures():
@@ -614,6 +666,19 @@ def test_python_badline_lessons_require_precise_strip_explanation():
     assert any("strip() 与制表符" in item for item in material_errors("python", missing_middle))
 
 
+def test_review_lesson_reusing_strip_code_does_not_require_reteaching_strip():
+    from sample_courses import material_errors
+
+    review = {
+        "id": "cap.21",
+        "objective": "用边界输入核对报告",
+        "explanation": "判断坏行仍用原始line检查'\\t'或not line.strip()，坏行规则不变：空白行或任意位置含制表符的行都是坏行。",
+        "demo": "if '\\t' in line or not line.strip():\n    print('坏行')",
+        "terms": [],
+    }
+    assert not any("strip() 与制表符" in item for item in material_errors("python", review))
+
+
 def test_cross_review_always_uses_the_other_model():
     from sample_courses import cross_reviewer
     assert cross_reviewer(real_model.MODEL) == real_model.QWEN
@@ -667,6 +732,21 @@ def test_planned_structure_order_and_terms_follow_teaching_order_across_batches(
     rows[1]["id"] = "cap.5"
     assert any("提前使用continue" in f for f in batch_material_errors("python", rows, earlier, first))
     assert any("循环" in f for f in batch_material_errors("python", rows[:1] + earlier, [], first))
+
+
+def test_structure_first_use_scans_demo_even_when_introduces_is_declared():
+    from sample_courses import structure_first_use
+    from types import SimpleNamespace as Node
+
+    node5 = Node(
+        introduces=["if 条件"],
+        demo="循环内：if not line.strip(): print('空白行')；else: print(line)。",
+    )
+    node6 = Node(introduces=["else 分支"], demo="循环内：if bad: print('坏行')；else: print(line)。")
+    first = structure_first_use([Node(introduces=[], demo=""), node5, node6])
+    # node index 1 is lesson 2; both structures already appear in its demo.
+    assert first["if 条件"] == 2
+    assert first["else 分支"] == 2
 
 
 def test_only_executable_python_introduces_syntax():
@@ -748,6 +828,120 @@ def test_planned_practice_contract_rejects_replaced_files_commands_and_literals(
     assert errors and "data.txt" in errors[0] and "红" in errors[0]
 
 
+def test_planned_practice_contract_accepts_visual_tab_notation():
+    from sample_courses import planned_content_errors
+
+    planned = {
+        "id": "cap.6",
+        "demo": "读取 data.txt。",
+        "practice": "data.txt改为：红、空行、x\ty、绿、\t开头、蓝。",
+    }
+    good = {
+        "id": "cap.6",
+        "practice": "把 data.txt 改为：红、空行、x[Tab]y、绿、[Tab]开头、蓝，运行并核对。",
+    }
+    bad = {
+        "id": "cap.6",
+        "practice": "把 data.txt 改为：红、空行、x y、绿、开头、蓝，运行并核对。",
+    }
+    assert planned_content_errors(good, planned) == []
+    errors = planned_content_errors(bad, planned)
+    assert errors and "planned 练习契约" in errors[0]
+
+
+def test_planned_practice_contract_keeps_rename_and_restore_workflow():
+    from sample_courses import planned_content_errors
+
+    planned = {
+        "id": "cap.20",
+        "demo": "运行 `python main.py`，核对 `report.txt`。",
+        "practice": "把新数据写入 `other.txt`，临时改名 `other.txt` 为 `data.txt` 运行并恢复。",
+    }
+    good = {
+        "id": "cap.20",
+        "practice": "把新数据写入 other.txt，临时把 other.txt 改名为 data.txt 后运行核对，最后恢复原文件名。",
+    }
+    bad = {
+        "id": "cap.20",
+        "practice": "把新数据写入 other.txt，运行 python main.py 并核对 report.txt 与 data.txt。",
+    }
+    assert planned_content_errors(good, planned) == []
+    errors = planned_content_errors(bad, planned)
+    assert errors and "缺少流程动作" in errors[0] and "恢复原文件名" in errors[0]
+    planned_with_evidence = {
+        "id": "cap.20",
+        "demo": "按完整流程演练：临时替换陌生文件核对、恢复文件名。",
+        "practice": "换一份新 data.txt 重复完整流程。",
+        "evidence": "完整流程走通，陌生文件已恢复。",
+    }
+    errors = planned_content_errors(bad, planned_with_evidence)
+    assert errors and "缺少流程动作" in errors[0] and "恢复原文件名" in errors[0]
+
+
+def test_planned_practice_contract_keeps_comma_separated_expected_numbers():
+    from sample_courses import planned_content_errors
+
+    planned = {
+        "id": "cap.19",
+        "demo": "运行 `python main.py`，核对 report.txt。",
+        "practice": (
+            "data.txt改为10行：一、空行、二\t三、四、\t五、六、七\t八、九、空行、十，"
+            "运行核对有效行数6、坏行行号2,3,5,7,9。"
+        ),
+    }
+    good = {
+        "id": "cap.19",
+        "practice": (
+            "把 data.txt 改为 10 行：第 1 行一，第 2 行空行，第 3 行二[Tab]三，"
+            "第 4 行四，第 5 行 [Tab]五，第 6 行六，第 7 行七[Tab]八，第 8 行九，"
+            "第 9 行空行，第 10 行十。运行核对有效行数 6、坏行行号 2,3,5,7,9。"
+        ),
+    }
+    assert planned_content_errors(good, planned) == []
+
+
+def test_workspace_verification_exposes_lines_and_observed_output(monkeypatch):
+    import sample_courses
+
+    captured = []
+    monkeypatch.setattr(
+        sample_courses, "project_snapshot",
+        lambda rows, target=None: captured.append(target) or {},
+    )
+
+    class Replay:
+        def observe(self, snapshot):
+            return {"stdout": "a\n", "report": None}, []
+
+    rows = [{
+        "id": "cap.1",
+        "workspace": {
+            "input": "data.txt",
+            "text": "红\n\n",
+            "stdout": "a\n",
+            "report": None,
+            "variants": [{
+                "id": "other", "input": "other.txt", "text": "\na\tb\n",
+                "stdout": "wrong", "report": "",
+            }],
+        },
+    }]
+    checks = sample_courses.workspace_verification(rows, Replay())
+    assert [check["line_count"] for check in checks] == [2, 2]
+    assert checks[0]["lines"] == ["1: 红", "2: (空行)"]
+    assert checks[1]["lines"] == ["1: (空行)", "2: a<TAB>b"]
+    assert checks[0]["matches_declared"] is True
+    assert checks[1]["matches_declared"] is False
+    assert captured[1]["input"] == "data.txt"
+    assert checks[1]["input"] == "other.txt"
+    assert checks[1]["run_input"] == "data.txt"
+    corrections = sample_courses.canonicalize_workspace(rows, Replay())
+    assert rows[0]["workspace"]["variants"][0]["stdout"] == "a\n"
+    assert rows[0]["workspace"]["variants"][0]["report"] is None
+    assert [item["field"] for item in corrections] == ["stdout", "report"]
+    assert captured[-1]["input"] == "data.txt"
+
+
 def test_planned_contract_is_integrated_into_batch_validation():
     from sample_courses import batch_material_errors
     planned = [{"id": "cap.1", "demo": "", "practice": "运行 `python main.py`，输入 `开始学习`。"}]
@@ -805,6 +999,30 @@ def test_python_outline_rejects_ambiguous_first_lesson_save_path():
     }]
     errors = python_core_outline_errors(rows)
     assert any("文件名必须写main.py" in error for error in errors)
+
+
+def test_python_outline_rejects_internally_contradictory_data_counts():
+    from sample_courses import python_outline_data_errors
+
+    contradictory = [{
+        "n": 19,
+        "practice": (
+            "data.txt改为10行：一、空行、二\t三、四、\t五、六、七\t八、九、空行、十，"
+            "运行核对有效行数6、坏行行号2,3,5,7,9。"
+        ),
+    }]
+    errors = python_outline_data_errors(contradictory)
+    assert any("第19课 practice" in error and "应有5行有效，却写有效行数6" in error
+               for error in errors)
+
+    consistent = [{
+        "n": 19,
+        "practice": (
+            "data.txt改为10行：一、空行、二\t三、四、\t五、六、七\t八、九、空行、十，"
+            "运行核对有效行数5、坏行行号2,3,5,7,9。"
+        ),
+    }]
+    assert not python_outline_data_errors(consistent)
 
 
 def test_workspace_material_contract_rejects_mismatched_demo_facts():
@@ -907,6 +1125,97 @@ def test_workspace_output_contract_accepts_exact_demo_output():
     assert workspace_material_errors(row) == []
 
 
+def test_workspace_output_contract_accepts_echoed_command_line():
+    from lore_curriculum.workspace import workspace_material_errors
+
+    row = {
+        "id": "cap.1",
+        "demo": "运行命令与输出：\n```text\npython main.py\nwebtool启动\n```\n",
+        "workspace": {
+            "input": None,
+            "text": "",
+            "stdout": "webtool启动\n",
+            "report": None,
+        },
+    }
+    assert workspace_material_errors(row) == []
+
+
+def test_workspace_line_count_ignores_other_file_in_delivery_demo():
+    from lore_curriculum.workspace import workspace_material_errors
+
+    row = {
+        "id": "cap.20",
+        "demo": (
+            "用记事本创建data.txt，内容为6行：第1行甲，第2行空行，第3行乙[Tab]丙，"
+            "第4行丁，第5行[Tab]开头，第6行戊。运行后有效行数为3、坏行行号2,3,5。"
+            "接着把另一份陌生文件other.txt改名为data.txt"
+            "（other.txt内容为：一、空行、二[Tab]三、四，共4行）。"
+        ),
+        "workspace": {
+            "input": "data.txt",
+            "text": "甲\n\n乙\t丙\n丁\n\t开头\n戊\n",
+            "stdout": "甲\n\n丁\n\n戊\n\n3\n坏行行号：2,3,5\n",
+            "report": "有效行数：3\n坏行行号：2,3,5\n",
+        },
+    }
+    assert workspace_material_errors(row) == []
+
+
+def test_workspace_output_contract_ignores_python_fence_before_output():
+    from lore_curriculum.workspace import workspace_output_errors
+
+    row = {
+        "id": "cap.2",
+        "demo": (
+            "运行`python main.py`，终端显示完整文本，末尾多一个空行。\n\n"
+            "完整main.py如下：\n```python\n"
+            "text = open('data.txt', encoding='utf-8').read()\nprint(text)\n"
+            "```\n运行输出：\n```text\n苹果\n香蕉\n\n```"
+        ),
+        "workspace": {
+            "input": "data.txt",
+            "text": "苹果\n香蕉\n",
+            "stdout": "苹果\n香蕉\n\n",
+            "report": None,
+        },
+    }
+    assert workspace_output_errors(row) == []
+    wrong = dict(
+        row,
+        demo=row["demo"].replace("```text\n苹果\n香蕉\n\n```", "```text\n苹果\n梨子\n\n```"),
+    )
+    assert any("终端输出与workspace" in item for item in workspace_output_errors(wrong))
+
+
+def test_workspace_output_contract_accepts_cycle_between_declared_variants():
+    from lore_curriculum.workspace import workspace_output_errors
+
+    row = {
+        "id": "cap.3",
+        "demo": (
+            "先改为一行春天：\n```text\npython main.py\n春天\n\n```\n"
+            "再改回苹果和香蕉：\n```text\npython main.py\n苹果\n香蕉\n\n```\n"
+        ),
+        "workspace": {
+            "input": "data.txt",
+            "text": "春天\n",
+            "stdout": "春天\n\n",
+            "report": None,
+            "variants": [{
+                "id": "fruit",
+                "input": "data.txt",
+                "text": "苹果\n香蕉\n",
+                "stdout": "苹果\n香蕉\n\n",
+                "report": None,
+            }],
+        },
+    }
+    assert workspace_output_errors(row) == []
+    wrong = dict(row, demo=row["demo"] + "再运行，终端显示：\n```text\n香蕉\n\n```\n")
+    assert any("终端输出与workspace" in item for item in workspace_output_errors(wrong))
+
+
 def test_workspace_output_contract_matches_variants_named_in_demo_prose():
     from lore_curriculum.workspace import workspace_material_errors
 
@@ -963,6 +1272,8 @@ def test_python_first_lesson_rejects_unplanned_variable_claim_and_assignment():
     assert material_errors("python", clean) == []
     claimed = dict(clean, objective="理解终端、工作目录、变量与赋值。")
     assert any("变量/赋值" in item for item in material_errors("python", claimed))
+    negated = dict(clean, objective="本课不使用变量或赋值，只运行 print。")
+    assert not any("变量/赋值" in item for item in material_errors("python", negated))
     assignment = dict(clean, demo="```python\nname = 'webtool'\nprint(name)\n```")
     assert any("不得提前引入变量赋值" in item for item in material_errors("python", assignment))
     glossary = dict(clean, terms=[{"name": "变量", "aliases": ["赋值"]}])
@@ -986,6 +1297,13 @@ def test_python_accurate_strip_clause_is_not_flagged_for_middle_tabs():
     assert not any("strip() 与制表符" in item for item in material_errors("python", accurate))
     vague = dict(accurate, explanation="strip() 会把制表符去掉，所以要在原始 line 检查。")
     assert any("strip() 与制表符" in item for item in material_errors("python", vague))
+    tab_only = {
+        "id": "cap.20",
+        "explanation": "用 `'\\t' in line` 判断原始行里是否含制表符。",
+        "demo": "if '\\t' in line:\n    print('含制表符')",
+        "terms": [],
+    }
+    assert not any("strip() 与制表符" in item for item in material_errors("python", tab_only))
 
 
 def test_workspace_bad_line_count_is_not_read_as_total_line_count():

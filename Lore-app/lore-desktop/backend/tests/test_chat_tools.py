@@ -465,34 +465,6 @@ def test_call_subagent_in_fixture_mode(client):
     assert res.get("data") is not None
 
 
-def test_generate_course_uses_unified_gate(client, monkeypatch):
-    """验证 /api/courses/generate 接入课程编译门禁。"""
-    from app import course_gates as build_svc
-
-    gate_called = []
-    original_gate = build_svc.run_curriculum_gate
-
-    async def fake_gate(data):
-        gate_called.append(data)
-        return [{"path": "curriculum.yaml", "line": 1, "message": "门禁模拟拦截：缺少实操节点", "owner": "课设"}]
-
-    monkeypatch.setattr(build_svc, "run_curriculum_gate", fake_gate)
-
-    payload = {
-        "name": "统一门禁测试科目",
-        "slug": "unified-gate-test",
-        "purpose": "测试门禁复用",
-        "level": "初学者",
-        "background": "零基础",
-    }
-    r = client.post("/api/courses/generate", json=payload)
-    assert r.status_code == 422
-    assert len(gate_called) == 1
-    data = r.json()
-    assert "门禁模拟拦截：缺少实操节点" in data["detail"]
-
-
-
 def test_start_course_interview_from_legacy_mode_returns_studio_guidance(client):
     from app import storage
     from app.tools import ToolContext, execute

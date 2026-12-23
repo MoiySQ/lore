@@ -542,10 +542,20 @@ def validate_reverse_outline(outline: ReverseOutline, assessment: ReverseAssessm
     # instead of the plan failing later at publication quality checks.
     previous_stage = ""
     stage_numbers: list[int] = []
+    finished_stages: set[str] = set()
     for position, lesson in enumerate(outline.lessons, 1):
-        if not stage_numbers or lesson.stage == previous_stage:
+        if lesson.stage == previous_stage:
             stage_numbers.append(position)
-        else:
+            continue
+        if previous_stage:
+            if lesson.stage in finished_stages:
+                raise ReverseError(
+                    "outline_stage",
+                    f"第 {position} 课的阶段「{lesson.stage}」已在前面结束，阶段不能中断后重新出现；"
+                    f"同一阶段的课时必须连续排列（阶段「{previous_stage}」从第 {stage_numbers[0]} 课开始），"
+                    "请调整课序或把后续课时并入相邻阶段。",
+                )
+            finished_stages.add(previous_stage)
             if not set(lesson.requires).intersection(stage_numbers):
                 raise ReverseError(
                     "outline_stage",
@@ -553,7 +563,7 @@ def validate_reverse_outline(outline: ReverseOutline, assessment: ReverseAssessm
                     f"（第 {stage_numbers[0]}–{stage_numbers[-1]} 课，阶段「{previous_stage}」）中至少一课，"
                     f"以承接上一阶段教授的能力（例如 {stage_numbers[-1]}）",
                 )
-            stage_numbers = [position]
+        stage_numbers = [position]
         previous_stage = lesson.stage
     # The engine derives its dependency closure from the final assessment
     # targets (the lessons owning final checks, i.e. the last lesson). Any
@@ -913,7 +923,8 @@ async def reverse_plan(
         f"必须恰好返回 {contract.lessons} 课，n 从 1 连续递增；"
         "每课一个可观察的新能力，requires 只填更早课号；"
         "assesses 只填 assessment.checks 的 key，每个 key 全课恰好一次，final 项必须由最后一课绑定；"
-        "同一阶段 stage 名称一致，不同阶段可重复；每个新阶段第一课的 requires 必须至少包含上一阶段的一课；"
+        "同一阶段的课时必须连续排列且 stage 名称完全一致，阶段不能中断后重新出现；"
+        "每个新阶段第一课的 requires 必须至少包含上一阶段的一课；"
         "每课补齐 demo、practice、evidence、recover；"
         "顶层 terms 声明本课程核心术语（key 用小写英文或拼音 slug 如 variable/quote；term、meaning、purpose 必填，"
         "example、misconception 尽量填写；每课 terms 列出本课首次讲解的术语 key，所有声明术语都必须至少出现一次）；"
@@ -937,6 +948,14 @@ async def reverse_plan(
     feedback = ""
     outline: ReverseOutline | None = None
     review: ReverseReview | None = None
+    compiled: dict[str, Any] | None = None
+
+    def structure_feedback(reason: str) -> str:
+        return (
+            f"- [structure] 结构检查未通过：{reason[:600]}；"
+            "suggestion: 严格按规则输出完整的新 outline，保留 current_outline 中未被指出的内容。"
+        )
+
     for review_round in range(1, review_rounds + 1):
         outline_data: dict[str, Any] = {
             "goal": contract.deliverable,
@@ -956,13 +975,34 @@ async def reverse_plan(
             update(f"按独立审校意见修订 {contract.lessons} 课能力路线")
         else:
             update(f"反推 {contract.lessons} 课能力路线与先修依赖")
-        outline = await call_role(
-            "reverse_outline",
-            outline_data,
-            ReverseOutline,
-            validate_outline,
-            outline_rule,
-        )
+        try:
+            outline = await call_role(
+                "reverse_outline",
+                outline_data,
+                ReverseOutline,
+                validate_outline,
+                outline_rule,
+            )
+            # Compile before asking for an independent review.  This binds the
+            # outline to the real engine plan and turns engine-side structural
+            # rejections into concrete feedback instead of a late hard failure.
+            compiled = compile_reverse(stage_task, outline, contract, lessons=int(contract.lessons or 0))
+        except Exception as exc:
+            detail = str(getattr(exc, "detail", exc))
+            # call_role already retries schema/validation failures once with
+            # the validator's feedback.  Only engine-side structural rejects
+            # need an extra revision round here.
+            if not isinstance(exc, ReverseError):
+                raise
+            if review_round >= review_rounds:
+                raise ReverseError(
+                    "outline_repair",
+                    f"大纲经过 {review_rounds} 轮修订仍未通过结构检查：{detail[:400]}",
+                ) from None
+            feedback = structure_feedback(detail)
+            update("大纲未通过结构检查，按具体问题修订路线")
+            await emit_event(stage="审校", status="retry", blocking=1, scope="structure")
+            continue
         update("独立审校大纲：术语、环境、先修与验收是否对齐")
 
         def validate_review(value: ReverseReview) -> None:
@@ -1024,7 +1064,8 @@ async def reverse_plan(
             )
         await emit_event(stage="审校", status="retry", blocking=len(blocking))
 
-    compiled = compile_reverse(stage_task, outline, contract, lessons=int(contract.lessons or 0))
+    if compiled is None:  # pragma: no cover - the loop only breaks after a compiled outline
+        compiled = compile_reverse(stage_task, outline, contract, lessons=int(contract.lessons or 0))
     compiled["review"] = review.model_dump() if review is not None else {"findings": []}
     await emit_event(stage="讲解", status="done", lessons=len(outline.lessons), milestones=len({item.stage for item in outline.lessons}))
     return compiled, stage_task, outline

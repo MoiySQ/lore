@@ -172,6 +172,24 @@ PYTHON_ASSESSMENT_KEYS = (
     "final",
 )
 
+# Each fixed check is bound to one specific lesson slot.  Describe the
+# observable action at that slot's actual teaching stage; otherwise the model
+# writes report.txt requirements into early reading lessons and the outline
+# reviewer correctly rejects the binding as impossible.
+PYTHON_ASSESSMENT_OBSERVABLES = (
+    "\n七个固定验收动作必须与下列教学节点和可观察结果一致，不得提前要求尚未教授的文件或报告："
+    "workspace（第1课）：在 webtool 根目录打开 PowerShell，确认当前路径以 webtool 结尾并保存 main.py；"
+    "initialrun（第1课）：运行 main.py，终端显示初始 print 的文本（此时不要求 data.txt 或 report.txt）；"
+    "readinput（第2课）：手动创建普通文本 data.txt 并运行 main.py，终端显示读取到的完整文本"
+    "（允许 print 在末尾多出一个空行，不要求 report.txt，也不判断坏行）；"
+    "badlines（第6课）：在含空白行和任意位置制表符的输入上运行程序，终端准确指出这些坏行、不误判正常行"
+    "（不要求 report.txt）；"
+    "report（第11课）：运行后根目录生成 report.txt，内容包含有效行数和全部坏行行号；"
+    "independent（第18课）：不修改 main.py，把陌生 .txt 临时改名为 data.txt 运行，"
+    "report.txt 反映新输入的有效行数与坏行行号，随后恢复原文件名；"
+    "final（第24课）：提交最终 report.txt，核对有效行数、全部坏行行号，以及空白行或任意位置含制表符均为坏行。"
+)
+
 
 def assessment_contract_errors(spec, subject):
     """Reject model-invented resources before they contaminate the outline."""
@@ -336,7 +354,7 @@ def text(value):
 
 def early_gaps(rows):
     checks = [("webtool", "powershell", r"main\.py", "print"), (r"data\.txt", "读|read"),
-              ("输入|更换|换成|修改文件|改变内容|不同内容", "输出|打印|显示结果")]
+              ("输入|更换|换成|修改文件|改变内容|不同内容", "输出|打印|显示|结果")]
     return [i for i, (row, terms) in enumerate(zip(rows, checks), 1)
             if any(not re.search(term, json.dumps(row, ensure_ascii=False), re.I) for term in terms)]
 
@@ -389,7 +407,7 @@ PYTHON_WEBTOOL_CORE_STRUCTURES = (
 PYTHON_WEBTOOL_LESSON_SLOTS = (
     "1建目录、显示扩展名、打开PowerShell、保存并运行main.py",
     "2手动创建普通文本data.txt并读取完整文本，统一说明UTF-8保存",
-    "3只更换data.txt并预测、核对输出，观察空行等输入变化",
+    "3只更换data.txt并预测、核对输出变化",
     "4按行读取并显示",
     "5识别空白行",
     "6在原始line上识别空白行和制表符坏行，并完成坏行输入验收",
@@ -417,6 +435,17 @@ PYTHON_WEBTOOL_LESSON_SLOTS = (
 def python_core_outline_errors(rows):
     """Reject scope inflation in the webtool course at the outline boundary."""
     errors = []
+    errors.extend(python_outline_data_errors(rows))
+    # ``read()`` returns the file's final newline and ``print(text)`` adds
+    # another one.  A draft that honestly records this extra blank line is
+    # correct, not a contradiction, and the trailing blank line is not the
+    # blank-line *validation* that lesson 2 must not teach yet.
+    trailing_blank = re.compile(
+        r"(?:末尾|输出|结果|屏幕|终端|最后)[^。；\n]{0,18}(?:多|增加|加|产生|出现|保留)[^。；\n]{0,12}(?:空行|换行)"
+        r"|(?:多|增加|加|产生|出现|保留)(?:出|了)?[^。；\n]{0,8}(?:空行|换行)"
+        r"|额外的?[^。；\n]{0,8}(?:空行|换行)"
+        r"|(?:print|输出|显示)[^。；\n]{0,16}(?:多|增加|加|产生|出现|保留)[^。；\n]{0,12}(?:空行|换行)"
+    )
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -455,7 +484,8 @@ def python_core_outline_errors(rows):
         if str(number) == "1":
             if not re.search(r"(?:地址栏|PowerShell).{0,80}(?:路径|工作目录|确认|显示)", body, re.I):
                 errors.append("第1课必须明确确认PowerShell当前路径以 webtool 结尾，并解释它就是工作目录")
-        if str(number) == "2" and re.search(r"(?:空行|制表符|\\t|Tab|坏行)", active, re.I):
+        scope_active = trailing_blank.sub("", active)
+        if str(number) == "2" and re.search(r"(?:空行|制表符|\\t|Tab|坏行)", scope_active, re.I):
             errors.append("第2课只负责创建并读取普通文本，空行和制表符应在后续坏行课程首次出现")
         if str(number) == "1" and re.search(
                 r"另存为\s*[`'\"]?webtool[\\/]+main\.py",
@@ -473,10 +503,113 @@ def python_core_outline_errors(rows):
         if (re.search(r"\b(?:text|content)\s*=\s*\w+\.read\s*\(\s*\)", body, re.I)
                 and re.search(r"\bprint\s*\(\s*(?:text|content)\s*\)", body, re.I)
                 and re.search(r"(?:末尾|最后一行).{0,12}(?:回车|换行)", body)
-                and re.search(r"(?:输出|显示).{0,8}(?:仅)?两行", body)):
+                and re.search(r"(?:输出|显示).{0,8}(?:仅)?两行", body)
+                and not trailing_blank.search(body)):
             errors.append(
                 f"第{number}课的示范输出与文件末尾换行矛盾：read()+print(text)会多出一个换行"
             )
+    return errors
+
+
+_CN_DIGITS = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+              "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _outline_number(value):
+    if str(value).isdigit():
+        return int(value)
+    return _CN_DIGITS.get(str(value))
+
+
+def _outline_declared_rows(segment):
+    """Parse an enumerated ``data.txt`` exercise into its concrete lines."""
+    head = segment.split("。")[-1]
+    match = re.search(
+        r"(?:含|改为|仅|有)\s*([0-9一二两三四五六七八九十]+)\s*行[^：:，。]*[：:]\s*([^，。]+)",
+        head,
+    )
+    count = None
+    if match:
+        count = _outline_number(match.group(1))
+        content = match.group(2)
+    else:
+        match = re.search(
+            r"([0-9一二两三四五六七八九十]+)\s*行(?:正常文本|普通文本|文本)\s*([^，。]+)",
+            head,
+        )
+        if match:
+            count = _outline_number(match.group(1))
+            content = match.group(2)
+        else:
+            match = re.search(r"(?:再改为|改为)\s*([^，。]+)", head)
+            if not match:
+                return None
+            content = match.group(1)
+            if "行" in content and "：" in content:
+                return None
+    # A leading tab is data (``\t五`` is a bad row), so only trim spaces and
+    # backticks; str.strip() would silently erase the tab and mask the error.
+    items = [part.strip(" `\u3000") for part in content.split("、") if part.strip(" `\u3000")]
+    if not items:
+        return None
+    return count, items
+
+
+def python_outline_data_errors(rows):
+    """Check that enumerated webtool data matches its own valid/bad-row counts.
+
+    An internally contradictory planned exercise cannot be satisfied by any
+    lesson: following the planned data breaks the expected count, while
+    changing the data breaks the planned input. Reviewers otherwise burn every
+    repair round on the same impossible requirement, so catch the arithmetic
+    at the outline boundary before lessons are generated.
+    """
+    errors = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        number = row.get("n", "?")
+        for field in ("demo", "practice"):
+            text = str(row.get(field, ""))
+            if "data.txt" not in text or "有效行数" not in text:
+                continue
+            parts = text.split("运行核对")
+            for index in range(1, len(parts)):
+                previous = parts[index - 1].split("。")[-1]
+                if not re.search(r"(?:data\.txt|改为|含|仅)", previous):
+                    continue
+                parsed = _outline_declared_rows(previous)
+                if not parsed:
+                    continue
+                declared_count, items = parsed
+                tail = parts[index].split("。")[0]
+                expected_match = re.search(r"有效行数\s*[：:]?\s*(\d+)", tail)
+                if not expected_match:
+                    continue
+                expected_valid = int(expected_match.group(1))
+                bad_rows = [
+                    position for position, item in enumerate(items, 1)
+                    if "空行" in item or "空白行" in item or "\t" in item or "\\t" in item
+                ]
+                actual_valid = len(items) - len(bad_rows)
+                bad_match = re.search(r"坏行行号\s*[：:]?\s*([0-9,，、\s]+|为空|无|没有)", tail)
+                expected_bad = []
+                if bad_match:
+                    value = bad_match.group(1).strip()
+                    if value not in {"为空", "无", "没有"}:
+                        expected_bad = [int(item) for item in re.findall(r"\d+", value)]
+                problems = []
+                if declared_count is not None and declared_count != len(items):
+                    problems.append(f"声明共{declared_count}行，实际列出{len(items)}行")
+                if actual_valid != expected_valid:
+                    problems.append(f"应有{actual_valid}行有效，却写有效行数{expected_valid}")
+                if expected_bad and expected_bad != bad_rows:
+                    problems.append(f"坏行行号应写{bad_rows}，却写{expected_bad}")
+                if problems:
+                    errors.append(
+                        f"第{number}课 {field} 的 data.txt 数据与预期自相矛盾（{'；'.join(problems)}）。"
+                        "请修正数据或预期，保证按行所列输入逐行判断后结果一致"
+                    )
     return errors
 
 
@@ -690,9 +823,10 @@ def outline(folder, subject, provider, guided=False, paired=False, cross=False, 
                     "checks按实际操作先后列出3至6项可观察验收动作。")
                  + "每项仅含key(唯一小写英文单词)、action、evidence、final(布尔值，仅最后一项独立综合交付为true)。"
                  "逐项从学习目标核对，情境材料自足，以结果验收，不能限定实现语法。"
-                 + ("最终提交 report.txt，统计有效行、列出所有坏行行号，空白行或任何位置含制表符均为坏行。"
-                    if subject == "python" else "")
-                  + ("\n" + PYTHON_ASSESSMENT_CONTRACT if subject == "python" else ""),
+                  + ("最终提交 report.txt，统计有效行、列出所有坏行行号，空白行或任何位置含制表符均为坏行。"
+                     if subject == "python" else "")
+                  + ("\n" + PYTHON_ASSESSMENT_CONTRACT + PYTHON_ASSESSMENT_OBSERVABLES
+                     if subject == "python" else ""),
                   folder, subject, provider)
     prompt = (f"学习目标：{goal}。从以下结课实作反推必要能力，按教学先后严格设计{n}课。\n"
               + json.dumps(spec, ensure_ascii=False) +
@@ -705,7 +839,10 @@ def outline(folder, subject, provider, guided=False, paired=False, cross=False, 
               "assessment_steps 中的 key 是固定验收动作ID。每个 key 必须原样出现在恰好一课的 assesses 数组中，"
               "不能改名、合并、遗漏或凭空新增。请先逐项建立 key 到课号的映射，再输出完整课表。"
               "除非结课任务直接需要，不要为了填满课时引入额外代码结构。"
-              "stage(阶段成果短语，同阶段完全相同)。每个字段简练，限定30字左右。不能跳步、填充重复、虚构已有材料。")
+              "stage(阶段成果短语，同阶段完全相同)。每个字段简练，限定30字左右。不能跳步、填充重复、虚构已有材料。"
+              "每课 practice 必须自包含：写出具体输入材料/数据和预期输出；若沿用先前课时的练习材料，"
+              "必须在本课重复写出该材料的具体内容，不能只写“用第N课练习的……”而省略输入，"
+              "否则课件作者可能误用不同数据导致练习答案与预定结果冲突。")
     if guided:
         prompt += "\n" + rules(subject, cross) + (
             "\n课程按阶段连续排列。每课教学成果应实际有增量，不能把单次操作拆成多课。"
@@ -722,11 +859,14 @@ def outline(folder, subject, provider, guided=False, paired=False, cross=False, 
                    "\n本课程24个课时槽位已经固定，必须按以下职责填写。第17课以后只能做"
                    "整合、迁移、边界测试、错误恢复和结课演练，禁止新增代码结构、报告字段或统计指标：\n" +
                     "\n".join(PYTHON_WEBTOOL_LESSON_SLOTS) +
-                    "\n验收动作必须按教学可行性绑定：workspace、initialrun在第1课；readinput在第2课；"
-                    "badlines在第6课；report在第11课；independent在第18课；final在第24课。"
-                    "不要把早期验收动作集中绑定到第23课或其他后期课程。")
+                 "\n验收动作必须按教学可行性绑定：workspace、initialrun在第1课；readinput在第2课；"
+                 "badlines在第6课；report在第11课；independent在第18课；final在第24课。"
+                 "不要把早期验收动作集中绑定到第23课或其他后期课程。"
+                 "\n第2课只演示创建普通文本、读取全文，不得讲解空行/制表符/坏行判定。"
+                 "若示范使用 text = ...read() 且 print(text) 并保留末尾换行，必须写明输出末尾会多一个空行"
+                 "（因 print 又加了一个换行），不得声称恰好输出两行。")
     revision = prompt
-    for attempt in range(3):
+    for attempt in range(5):
         name = "outline" if not attempt else f"outline-correction-{attempt}"
         response = query(folder, name, revision, provider, 16000)
         rows = response.get("lessons")
@@ -944,7 +1084,10 @@ def structure_first_use(nodes):
         if getattr(node, "introduces", None) is not None:
             for name in node.introduces:
                 first.setdefault(name, i)
-            continue
+        # A node may introduce one structure explicitly while its planned
+        # demonstration already exercises another (e.g. lesson 5 introduces
+        # `if` and its plan demo contains `if ... else`).  Both appear for the
+        # first time in this lesson, so the plan's own demo must be scanned too.
         demo = _outline_syntax(node.demo)
         for _, name, pattern in PYTHON_STRUCTURE_GATES:
             if re.search(pattern, demo):
@@ -994,12 +1137,41 @@ def _planned_tokens(value):
     tokens.update(re.findall(r"(?<![A-Za-z0-9_])[A-Za-z0-9_.-]+\.(?:py|txt|md|json)(?![A-Za-z0-9_])", text, re.I))
     tokens.update(re.findall(r"(?<!UTF-)(?<![0-9])\d+(?![0-9])", text))
     for match in re.findall(r"(?:改为|写入|输入|内容为)[^：:。；\n]{0,12}[：:]\s*([^。；\n]+)", text):
-        for item in re.split(r"[、，,]", match):
+        # Sample items in prose are separated by "、" or Chinese "，"; ASCII
+        # commas inside expected numbers (e.g. 坏行行号2,3,5,7,9) are part of
+        # one result token, not separate sample items.
+        for item in re.split(r"[、，]", match):
             item = re.sub(r"^(?:第?[一二三四五六七八九十0-9]+行)\s*", "", item).strip(" `'\"“”")
             if (item and len(item) <= 16
-                    and not re.search(r"末尾|回车|保存|UTF-?8|运行|核对|输出|预测|[=()'\"]", item, re.I)):
+                    and not re.search(
+                        r"末尾|回车|保存|UTF-?8|运行|核对|输出|预测|检查|确认|预期|坏行行号|有效行数|[=()'\"\[\]]",
+                        item, re.I)):
                 tokens.add(item)
     return {token.strip() for token in tokens if token.strip()}
+
+
+_TAB_NOTATIONS = (
+    re.compile(r"\[\s*(?:tab|制表符)\s*\]", re.I),
+    re.compile(r"<\s*(?:tab|制表符)\s*>", re.I),
+    re.compile(r"（\s*(?:tab|制表符)\s*）", re.I),
+    re.compile(r"\(\s*(?:tab|制表符)\s*\)", re.I),
+    re.compile(r"⇥"),
+    re.compile(r"\\t"),
+)
+
+
+def _normalize_tab_notation(value):
+    """Normalize visual tab notation so prose can describe tab-containing samples.
+
+    Planned practice text often contains real tab characters (``x\\ty``), while
+    lessons may present the same sample in prose as ``x[Tab]y`` or ``x⇥y``.
+    Both describe the same reproducible input; the workspace text and replay
+    still enforce the actual bytes.
+    """
+    text = str(value or "")
+    for pattern in _TAB_NOTATIONS:
+        text = pattern.sub("\t", text)
+    return text
 
 
 def planned_content_errors(row, planned):
@@ -1007,10 +1179,12 @@ def planned_content_errors(row, planned):
     if not planned:
         return []
     generated_practice = str(row.get("practice", ""))
+    normalized_practice = _normalize_tab_notation(generated_practice)
     generated_demo = str(row.get("demo", ""))
+    planned_practice = str(planned.get("practice", ""))
     missing = []
-    for token in sorted(_planned_tokens(planned.get("practice", ""))):
-        if token not in generated_practice:
+    for token in sorted(_planned_tokens(planned_practice)):
+        if token not in generated_practice and _normalize_tab_notation(token) not in normalized_practice:
             missing.append(token)
     # File names and commands in the demonstration are also execution
     # contracts. They must survive even when the prose around them changes.
@@ -1018,9 +1192,24 @@ def planned_content_errors(row, planned):
         if (("." in token and re.search(r"\.(?:py|txt|md|json)$", token, re.I))
                 or re.match(r"^(?:python|py)\s+", token, re.I)) and generated_demo and token not in generated_demo:
             missing.append(token)
-    if not missing:
-        return []
-    return [f"{row.get('id')} 改写了 planned 练习契约，缺少原定内容：{', '.join(missing[:8])}"]
+    if missing:
+        return [f"{row.get('id')} 改写了 planned 练习契约，缺少原定内容：{', '.join(missing[:8])}"]
+    # A temporary rename-and-restore workflow is an executable step, not a
+    # decorative mention of two filenames.  Keeping the names while dropping
+    # the backup/rename/restore actions leaves the learner unable to perform
+    # the planned practice.
+    planned_workflow = "\n".join(str(planned.get(key, "")) for key in ("practice", "demo", "evidence"))
+    generated_workflow = generated_practice + "\n" + generated_demo
+    if ("临时" in planned_workflow and "恢复" in planned_workflow
+            and re.search(r"改名|重命名|替换", planned_workflow)):
+        missing_actions = []
+        if not re.search(r"改名|重命名|替换", generated_workflow):
+            missing_actions.append("改名/替换")
+        if not re.search(r"恢复|改回|还原", generated_workflow):
+            missing_actions.append("恢复原文件名")
+        if missing_actions:
+            return [f"{row.get('id')} 改写了 planned 练习契约，缺少流程动作：{'、'.join(missing_actions)}"]
+    return []
 
 
 def batch_material_errors(subject, rows, previous, first=None, *, workspaces=False, planned=None):
@@ -1051,7 +1240,16 @@ def canonicalize_workspace(rows, replay_runtime):
         if isinstance(variants, list):
             targets.extend(item for item in variants if isinstance(item, dict))
         for target in targets:
-            snapshot = project_snapshot([row], target)
+            # ``workspace.input`` is the file the lesson program actually reads.
+            # A variant's ``input`` names the source file (for example other.txt)
+            # that the rendered instructions temporarily rename to primary input
+            # (data.txt) before running.  Replaying a variant under its source
+            # name falsely produced FileNotFoundError and rewrote correct outputs.
+            run_target = target
+            main_input = row["workspace"].get("input")
+            if target is not row["workspace"] and isinstance(main_input, str) and main_input:
+                run_target = {**target, "input": main_input}
+            snapshot = project_snapshot([row], run_target)
             try:
                 observed, errors = replay_runtime.observe(snapshot)
             except (KeyError, TypeError, ValueError) as exc:
@@ -1068,6 +1266,54 @@ def canonicalize_workspace(rows, replay_runtime):
                                             observed=observed[key]))
                     target[key] = observed[key]
     return corrections
+
+
+def workspace_verification(rows, replay_runtime):
+    """Expose isolated replay facts so reviewers do not miscount materials.
+
+    Reviewers repeatedly reported missing lines or wrong newlines while the
+    workspace had already been replayed and canonicalized.  Passing the
+    measured line breakdown and observed terminal/report output gives them a
+    deterministic reference instead of asking them to simulate ``print`` and
+    implicit newlines mentally.
+    """
+    checks = []
+    for row in rows:
+        workspace = row.get("workspace")
+        if not isinstance(workspace, dict):
+            continue
+        targets = [("base", workspace)]
+        variants = workspace.get("variants", [])
+        if isinstance(variants, list):
+            targets.extend((str(item.get("id") or f"variant-{index}"), item)
+                           for index, item in enumerate(variants) if isinstance(item, dict))
+        for variant_id, target in targets:
+            run_target = target
+            main_input = row["workspace"].get("input")
+            if variant_id != "base" and isinstance(main_input, str) and main_input:
+                run_target = {**target, "input": main_input}
+            snapshot = project_snapshot([row], run_target)
+            try:
+                observed, errors = replay_runtime.observe(snapshot)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if errors:
+                continue
+            text = str(target.get("text") or "")
+            lines = text.split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
+            checks.append(dict(
+                id=row.get("id"), variant=variant_id, input=target.get("input"),
+                run_input=run_target.get("input"),
+                line_count=len(lines),
+                lines=[f"{number}: {line.replace(chr(9), '<TAB>') or '(空行)'}"
+                       for number, line in enumerate(lines, 1)],
+                observed_stdout=observed.get("stdout"), observed_report=observed.get("report"),
+                matches_declared=(target.get("stdout") == observed.get("stdout")
+                                  and target.get("report") == observed.get("report")),
+            ))
+    return checks
 
 
 def material_errors(subject, row, previous=(), first=None):
@@ -1148,7 +1394,10 @@ def material_errors(subject, row, previous=(), first=None):
                 if canonical == "列表" and alias == "列表":
                     # UI prose such as “文件列表” or “目录列表” is not the
                     # Python list concept and must not block the first lesson.
-                    return bool(re.search(r"(?<!文件)(?<!目录)(?<!项目)(?<!网页)列表", instruction))
+                    return bool(re.search(
+                        r"(?<!文件)(?<!目录)(?<!项目)(?<!网页)(?<!返回)(?<!结果)(?<!参数)(?<!选项)列表",
+                        instruction,
+                    ))
                 return bool(re.search(
                     r"(?<![a-zA-Z0-9_])" + re.escape(alias) + r"(?![a-zA-Z0-9_])"
                     if alias.isascii() else re.escape(alias),
@@ -1177,7 +1426,7 @@ def material_errors(subject, row, previous=(), first=None):
             claimed_first = " ".join(
                 str(row.get(field, "")) for field in ("objective", "result", "evidence")
             )
-            if re.search(r"变量|赋值", claimed_first):
+            if re.search(r"变量|赋值", _instructional_text(claimed_first)):
                 problems.append(
                     f"{row.get('id')} 第1课示范只有 print，objective、result、evidence 不得声称学习“变量/赋值”"
                 )
@@ -1205,13 +1454,21 @@ def material_errors(subject, row, previous=(), first=None):
         # make beginners believe the operation also removes tabs in the
         # middle of a line, and reviewers have correctly treated that as a
         # blocking teaching defect.
-        if lesson >= 6 and re.search(r"(?:制表符|Tab|\\t)", body, re.I):
+        prose_body = re.sub(r"```.*?```", "", body, flags=re.S)
+        teaches_strip = bool(re.search(
+            r"strip\s*\(\s*\)[^。；！？\n]{0,40}(?:去掉|删除|移除|去除|清除|只去|会去|能去)",
+            prose_body, re.I,
+        ))
+        if (lesson >= 6
+                and re.search(r"(?:制表符|Tab|\\t)", prose_body, re.I)
+                and re.search(r"\bstrip\s*\(", prose_body, re.I)
+                and teaches_strip):
             # A clause such as “strip()：它只去掉字符串开头和结尾的空白”
             # is accurate even though “它只去掉” appears right after
             # strip().  Only an unqualified claim that strip() removes
             # tab characters is inaccurate.
             inaccurate_strip = None
-            for clause in re.split(r"[。；！？\n]", body):
+            for clause in re.split(r"[。；！？\n]", prose_body):
                 if not re.search(r"strip\s*\(\s*\)", clause, re.I):
                     continue
                 if re.search(r"去掉|删除|移除|去除", clause) and re.search(r"制表符|Tab|\\t", clause, re.I):
@@ -1219,10 +1476,26 @@ def material_errors(subject, row, previous=(), first=None):
                         inaccurate_strip = clause
                         break
             precise_strip = (
-                re.search(r"(?:开头和结尾|首尾)[^。；，！？\n]{0,36}(?:空白|制表符|Tab)", body, re.I)
+                re.search(
+                    r"(?:开头和结尾|开头或结尾|开头与结尾|开头和末尾|开头或末尾|首尾|两端|左右两端"
+                    r"|起始和结束|结尾和开头)[^。；，！？\n]{0,36}(?:空白|空格|制表符|Tab|\\t)",
+                    prose_body, re.I,
+                )
                 and (
-                    re.search(r"(?:不会|不能|不會|不)[^。\n]{0,24}(?:去掉|删除|移除)[^。\n]{0,24}(?:行中间|中间)", body, re.I)
-                    or re.search(r"(?:行中间|中间)[^。\n]{0,24}(?:制表符|Tab)[^。\n]{0,24}(?:不会|不能|不會|不)", body, re.I)
+                    re.search(
+                        r"(?:不会|不能|不會|无法|不|只)[^。\n]{0,24}(?:去掉|删除|移除|去除|处理|动)"
+                        r"[^。\n]{0,24}(?:行中间|中间|行内|内部|行中|夹在|文本中间|字符串中间)",
+                        prose_body, re.I,
+                    )
+                    or re.search(
+                        r"(?:行中间|中间|行内|内部|行中|文本中间|字符串中间)[^。\n]{0,24}(?:制表符|Tab|\\t)"
+                        r"[^。\n]{0,24}(?:不会|不能|不會|无法|不受影响|不影响|不变|保留|不动|不)",
+                        prose_body, re.I,
+                    )
+                    or re.search(
+                        r"(?:但|而|只是)[^。\n]{0,12}(?:行中间|中间|行内|内部)[^。\n]{0,24}(?:保留|不动|不受影响|不影响)",
+                        prose_body, re.I,
+                    )
                 )
             )
             if inaccurate_strip or not precise_strip:
@@ -1278,7 +1551,10 @@ def material_errors(subject, row, previous=(), first=None):
         if re.search(r"\bSet-Content\b|\bWriteAllText\b", instruction, re.I):
             problems.append("不要在课件正文自定义生成特殊空白文件的 PowerShell 命令，引用系统提供的工作区准备命令")
         if lesson == 1 and re.search(r"\b(?:cd|hello\.py)\b|myfirst", instruction, re.I):
-            problems.append("首课必须沿用 webtool/main.py 和资源管理器地址栏打开 PowerShell 的路径，不得引入未教授的目录或文件命令")
+            problems.append(
+                "首课必须沿用 webtool/main.py 和资源管理器地址栏打开 PowerShell 的路径，不得引入未教授的目录或文件命令；"
+                "即使作为“路径不正确”时的备用办法，也不要写 cd 或其他切换目录命令，只说明重新从资源管理器地址栏输入 powershell 打开窗口"
+            )
     if subject == "english":
         def sentences(value):
             clean = re.sub(r"[*`_]", "", str(value))
@@ -1413,7 +1689,7 @@ def checked_review(fetch, folder, name, prompt, provider, limit):
             prompt += "\n上次评审格式不完整。请完整复核原稿，每条问题必须有 id、severity、evidence、fix。"
 
 
-def review_batch(folder, name, goal, nodes, previous, content, provider, paired=False):
+def review_batch(folder, name, goal, nodes, previous, content, provider, paired=False, verified=None):
     prompt = (
         "你是独立教学质量评审员。按声明的初学者画像，逐步模拟每课首次实际操作。"
         "如有未教授术语、无来源材料、跳步、事实错误、不能完成的练习、重复、目标未覆盖，"
@@ -1427,10 +1703,10 @@ def review_batch(folder, name, goal, nodes, previous, content, provider, paired=
         "planned 是课程顺序的权威来源。不要把模型自行改写的练习、文件名或命令当成新的要求，"
         "应指出它与 planned 不一致并要求恢复。workspace 只描述完整示范的可执行材料，不要求它与 practice 的输入完全相同，"
         "也不要因为 demo 和 practice 有意使用不同数据而报问题。"
-        "对Python首课检查文件夹、终端、扩展名、保存代码、准确命令和输出；数学检查每个计算；英语逐句核对翻译。"
-        "严重度判定：blocking 仅用于事实、代码、命令或输出错误，材料缺失或不可用，练习无法完成，答案错误，"
-        "跳步使用尚未教授的概念或命令，与 planned 指定的文件、命令、数据、输出不一致，"
-        "或 objective 声称学到的内容在示范和练习中通篇没有出现。"
+            "对Python首课检查文件夹、终端、扩展名、保存代码、准确命令和输出；数学检查每个计算；英语逐句核对翻译。"
+            "严重度判定：blocking 仅用于事实、代码、命令或输出错误，材料缺失或不可用，练习无法完成，答案错误，"
+            "跳步使用尚未教授的概念或命令，与 planned 指定的文件、命令、数据、输出不一致，"
+            "或 objective 声称学到的内容在示范和练习中通篇没有出现。"
         "表达偏好、可选的补充说明、行文取舍和更好的讲法一律判 minor。"
         "若问题来自 planned 本身的措辞歧义，或修改建议会引入 planned 之外的新概念、新命令、新函数"
         "（例如额外加变量赋值、python -c 或 repr 检查），不要判 blocking，也不要要求作者添加这些内容；"
@@ -1439,19 +1715,45 @@ def review_batch(folder, name, goal, nodes, previous, content, provider, paired=
         "（如“if not line.strip(): print(...)”“for line in f: print(line)”），不要求摘要本身可直接运行或逐字展开缩进。"
         "只要课件 content 的 explanation/demo/practice/answer 给出与 planned 目标、代码行为、文件、命令与输出一致的"
         "完整可运行代码且缩进正确，就不得以 planned 摘要为单行、未展开缩进或未给出完整文件为由判 blocking，"
-        "也不得要求作者修改 planned 或重复贴出完整文件；只有课件实际代码非法、行为或输出与 planned 承诺不一致、"
-        "缺少完整示范/练习/答案，或课件照抄 planned 的单行写法导致无法运行时才判 blocking。"
-        "输出JSON：findings数组，每项含id、evidence、fix、severity(blocking或minor)，"
+            "也不得要求作者修改 planned 或重复贴出完整文件；只有课件实际代码非法、行为或输出与 planned 承诺不一致、"
+            "缺少完整示范/练习/答案，或课件照抄 planned 的单行写法导致无法运行时才判 blocking。"
+            "fix 建议必须保持 planned 明确写出的数据、条件与预期结果；若发现课件练习输入数据与 planned 明确预期不符，"
+            "应建议修改输入数据以命中 planned 预期，不得建议改写 planned 已明确的预期输出。"
+            "输出JSON：findings数组，每项含id、evidence、fix、severity(blocking或minor)，"
         "score为0到100的教学质量整数。不要因为结构完整就给高分。\n"
         + json.dumps(dict(goal=goal, previous=previous, planned=[n.model_dump() for n in nodes],
-                          content=content), ensure_ascii=False)
+                          content=content, verified_workspace=verified or []), ensure_ascii=False)
     )
     if any("workspace" in row for row in content.get("lessons", []) if isinstance(row, dict)):
         prompt += ("\nworkspace是实际随课提供的示范材料，渲染时会在示范前给出文件切换指引、"
                    "可见换行和Tab图示、PowerShell精确写入命令。核对完整代码、输入、输出和练习，不要假设编辑器行为。"
+                   "这些准备数据块由引擎在示范前自动插入，题目会写明“系统会在示范前准备好 data.txt/输入材料”"
+                   "并由渲染器执行精确写入命令；这是合法的教材表述，不得以 explanation 没有重复手动创建、改名或"
+                   "替换文件的步骤为由判 blocking。只有 planned.demo 明确要求学员亲手建文件（如首课、第2课的手动建文件），"
+                   "或 practice/evidence 要求学员自行修改、改名、恢复文件而正文和答案均未写出可执行步骤时，才检查手动步骤。"
                    "若planned.demo没有逐字写出输入文件内容而本课workspace.text已经给出，视为材料已提供并已随渲染指引在前，"
                    "不得以“未指定data.txt内容/未说明先改成某内容”为blocking；只有workspace、stdout、demo代码与planned目标"
-                   "互相矛盾或据此确实无法完成练习时才是blocking。")
+                   "互相矛盾或据此确实无法完成练习时才是blocking。"
+                   "workspace.text 与 workspace.variants[].text 是带末尾换行的 JSON 字符串；必须按字面逐行完整列出后再判断："
+                   "末尾的 \\n 只是最后一行的结束符，不代表少一行；中间连续两个 \\n 才产生一个空行。"
+                   "例如 '\\na\\tb\\n\\n' 是 3 行（空行、a<Tab>b、空行），"
+                   "'红\\n\\na\\tb\\n绿\\n\\t开头\\n蓝\\nx\\ty\\n黄\\n' 是 8 行且包含“蓝”。"
+                   "只有在你能指出 text 中确实不存在、且按 text 实算的 stdout/report 与现有 stdout/report 不一致时，"
+                   "才可判 workspace 缺行；不得仅凭行数估数或漏看最后一行就判 blocking。"
+                   "verified_workspace 是隔离运行环境对 workspace 的实际回放结果：lines 给出了 text 的真实逐行编号"
+                   "（<TAB> 表示制表符，(空行) 表示空行），observed_stdout/observed_report 是程序真实输出，"
+                   "matches_declared 表示现有 workspace 是否与实测完全一致。判断行数、缺行、stdout、report 前"
+                   "必须先对照 verified_workspace；已 matches_declared=true 的材料不得再报告输出、换行、空行或"
+                   "缺行类 blocking。variants 的 input 是替换前的源文件名，系统会把该文件改名为 data.txt 后再运行"
+                   " python main.py，stdout/report 是替换后的实测结果；不要因 input 不是 data.txt 就误判为缺少"
+                   " data.txt 或程序无法读取。若你认为回放结果本身有误，必须给出可直接复现的反例。")
+    prompt += ("\n复习、演练或边界测试课（planned.introduces 为空且 planned 不改程序）必须保持上一课最终 main.py 逐字不变。"
+               "历史程序若在坏行列表为空时终端打印“坏行行号：”（冒号后为空串）、仅 report.txt 写“坏行行号：无”，"
+               "则课件照此写终端输出是正确且一致的；不得要求作者为了终端显示“无”而改写已有 print 条件，"
+               "也不得把这种与历史代码一致的空串判为 blocking。反过来，若课件擅自改了历史代码或把终端输出写成“无”"
+               "以迎合 report，则应按“与历史/planned 不一致”处理。"
+               "planned.practice/evidence 明确要求的流程动作（例如临时把陌生文件改名为 data.txt 运行并恢复原名）"
+               "若在 practice 和 demo 中都未写出可执行步骤，属于练习无法完成，判 blocking；只给新数据不算完成。")
     if paired:
         prompt += ("\n逐课核对。只报有原文证据的问题，每项证据与建议各限80字，id严格用课号cap.N。"
                    "阻断指事实性错误、实质跳步、材料缺失、答案不成立或任务无法完成。"
@@ -1663,6 +1965,7 @@ def generate_course(folder, subject, plan, provider, batch_size, guided=False, r
         ] + previous[-2:]
         if cross and subject != "english":
             context = [dict(课号=i, 已学=r["objective"], 成果=r["result"],
+                            原练习=nodes[r["id"]].practice,
                             术语=[t["name"] for t in r["terms"]])
                        for i, r in enumerate(previous, 1)]
             if context:
@@ -1678,6 +1981,9 @@ def generate_course(folder, subject, plan, provider, batch_size, guided=False, r
             "术语首次出现即白话解释，切勿假设已有文件、教程或工具。此前课程只简短回忆，"
             "不要引入未经教授的高阶内容。Python只使用本地数据，不执行网络操作。"
             "严格保留 planned 中的文件名、操作对象、练习条件和成果，不得另造文件夹、改用其他脚本名、另教未安排的命令或把后续课内容提前。"
+            "若 planned.practice 只写“用第N课练习的……”而未重述输入数据，必须先在 previous 或已生成课时中"
+            "找到那课练习的具体材料并原样使用；不得自行换成不同行数、不同内容的数据。"
+            "练习的输入数据、逐行推算结果与 solution 输出必须与 planned.practice 明确写出的预期一致。"
             "每课用约800至1400个中文字（数学公式及代码另计）。"
             "Python代码块必须使用ASCII半角引号和可执行语法，禁止中文弯引号、伪代码或把终端输出当作代码。"
             "首课在资源管理器中进入webtool后，另存为对话框的文件名必须是main.py；"
@@ -1704,6 +2010,8 @@ def generate_course(folder, subject, plan, provider, batch_size, guided=False, r
                 "\n每课必须有 workspace 对象，input 为读取文件的英文文件名（第1课为 null），"
                 "text 为示范输入文件精确全文（第1课空串），stdout 为运行示范的精确终端输出，"
                 "report 为生成的 report.txt 精确全文（未生成用 null）。换行、制表符用 JSON 转义，保留末尾换行。"
+                "首课只使用资源管理器地址栏打开 PowerShell；不要写 cd、dir、ls 等目录命令，即使作为“如果路径不对”的备用办法也不要出现。"
+                "终端输出围栏首行可以写 python main.py，但 workspace.stdout 只写程序自身输出，不含命令行。"
                 "如果一课演示多个输入边界（例如无坏行和全是坏行），必须用variants为每种边界提供完整文本、输出和报告，"
                 "不能只在demo里声称“系统准备了”却不给材料。每个demo中的总行数、有效行数和坏行号必须按workspace实际逐行计算后填写，"
                 "不得凭记忆编写示例输出。"
@@ -1714,6 +2022,15 @@ def generate_course(folder, subject, plan, provider, batch_size, guided=False, r
                 "每课 demo 最后一个 python 围栏必须是完整正确的 main.py，哪怕程序不变也给出，"
                 "open 必须直接写出文件名和模式；保留已有功能与变量名。只有有新需求时才引入新结构。"
                 "每课 demo 必须实际写出 ```python 围栏中的完整 main.py，不能只用文字描述操作；运行输出另用 ```text 围栏。"
+                "即使 planned.demo 写“main.py 保持上一课完整代码不变”“不改核心逻辑”或“程序不变”，"
+                "本课 demo 仍必须完整粘贴当前版本的 main.py 代码围栏，不能只写“保持不变”或省略代码；"
+                "缺少完整 main.py 的课件会被判为材料不可用。"
+                "整合、演练、边界测试类复习课（introduces 为 [] 且 planned 不改程序）必须逐字沿用上一课最终的 "
+                "main.py，不得为了迎合输出描述改写任何历史语句；如果上一课程序在坏行列表为空时终端打印“坏行行号：”"
+                "（冒号后为空串），本课 workspace.stdout 就如实写“坏行行号：”加换行，只有 report.txt 写“坏行行号：无”；"
+                "同理，demo 与 workspace.stdout 必须按该既有程序真实输出描述，不能擅自给终端补“无”。"
+                "planned.practice/evidence 要求的每一个动作（例如“临时把陌生文件改名为 data.txt 运行并恢复原文件名”）"
+                "都必须在 practice 中写出具体可执行的步骤与核对点，不能只给出一份新数据而省略流程动作。"
                 "objective 只写本课真正完成的动作与可观察结果（例如新建并保存 main.py、运行 python main.py 看到输出），"
                 "不写宽泛素养目标，不写入本课示范没有实际使用的概念；首课示范只有 print 时，"
                 "objective 和 terms 都不得出现“变量”“赋值”，等到 planned 中真正出现赋值语句的课再引入。"
@@ -1766,8 +2083,10 @@ def generate_course(folder, subject, plan, provider, batch_size, guided=False, r
                 for replay_row in content.get("lessons", []):
                     replay_errors = replay_runtime.check(project_snapshot([replay_row]))
                     defects.extend(f"{replay_row['id']} 回放失败：{error}" for error in replay_errors)
+            verified = (workspace_verification(content.get("lessons", []), replay_runtime)
+                        if replay_runtime is not None else None)
             review = review_batch(folder, f"{name}-review-{attempt}", plan.request.goal, batch, context,
-                                  content, reviewer or provider, bool(reviewer))
+                                  content, reviewer or provider, bool(reviewer), verified=verified)
             blockers = [f for f in review["findings"] if not isinstance(f, dict) or f.get("severity") != "minor"]
             audits.append(dict(batch=name, round=attempt, defects=defects,
                                workspace_corrections=workspace_corrections, review=review))
@@ -1785,12 +2104,26 @@ def generate_course(folder, subject, plan, provider, batch_size, guided=False, r
                     "若某条为“正文首次使用术语X但当前课及前课没有名词定义”，必须在当课 terms 新增一条 "
                     "name 为 X 的完整术语条目（含 meaning、purpose、example、aliases、misconception），"
                     "或者把 X 从本课所有字段（含标题、小标题、示范和练习）中彻底删除；只改解释或只改标题不算修复。"
-                    "其他结构、目录、文件名、代码、输入输出类缺陷按缺陷原文逐条改正。保留其余已通过内容。"
+                "其他结构、目录、文件名、代码、输入输出类缺陷按缺陷原文逐条改正。保留其余已通过内容。"
+            )
+            if any("完整的 main.py" in str(item) or "完整的main.py" in str(item) for item in defects):
+                repair_prompt += (
+                    "\n本次存在“示范必须给出完整的 main.py”类缺失：必须在对应课的 demo 末尾补上"
+                    "围栏为 ```python 的完整 main.py 代码（保留上一课全部功能与变量名），"
+                    "即使 planned 写“不改”或“保持不变”也不能省略；只补代码不要改动已正确的练习数据与输出。"
                 )
             repair_prompt += (
                 "\n修订必须守住 planned 基线：如果某条审查意见要求新增 planned 未安排的概念、代码、命令或函数"
                 "（例如在首课加 name = 'webtool' 变量或加 python -c、repr 等检查），不要采纳；"
                 "应保留或恢复 planned.demo、planned.practice 的原定动作与数据，只修正事实、代码、格式、材料类真实错误。"
+                "若审查指出练习的输入数据与预期输出矛盾，且 planned.practice 已明确写出预期输出或坏行号，"
+                "必须修改练习输入数据（例如改某行内容、空行或含 Tab）使逐行推算命中 planned 的预期，"
+                "绝不允许修改 planned 明确写出的预期数字或输出来迁就错误数据。"
+                "复习、演练或边界测试课（planned.introduces 为空且不改程序）必须保持上一课最终 main.py 逐字不变："
+                "若审查意见要求改动终端 print 等历史代码，而本课只换输入/做演练，则拒绝该改码建议，"
+                "改为保留历史代码并让 demo、workspace.stdout 与它的真实输出一致（空坏行时终端“坏行行号：”为空、"
+                "report.txt 为“坏行行号：无”）。同时补齐 planned.practice/evidence 中每个动作，"
+                "例如临时把陌生文件改名为 data.txt 运行、核对后再恢复原文件名，不能只换数据。"
                 "objective 必须与本课实际示范一致，不得声称教授了示范里没有用到的概念。"
                 "\n必须逐条处理本轮审查中的全部 blocking 意见（一条都不能跳过），并同步处理 minor 中属于事实或材料"
                 "不一致的问题。修改完成后，必须用你给出的输入数据逐行推演示范与练习程序的真实输出："

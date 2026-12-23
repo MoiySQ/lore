@@ -733,17 +733,3 @@ export interface MemoryEntry {
 }
 
 export const MEMORY_SECTIONS = ["我是谁", "教学偏好", "学习习惯", "跨科目观察"] as const;
-
-export interface GenerateCoursePayload {
-  name: string;
-  purpose: string;
-  level: string;
-  background: string;
-  project?: string;
-  carrier?: string;
-}
-
-export interface GenerateCourseResponse {
-  summary: SubjectSummary;
-  curriculum: { nodes: GraphNode[]; edges: GraphEdge[] };
-}

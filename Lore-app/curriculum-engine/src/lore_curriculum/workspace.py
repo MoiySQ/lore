@@ -176,11 +176,36 @@ def _declared_output_blocks(text):
         r"结果(?:如下|为|是)?)"
     )
     pattern = re.compile(
-        marker + r"[\s\S]{0,360}?```(?:text|txt|console|output)?[ \t]*\r?\n"
+        # The opening fence must carry an output language tag.  A bare
+        # ```python ... ``` block followed by prose contains a closing fence
+        # that would otherwise be mistaken for the opening fence of the
+        # terminal output, swallowing the prose and the next fence.
+        marker + r"[\s\S]{0,360}?^[ \t]*```(?:text|txt|console|output|plaintext)[ \t]*\r?\n"
         r"(.*?)^```[ \t]*\r?$",
         re.IGNORECASE | re.MULTILINE | re.DOTALL,
     )
     return [block.replace("\r\n", "\n").replace("\r", "\n") for block in pattern.findall(text)]
+
+
+_COMMAND_LINE = re.compile(
+    r"^\s*(?:(?:PS\s+[^>\r\n]*>|[\w.-]+@[\w.-]+:[^$#]*[$#]|[A-Za-z]:\\[^>\r\n]*>)\s*)?"
+    r"(?:python3?(?:\.exe)?|py(?:\.exe)?)\s+(?:-u\s+)?[^\r\n]+$",
+    re.IGNORECASE,
+)
+
+
+def _strip_leading_command_line(declared):
+    """Drop a shell invocation echoed before the program's own stdout.
+
+    Lessons commonly show ``python main.py`` followed by the terminal output in
+    the same fence.  Workspace stdout is the program output only, so the
+    invocation line is presentation, not a contradiction.  Only a single
+    leading command line is removed; all remaining output must match exactly.
+    """
+    lines = declared.splitlines(keepends=True)
+    if lines and _COMMAND_LINE.match(lines[0].rstrip("\r\n")):
+        return "".join(lines[1:])
+    return declared
 
 
 def _honest_segments(text):
@@ -215,6 +240,11 @@ def workspace_output_errors(row):
     if not isinstance(workspace, dict):
         return []
     variants = workspace_variants(row)
+    expected_stdouts = {
+        item["stdout"].replace("\r\n", "\n").replace("\r", "\n")
+        for item in variants
+        if isinstance(item.get("stdout"), str)
+    }
     errors = []
     demo = _honest_segments(str(row.get("demo", "")))
     for snapshot, section in _claim_sections(demo, variants):
@@ -225,12 +255,32 @@ def workspace_output_errors(row):
             continue
         declared = blocks[-1]
         expected = snapshot["stdout"].replace("\r\n", "\n").replace("\r", "\n")
-        if declared != expected:
-            errors.append(
-                f"{row.get('id')} demo终端输出与workspace {snapshot['id']} 不一致："
-                f"声明 {declared!r}，实际 {expected!r}"
-            )
+        if declared == expected:
+            continue
+        shown = [_strip_leading_command_line(block) for block in blocks]
+        if shown[-1] == expected:
+            continue
+        # A lesson can walk through several declared inputs (for example
+        # "change to one line, then change back") without naming every variant
+        # in prose.  If every shown fence is a truthful output of some declared
+        # workspace material, the final fence need not belong to the primary
+        # snapshot specifically.
+        if len(variants) > 1 and all(block in expected_stdouts for block in shown):
+            continue
+        errors.append(
+            f"{row.get('id')} demo终端输出与workspace {snapshot['id']} 不一致："
+            f"声明 {declared!r}，实际 {expected!r}"
+        )
     return errors
+
+
+def _claim_subject_file(section, position):
+    """Return the file named most recently in the same sentence clause."""
+    window = section[max(0, position - 180):position]
+    boundary = max(window.rfind(separator) for separator in "。；！？\n")
+    clause = window[boundary + 1:] if boundary >= 0 else window
+    names = re.findall(r"[A-Za-z][A-Za-z0-9_-]*\.txt", clause)
+    return names[-1] if names else None
 
 
 def workspace_material_errors(row):
@@ -286,7 +336,17 @@ def workspace_material_errors(row):
                     continue
                 total_match = candidate
                 break
-        if total_match and int(total_match.group(1)) != facts["total"]:
+        primary_input = str(snapshot.get("input") or "")
+        subject_file = _claim_subject_file(section, total_match.start()) if total_match else None
+        # A full-delivery rehearsal describes the primary input for one run
+        # and a second temporary file (for example other.txt, "共4行") for the
+        # very next run.  The second file's line count must not be compared
+        # against the primary workspace snapshot.
+        about_other_file = bool(
+            subject_file and primary_input
+            and subject_file.casefold() != primary_input.casefold()
+        )
+        if total_match and not about_other_file and int(total_match.group(1)) != facts["total"]:
             errors.append(
                 f"{row.get('id')} workspace {snapshot['id']} 的总行数与 demo 不一致："
                 f"声明 {total_match.group(1)}，实际 {facts['total']}"

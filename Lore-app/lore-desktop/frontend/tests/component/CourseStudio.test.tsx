@@ -5,17 +5,13 @@ import { CourseStudio, useStudio } from "@/components/CourseStudio";
 import type { CourseJob, CourseTurn, LearningContract } from "@/lib/learning";
 import type { ActiveProvider } from "@/lib/types";
 
-const { api, runtime, workspace, prepareLesson, polling } = vi.hoisted(() => ({
+const { api, polling } = vi.hoisted(() => ({
   api: {
     interviewCourse: vi.fn(),
-    learn: vi.fn(),
     createCourseJob: vi.fn(),
     getCourseJob: vi.fn(),
     createLessonJob: vi.fn(),
   },
-  runtime: { current: { shared: true, capabilities: {courseJobs: true} } },
-  workspace: { current: "/tmp/lore-fixture" },
-  prepareLesson: vi.fn(),
   polling: { receive: undefined as ((result: CourseJob | null) => void) | undefined },
 }));
 
@@ -29,17 +25,8 @@ vi.mock("@/lib/useCourseJobPolling", () => ({
 }));
 vi.mock("@/lib/workspace", () => ({
   useWorkspace: () => ({
-    activeWorkspace: workspace.current,
     refreshSubjects: vi.fn(),
-    refreshSessions: vi.fn(),
   }),
-}));
-vi.mock("@/components/Runtime", () => ({
-  useRuntime: () => runtime.current,
-}));
-vi.mock("@/lib/learning", async importOriginal => ({
-  ...(await importOriginal<typeof import("@/lib/learning")>()),
-  prepareLesson,
 }));
 
 const model: ActiveProvider = {provider_id: "fixture", model: "fixture-model"};
@@ -97,7 +84,6 @@ function Harness() {
 beforeEach(() => {
   vi.clearAllMocks();
   polling.receive = undefined;
-  runtime.current = {shared: true, capabilities: {courseJobs: true}};
   api.interviewCourse.mockResolvedValue({
     summary: "滚动摘要保留早期限制",
     level: "自动判断",
@@ -114,11 +100,6 @@ beforeEach(() => {
     started: false,
     course: null,
   });
-  api.learn.mockResolvedValue({
-    summary: {name: "Python 文件整理", slug: "python-files"},
-    curriculum: {nodes: [{id: "lesson-1", title: "第一课"}]},
-  });
-  prepareLesson.mockResolvedValue(undefined);
 });
 
 describe("CourseStudio 课程生成链路", () => {
@@ -145,32 +126,7 @@ describe("CourseStudio 课程生成链路", () => {
     expect(screen.getByTestId("job")).toHaveTextContent("null");
   });
 
-  it("非持久模式把访谈摘要和学习契约传给实际课程规划", async () => {
-    runtime.current = {shared: false, capabilities: {courseJobs: false}};
-    render(<CourseStudio><Harness /></CourseStudio>);
-
-    await userEvent.click(screen.getByRole("button", {name: "seed"}));
-    await userEvent.click(screen.getByRole("button", {name: "start"}));
-
-    await waitFor(() => expect(api.learn).toHaveBeenCalledTimes(1));
-    expect(api.learn).toHaveBeenCalledWith(
-      "原始目标包含硬性限制",
-      "自动判断",
-      workspace.current,
-      true,
-      "自动",
-      undefined,
-    );
-
-    await userEvent.click(screen.getByRole("button", {name: "seed-long"}));
-    await userEvent.click(screen.getByRole("button", {name: "start"}));
-    await waitFor(() => expect(api.learn).toHaveBeenCalledTimes(2));
-    expect(api.learn.mock.calls[1][4]).toBe("自动");
-    expect(api.learn.mock.calls[1][5]).toEqual(contract);
-    expect(api.learn.mock.calls[1][0]).toBe("滚动摘要保留早期限制");
-  });
-
-  it("持久模式创建任务时固定自动规划并保留契约", async () => {
+  it("创建任务时使用滚动摘要、固定自动规划并保留契约", async () => {
     render(<CourseStudio><Harness /></CourseStudio>);
     await userEvent.click(screen.getByRole("button", {name: "seed-long"}));
     await userEvent.click(screen.getByRole("button", {name: "start"}));

@@ -71,7 +71,7 @@ export type CourseJob = {
   metrics?: {requests: number; prompt_tokens: number; completion_tokens: number; hits: number; shared: number; revisions: number;
     approved: number; schema_failures: number; fact_failures: number; seconds?: number; used?: Record<string, number>;
     missing?: string; contract?: LearningContract; domain?: DomainProfile; proposals?: number; milestones?: number;
-    planning_strategy?: "direct" | "parallel" | "staged" | "reverse";
+    planning_strategy?: "reverse";
     /** 独立课程反推引擎的校验评分（0–1）与未通过项数量。 */
     engine_score?: number | null;
     engine_findings?: number;
@@ -119,7 +119,7 @@ export async function prepareLesson(target: LessonTarget, update: (text: string)
     job = await api.getCourseJobById(jobId, controller.signal);
   }
   if (job.status !== "ready" || !job.ready) {
-    throw new Error(normalizeError(job.error)?.summary || job.error || "课件生成失败，请重试。");
+    throw new Error(publicJobError(job.error) || normalizeError(job.error)?.summary || "课件生成失败，请重试。");
   }
   update(job.stage || "课时已准备好");
 }
@@ -129,6 +129,32 @@ export function friendlyError(error: unknown) {
   if (/API Key|尚未配置|未配置模型/i.test(text)) return "请先在设置中连接一个 AI 模型。";
   if (/fetch|network|gateway/i.test(text)) return "连接暂时中断，请检查学习服务与模型连接。";
   return text;
+}
+
+// 课程生成是长流程。运行期诊断（审校/校验/协议细节）只进运行日志文件，
+// 界面永远只展示可行动的用户结论；旧后端返回的技术性文案在此兜底收敛。
+const TECHNICAL_JOB_ERROR = /反推引擎|outline_review|阻断|审校|未通过|校验|引擎|Traceback|\[internal\]|\[upstream|provider_protocol|schema|JSON|编译失败|编译器|发布清单|复核|保留其他结果|输出达到上限|空回复|reverse_|lesson_quality|plan_quality|role/i;
+const TECHNICAL_FRIENDLY = "这次生成没有成功，可以重试，或下载运行日志发给开发者协助排查。";
+
+export function publicJobError(text?: string | null): string {
+  const value = (text || "").trim();
+  if (!value) return "";
+  if (value.length > 180 || TECHNICAL_JOB_ERROR.test(value)) return TECHNICAL_FRIENDLY;
+  return value;
+}
+
+export async function downloadRuntimeLog(jobId: string): Promise<void> {
+  const response = await fetch(`/api/course-jobs/${encodeURIComponent(jobId)}/runtime-log`, {cache: "no-store"});
+  if (!response.ok) throw new Error("运行日志暂时无法下载，请稍后重试。");
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `lore-course-job-${jobId}.log`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export type PracticeDraft = {value: string; revision: number};

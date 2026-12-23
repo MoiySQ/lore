@@ -4,9 +4,8 @@ import { createContext, useContext, useRef, useState, type Dispatch, type ReactN
 import { api } from "@/lib/api";
 import { activeCourseJob as active, useCourseJobPolling } from "@/lib/useCourseJobPolling";
 import { useWorkspace } from "@/lib/workspace";
-import { friendlyError, prepareLesson, type CourseBrief, type CourseTurn, type CourseJob, type CourseJobCourse } from "@/lib/learning";
+import { friendlyError, type CourseBrief, type CourseTurn, type CourseJob } from "@/lib/learning";
 import type { ActiveProvider } from "@/lib/types";
-import { useRuntime } from "./Runtime";
 
 type Job = Pick<CourseJob, "stage" | "error"> & Partial<Omit<CourseJob, "stage" | "error">>;
 type CourseDraft = {goal: string; webSearch: boolean; allLessons: boolean; budgetUsd?: number; model?: ActiveProvider;
@@ -14,9 +13,8 @@ type CourseDraft = {goal: string; webSearch: boolean; allLessons: boolean; budge
 type Studio = {
   draft: CourseDraft; setDraft: Dispatch<SetStateAction<CourseDraft>>;
   job: Job | null; busy: boolean; reset: () => void;
-  persistentJobs: boolean;
   asking: boolean; ask: (model: ActiveProvider, answer?: string, initialGoal?: string) => Promise<void>;
-  start: (model: ActiveProvider, resume?: CourseJobCourse) => Promise<void>;
+  start: (model: ActiveProvider) => Promise<void>;
   retry: (id?: string, model?: ActiveProvider, budgetUsd?: number) => Promise<void>;
   cancel: () => Promise<void>;
   prepare: (target: import("@/lib/learning").LessonTarget) => Promise<void>;
@@ -25,9 +23,7 @@ const Context = createContext<Studio | null>(null);
 export const useStudio = () => useContext(Context)!;
 
 export function CourseStudio({children}: {children: ReactNode}) {
-  const {activeWorkspace, refreshSubjects, refreshSessions} = useWorkspace();
-  const {shared, capabilities} = useRuntime();
-  const persistentJobs = capabilities?.courseJobs ?? shared;
+  const {refreshSubjects} = useWorkspace();
   const [draft, setDraft] = useState<CourseDraft>({goal: "", webSearch: true, allLessons: false, turns: [], answer: ""});
   const [asking, setAsking] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
@@ -75,7 +71,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
           (result.completed_lessons && result.completed_lessons !== previous?.completed_lessons)) void refreshSubjects();
     }
   }
-  const pollUnavailable = useCourseJobPolling(persistentJobs, revision, lock, latest, receive);
+  const pollUnavailable = useCourseJobPolling(true, revision, lock, latest, receive);
 
   async function submitRemote(send: () => Promise<CourseJob>, showError = true) {
     if (lock.current) return;
@@ -101,8 +97,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
 
   async function retry(requestedJob?: string, model?: ActiveProvider, budgetUsd?: number) {
     const id = requestedJob ?? job?.id;
-    if (persistentJobs && id) await submitRemote(() => api.retryCourseJob(id, model, budgetUsd), !requestedJob);
-    else if (job?.course) await start(undefined, job.course);
+    if (id) await submitRemote(() => api.retryCourseJob(id, model, budgetUsd), !requestedJob);
   }
 
   async function ask(model: ActiveProvider, answer = draft.answer, initialGoal?: string) {
@@ -131,46 +126,22 @@ export function CourseStudio({children}: {children: ReactNode}) {
     }
   }
 
-  async function start(model?: ActiveProvider, resume?: CourseJobCourse) {
+  async function start(model?: ActiveProvider) {
     const {goal, webSearch, allLessons, brief} = draft;
     const level = brief?.level ?? "自动判断";
     const input = (brief?.summary ?? goal).trim();
-    if (lock.current || (!resume && !input)) return;
-    if (persistentJobs) {
-      const key = JSON.stringify([input, level, webSearch, allLessons, model, brief?.contract, draft.budgetUsd ?? null]);
-      if (request.current?.input !== key) {
-        request.current = {id: crypto.randomUUID(), input: key};
-      }
-      const id = request.current.id;
-      await submitRemote(async () => {
-        const result = await api.createCourseJob(id, input, level, webSearch, allLessons, model, "自动", brief?.contract, draft.budgetUsd);
-        request.current = null;
-        setDraft(current => ({...current, goal: "", turns: [], brief: undefined, answer: ""}));
-        return result;
-      });
-      return;
+    if (lock.current || !input) return;
+    const key = JSON.stringify([input, level, webSearch, allLessons, model, brief?.contract, draft.budgetUsd ?? null]);
+    if (request.current?.input !== key) {
+      request.current = {id: crypto.randomUUID(), input: key};
     }
-    lock.current = true;
-    let course = resume;
-    const update = (stage: string) => setJob({course, stage, error:""});
-    try {
-      if (!course) {
-        update(webSearch ? "搜索资料并规划课程路线" : "规划课程路线");
-        const {summary, curriculum} = await api.learn(input, level, activeWorkspace, webSearch, "自动", brief?.contract);
-        const first = curriculum.nodes[0];
-        course = {name: summary.name, lessons: curriculum.nodes.map(n => n.title),
-          target: {slug: summary.slug, id: first.id, title: first.title, workspace: activeWorkspace}};
-        void refreshSubjects();
-      }
-      update("准备第一课");
-      await prepareLesson(course.target, update);
-      setJob({course, stage: "第一课已准备好", error:"", ready:true});
-    } catch (err) {
-      setJob({course, stage:course ? "课程已保存，第一课尚未完成" : "暂时无法开课", error:friendlyError(err)});
-    } finally {
-      lock.current = false;
-      void refreshSessions();
-    }
+    const id = request.current.id;
+    await submitRemote(async () => {
+      const result = await api.createCourseJob(id, input, level, webSearch, allLessons, model, "自动", brief?.contract, draft.budgetUsd);
+      request.current = null;
+      setDraft(current => ({...current, goal: "", turns: [], brief: undefined, answer: ""}));
+      return result;
+    });
   }
   async function cancel() {
     if (job?.id && window.confirm("停止生成？已完成的材料会保留，进行中的模型调用可能已计费。")) {
@@ -193,7 +164,7 @@ export function CourseStudio({children}: {children: ReactNode}) {
     : networkError
     ? {...job, stage: job?.stage || "暂时无法开课", error: networkError}
     : pollUnavailable && job ? {...job, error: "暂时连不上学习服务，生成可能仍在进行。"} : job;
-  return <Context.Provider value={{job: visible, busy, reset, start, retry, cancel, prepare, draft, setDraft, persistentJobs, ask, asking}}>
+  return <Context.Provider value={{job: visible, busy, reset, start, retry, cancel, prepare, draft, setDraft, ask, asking}}>
     {children}
   </Context.Provider>;
 }

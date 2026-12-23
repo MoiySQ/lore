@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import course_compiler, course_facts, course_fixtures, course_jobs, course_planning, course_runtime
+from app import course_compiler, course_facts, course_fixtures, course_jobs, course_planning, course_runtime, errors, runtime_log
 from app import learning_activity
 from app.desktop_app import app
 from app.tools import ToolContext, _tool_check_numeric_example
@@ -318,8 +318,22 @@ def test_done_without_manifest_never_marks_ready(monkeypatch):
     with TestClient(app) as client:
         enqueue(client)
         failed = wait_for_job(client, "failed")
-        assert "发布清单" in failed["error"]
+        assert "没有通过课程质量检查" in failed["error"]
+        assert "发布清单" not in failed["error"]
         assert failed["course"] and failed["completed_lessons"] == 0
+        for key in ("findings", "plan_quality", "lesson_quality", "last_failure", "calls"):
+            assert key not in failed["metrics"]
+        assert "发布清单" not in json.dumps(failed.get("checkpoint"), ensure_ascii=False)
+        log = client.get(f"/api/course-jobs/{failed['id']}/runtime-log")
+        assert log.status_code == 200
+        assert log.headers["content-type"].startswith("text/plain")
+        assert "未通过发布清单核验" in log.text
+        assert "Traceback" in log.text
+        monkeypatch.setattr(course_jobs.runtime_log, "read", lambda job_id: None)
+        legacy = client.get(f"/api/course-jobs/{failed['id']}/runtime-log")
+        assert legacy.status_code == 200
+        assert failed["id"] in legacy.text
+        assert client.get(f"/api/course-jobs/{uuid4()}/runtime-log").status_code == 404
 
 
 def test_desktop_submits_regeneration_through_course_jobs():
@@ -662,3 +676,54 @@ def test_running_course_job_releases_worker_on_cancel(monkeypatch):
         assert client.post(path + "/cancel").is_success
         assert interrupted.wait(3)
         assert wait_for_job(client, "cancelled", timeout=3)["id"] == path.rsplit("/", 1)[1]
+
+
+def test_course_user_error_hides_runtime_details_and_keeps_actionable_errors():
+    code, message = errors.course_user_error(
+        HTTPException(502, "反推引擎校验未通过（outline_review）：独立大纲审校仍有 3 个阻断问题 [assessment]/[load]")
+    )
+    assert code == errors.COURSE_CODE_QUALITY
+    assert "反推引擎" not in message and "outline_review" not in message and "阻断" not in message
+    assert "运行日志" in message and "开发者" in message
+
+    code, message = errors.course_user_error(
+        HTTPException(502, "第 1/2 节 · 网络基础 课件未通过发布清单核验，请重新准备。")
+    )
+    assert code == errors.COURSE_CODE_QUALITY
+    assert "发布清单" not in message
+
+    code, message = errors.course_user_error(HTTPException(404, "找不到课程。"))
+    assert (code, message) == (errors.COURSE_CODE_REQUEST, "找不到课程。")
+    code, message = errors.course_user_error(HTTPException(422, "未找到可用的课程大纲。"))
+    assert (code, message) == (errors.COURSE_CODE_REQUEST, "未找到可用的课程大纲。")
+
+    code, message = errors.course_user_error(RuntimeError("budget 预算已用尽"))
+    assert code == errors.COURSE_CODE_BUDGET and "时间、请求或费用上限" in message
+    code, message = errors.course_user_error(ValueError("unexpected internal state"))
+    assert code == errors.COURSE_CODE_INTERNAL and "内部问题" in message and "unexpected" not in message
+
+    sanitized = errors.sanitize_course_job_error("[internal] 反推引擎校验未通过：outline_review 阻断 3 项")
+    assert "反推引擎" not in sanitized and "outline_review" not in sanitized
+
+
+def test_runtime_log_redacts_secrets_and_validates_job_id(monkeypatch, tmp_path):
+    monkeypatch.setattr(runtime_log, "directory", lambda: tmp_path / "runtime-logs" / "course-jobs")
+    job_id = str(uuid4())
+    runtime_log.append(
+        job_id, "model_request",
+        headers={"Authorization": "Bearer sk-secretvalue123456", "x-api-key": "plain-secret"},
+        note="api_key=sk-anothersecret123456",
+    )
+    try:
+        raise RuntimeError("boom sk-abcdef123456")
+    except RuntimeError as exc:
+        runtime_log.log_exception(job_id, "job_failed", exc)
+    text = runtime_log.read(job_id)
+    assert text is not None
+    assert "sk-secretvalue123456" not in text
+    assert "sk-anothersecret123456" not in text
+    assert "sk-abcdef123456" not in text
+    assert "boom" in text and "Traceback" in text
+    assert len(text.splitlines()) == 2
+    with pytest.raises(ValueError):
+        runtime_log.log_path("../escape")

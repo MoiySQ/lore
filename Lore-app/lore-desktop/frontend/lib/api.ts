@@ -14,8 +14,6 @@ import type {
   ErrorPhase,
   ExportResult,
   FsDirsInfo,
-  GenerateCoursePayload,
-  GenerateCourseResponse,
   GradePayload,
   GradeResult,
   GraphNode,
@@ -679,18 +677,6 @@ export const api = {
         body: JSON.stringify({}),
       },
     ),
-
-  learn: (goal: string, level: string, workspace?: WorkspaceParam, webSearch = true, depth = "自动",
-    contract?: import("./learning").LearningContract | null) =>
-    jsonFetch<GenerateCourseResponse>(withWorkspace("/api/courses/learn", workspace), {
-      method: "POST", body: JSON.stringify({goal, level, web_search: webSearch, depth, contract}),
-    }),
-
-  generateCourse: (payload: GenerateCoursePayload, workspace?: WorkspaceParam) =>
-    jsonFetch<GenerateCourseResponse>(withWorkspace("/api/courses/generate", workspace), {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
 
   getCourseJob: (signal: AbortSignal) =>
     jsonFetch<import("./learning").CourseJob | null>("/api/course-jobs", {cache: "no-store", signal}),

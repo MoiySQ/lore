@@ -5,9 +5,10 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowUp, BookOpen, ChartNoAxesCombined, Check, ClipboardList, CodeXml, Languages, Loader2, RotateCw, Sparkles, WandSparkles, SlidersHorizontal, Activity, MessageCircle, Globe } from "lucide-react";
-import { lessonURL } from "@/lib/learning";
+import { lessonURL, publicJobError } from "@/lib/learning";
 import { ContractDetails, CourseDesignDetails, DomainDetails } from "./CourseDesignDetails";
 import { CourseJobHistory } from "./CourseJobHistory";
+import { RuntimeLogDownload } from "./RuntimeLogDownload";
 import { Action, ActionLink, LearningError } from "./LearningUI";
 import { useStudio } from "./CourseStudio";
 import { useWorkspace } from "@/lib/workspace";
@@ -23,7 +24,7 @@ const topics = [
 ];
 
 export function GenerateWizard() {
-  const {job, busy, retry, draft, setDraft, persistentJobs} = useStudio();
+  const {job, busy, retry, draft, setDraft} = useStudio();
   const showTask = useSearchParams().get("view") === "task";
   const navigation = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -54,7 +55,7 @@ export function GenerateWizard() {
   const modelIndex = (active?: ActiveProvider | null) => models.findIndex(option =>
     option.active.provider_id === active?.provider_id && option.active.model === active?.model);
   const selectedModel = modelIndex(draft.model) >= 0 ? draft.model : modelIndex(defaultModel) >= 0
-    ? defaultModel : persistentJobs ? models[0]?.active : null;
+    ? defaultModel : models[0]?.active;
   const jobModel = retryModel?.id === job?.id ? retryModel?.model : undefined;
   const currentRetryBudget = retryBudget?.id === job?.id ? retryBudget : undefined;
   const jobBudget = currentRetryBudget?.value ?? job?.budget_usd?.toString() ?? "";
@@ -82,8 +83,7 @@ export function GenerateWizard() {
     <span>连接并启用模型后，即可生成课程。</span>
     <ActionLink tone="subtle" href="/settings/providers">模型设置</ActionLink>
   </div> : null;
-  const canRetry = !busy && (job?.status === "failed" || job?.status === "cancelled" ||
-    (!persistentJobs && job?.course && job.error));
+  const canRetry = !busy && (job?.status === "failed" || job?.status === "cancelled");
   const taskStatus = busy ? "生成中" : job?.ready ? "已完成" : job?.status === "cancelled" ? "已停止"
     : job?.error || job?.status === "failed" ? "需处理" : "";
 
@@ -102,14 +102,14 @@ export function GenerateWizard() {
         {canRetry && job && <>
           {modelNotice}
           <div className="course-retry">
-            {persistentJobs && modelPicker("继续生成的模型", displayModel, model => setRetryModel({id: job.id, model}))}
-            {persistentJobs && job.budget_usd != null && <label className="text-sm">
+            {modelPicker("继续生成的模型", displayModel, model => setRetryModel({id: job.id, model}))}
+            {job.budget_usd != null && <label className="text-sm">
               继续预算（美元）
               <input type="number" min="0.01" max="1000" step="0.01" value={jobBudget}
                 onChange={event => setRetryBudget({id: job.id, value: event.target.value})}
                 className="ml-2 w-24 rounded border bg-transparent px-2 py-1"/>
             </label>}
-            <Action disabled={persistentJobs && modelIndex(displayModel) < 0} onClick={() => {
+            <Action disabled={modelIndex(displayModel) < 0} onClick={() => {
               const budget = jobBudget ? Number(jobBudget) : undefined;
               void retry(undefined, jobModel, Number.isFinite(budget) && budget! > 0 ? budget : undefined);
             }}>
@@ -124,7 +124,7 @@ export function GenerateWizard() {
         <CourseJobHistory slug={job?.course?.target.slug}/>
       </div>
     </> : <CourseAssistant selectedModel={selectedModel} modelNotice={modelNotice} hydrated={hydrated}
-      modelField={persistentJobs && modelPicker("课程生成模型", selectedModel, model => setDraft(current => ({...current, model})))}/>}
+      modelField={modelPicker("课程生成模型", selectedModel, model => setDraft(current => ({...current, model})))}/>}
   </div>;
 }
 
@@ -184,12 +184,13 @@ function CourseTask({children, hasModelNotice}: {children: ReactNode; hasModelNo
           </li>)}
         </ol>
       </div>}
-      <LearningError text={job.error} modelSettings={hasModelNotice ? false : undefined}/>
+      <LearningError text={publicJobError(job.error)} modelSettings={hasModelNotice ? false : undefined}/>
       {children}
       <div className="my-3 flex flex-wrap items-center gap-2 empty:hidden">
         {job.error && !job.id && !course && <ActionLink href={COURSE_CREATE_URL} tone="subtle">返回课程设计助手</ActionLink>}
         {(job.status === "queued" || job.status === "running") &&
           <Action tone="subtle" onClick={() => void cancel()}>停止生成</Action>}
+        {job.status === "failed" && job.id && <RuntimeLogDownload jobId={job.id}/>}
         {course && (job.ready || lessonsDone > 0) && <>
           <ActionLink onClick={openLesson} href={lessonURL(course.target)}>
             <BookOpen size={17} aria-hidden="true"/>{job.kind === "lesson" ? "打开课件" : "开始第一课"}
@@ -226,49 +227,16 @@ function CourseTask({children, hasModelNotice}: {children: ReactNode; hasModelNo
           : ""}
       </p>}
       {metrics && <details className="my-3 rounded-xl border px-3 py-2">
-        <summary className="min-h-8 cursor-pointer content-center text-sm font-medium">生成统计与质量检查</summary>
+        <summary className="min-h-8 cursor-pointer content-center text-sm font-medium">生成统计</summary>
         <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <div><dt className="text-secondary">输入 / 输出 token</dt><dd>{metrics.prompt_tokens ?? 0} / {metrics.completion_tokens ?? 0}</dd></div>
-          <div><dt className="text-secondary">已核验对象 / 修订</dt><dd>{metrics.approved ?? 0} / {metrics.revisions ?? 0}</dd></div>
-          <div><dt className="text-secondary">结构 / 事实检查失败</dt><dd>{metrics.schema_failures ?? 0} / {metrics.fact_failures ?? 0}</dd></div>
+          <div><dt className="text-secondary">生成用时</dt><dd>{Math.round(metrics.seconds ?? 0)} 秒</dd></div>
           <div><dt className="text-secondary">资料来源 / 正文证据</dt><dd>{metrics.research_sources ?? 0} / {metrics.research_evidence ?? 0}</dd></div>
+          <div><dt className="text-secondary">课时数</dt><dd>{lessonCount}</dd></div>
         </dl>
-        {metrics.planning_strategy === "direct" && <p className="mt-2 text-sm">根据学习目标直接规划短课。</p>}
-        {metrics.planning_strategy === "staged" && <p className="mt-2 text-sm">
-          {metrics.milestones ? `按 ${metrics.milestones} 个阶段规划课程。` : "按阶段安排课时与验收。"}
-        </p>}
         {metrics.planning_strategy === "reverse" && <p className="mt-2 text-sm" data-testid="reverse-strategy">
-          课程反推引擎：从结课目标与可观察证据出发，反推能力、里程碑与课时路线。
-          {typeof metrics.engine_score === "number" && ` 引擎校验评分 ${(metrics.engine_score * 100).toFixed(0)} 分`}
-          {typeof metrics.engine_findings === "number" && `，未通过项 ${metrics.engine_findings} 个`}
-          {!!metrics.milestones && `，共 ${metrics.milestones} 个阶段`}。
+          反推课程设计：从结课目标与可观察证据出发，先确定能力与阶段验收，再倒推每节课的任务与讲解。
         </p>}
-        {!!metrics.proposals && <p className="mt-2 text-sm">并行分析提出 {metrics.proposals} 项能力候选。</p>}
-        {!!metrics.output_budget_bumps && <p className="mt-2 text-xs text-secondary">
-          因模型输出被截断，已自动放宽输出预算 {metrics.output_budget_bumps} 次。
-        </p>}
-        {metrics.last_failure && <p className="mt-2 text-xs text-secondary" data-testid="last-failure">
-          {metrics.last_failure.kind === "truncated" ? "输出被截断"
-            : metrics.last_failure.kind === "empty" ? "模型空回复"
-            : metrics.last_failure.kind === "schema" ? "结构校验未通过" : "事实校验未通过"}
-          （第 {metrics.last_failure.attempt} 次{metrics.last_failure.model ? ` · ${metrics.last_failure.model}` : ""}）：
-          {metrics.last_failure.detail}
-        </p>}
-        {[
-          {label: "规划质量", report: metrics.plan_quality},
-          {label: "最近发布课时质量", report: metrics.lesson_quality},
-        ].map(({label, report}) => report && <div key={label} className="mt-3">
-          <h4 className="text-sm font-medium">{label}</h4>
-          <ul className="mt-1 space-y-1 text-xs">
-            {report.checks.map(check => <li key={check.id} className="flex justify-between gap-2">
-              <span>{check.title}</span>
-              <span>{check.status === "passed" ? "通过" : check.status === "failed" ? "未通过" : "尚未验证"}</span>
-            </li>)}
-          </ul>
-        </div>)}
-        {!!metrics.findings?.length && <ul className="mt-2 space-y-2 text-xs">
-          {metrics.findings.map((finding, index) => <li key={index}>{finding.perspective} · {finding.target} · {finding.issue}<p>{finding.fix}</p></li>)}
-        </ul>}
       </details>}
       <div className="course-task-details">
       {course && <details open className="rounded-xl border px-3 py-1">
@@ -302,7 +270,7 @@ function CourseTask({children, hasModelNotice}: {children: ReactNode; hasModelNo
 function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
   selectedModel?: ActiveProvider | null; modelField: ReactNode; modelNotice: ReactNode; hydrated: boolean;
 }) {
-  const {busy, start, draft, setDraft, persistentJobs, ask, asking} = useStudio();
+  const {busy, start, draft, setDraft, ask, asking} = useStudio();
   const {goal, webSearch, allLessons, budgetUsd, turns, brief, answer} = draft;
   const router = useRouter();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -314,18 +282,11 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
       input.current?.scrollIntoView({block: "nearest"});
     }
   }, [brief, asking]);
-  function generate() {
-    if (!selectedModel || busy || asking) return;
-    void start(selectedModel);
-    router.push(COURSE_TASK_URL);
-  }
-
   return <form className="course-assistant" inert={!hydrated}
       onSubmit={event => {
         event.preventDefault();
         if (!selectedModel || asking || busy || !text.trim()) return;
-        if (persistentJobs) void ask(selectedModel);
-        else generate();
+        void ask(selectedModel);
       }}>
       <div className="course-goal-group course-panel">
         <div className="studio-section-label"><MessageCircle size={16}/>课程设计对话</div>
@@ -351,7 +312,12 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
           {brief && !asking && <div className="course-confirmation">
             <p className="font-medium">{ready ? "请确认课程需求" : "已了解的需求"} · {brief.level}</p>
             <p className="mt-1">{brief.summary}</p>
-            {ready && <Action className="mt-3" disabled={busy || !selectedModel || !!answer.trim()} onClick={generate}>
+            {ready && <Action className="mt-3" disabled={busy || !selectedModel || !!answer.trim()} onClick={() => {
+              if (selectedModel) {
+                void start(selectedModel);
+                router.push(COURSE_TASK_URL);
+              }
+            }}>
               <WandSparkles size={16}/>{allLessons ? "生成全部课时" : "生成我的课程"}
             </Action>}
           </div>}
@@ -380,7 +346,7 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
           <div className="flex flex-wrap items-center justify-between gap-2 pl-2">
             <span className="text-xs text-secondary">Shift + Enter 换行</span>
             <Action type="submit" busy={asking} className="min-h-9 px-3 py-1.5" disabled={busy || !text.trim() || !selectedModel}>
-              {persistentJobs ? ready ? "补充需求" : brief ? "发送回答" : "发送目标" : "生成我的课程"}<ArrowUp size={15}/>
+              {ready ? "补充需求" : brief ? "发送回答" : "发送目标"}<ArrowUp size={15}/>
             </Action>
           </div>
         </div>
@@ -396,7 +362,6 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
         <div className="studio-section-label"><SlidersHorizontal size={16}/>生成设置</div>
         <div className="course-fields">
           {modelField}
-          {persistentJobs &&
           <label className="block text-sm font-medium">
             生成范围
             <select value={allLessons ? "all" : "first"} onChange={event => {
@@ -406,8 +371,8 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
               <option value="first">大纲和第一课</option>
               <option value="all">大纲和全部课时</option>
             </select>
-          </label>}
-          {persistentJobs && <label className="block text-sm font-medium">
+          </label>
+          <label className="block text-sm font-medium">
             费用预算（美元）
             <input type="number" min="0.01" max="1000" step="0.01" value={budgetUsd ?? ""}
               placeholder="不设上限"
@@ -417,7 +382,7 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
                 const parsed = value ? Number(value) : undefined;
                 setDraft(current => ({...current, budgetUsd: parsed && Number.isFinite(parsed) && parsed > 0 && parsed <= 1000 ? parsed : undefined}));
               }}/>
-          </label>}
+          </label>
         </div>
         <p id="course-budget-description" className="mt-2 text-xs leading-5 text-secondary">
           课时与内容按目标规划。{allLessons ? "全部生成耗时较长，后续课件无法根据作答调整。" : "后续课时按需生成，可根据近期作答调整难度。"}

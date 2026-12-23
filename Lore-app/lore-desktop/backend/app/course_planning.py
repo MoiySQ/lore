@@ -13,7 +13,6 @@ from . import course_pipeline
 from . import curriculum_store as cs
 from .common import require_provider
 from .course_facts import LearningContract
-from .models import GenerateCourseRequest
 
 
 class LearningIntent(BaseModel):
@@ -159,20 +158,3 @@ async def plan_learning_course(
     check()
     return await course_pipeline.plan(intent, slug, provider if provider is not None else require_provider(),
                                       update_stage or (lambda stage: None), check)
-
-
-async def generate_course(payload: GenerateCourseRequest, provider: dict[str, Any] | None = None):
-    """Convert a filled-in course form into an explicit learning contract."""
-    if not all(v.strip() for v in (payload.name, payload.purpose, payload.level, payload.background)):
-        raise HTTPException(422, "name、purpose、level、background 均不能为空")
-    slug = cs.generate_slug(payload.name.strip()) if payload.slug is None else payload.slug
-    if max(len(v) for v in payload.model_dump().values() if v) > 1200 or len(payload.purpose) > 600:
-        raise HTTPException(422, "请将学习目的控制在 600 字内，其他字段控制在 1200 字内。")
-    contract = LearningContract(
-        subject=payload.name, level=payload.level, known=[payload.background],
-        environment=(payload.carrier or "").strip() or "根据课程目标选择可用的环境",
-        deliverable=(payload.project or "").strip() or payload.purpose,
-        must_have=[payload.purpose], acceptance=[payload.purpose],
-    )
-    intent = LearningIntent(goal=payload.purpose.strip(), web_search=False, contract=contract)
-    return await plan_learning_course(intent, slug=slug, provider=provider)

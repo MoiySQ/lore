@@ -81,3 +81,42 @@ it("only shows the cross-course task list when no course is associated yet", () 
   expect(screen.getByText("全部开课任务")).toBeVisible();
   expect(screen.queryByText("课件生成记录")).not.toBeInTheDocument();
 });
+
+it("hides runtime diagnostics and downloads the runtime log for a failed job", async () => {
+  getHistory.mockResolvedValue([{
+    id: "failed-technical",
+    status: "failed",
+    stage: "课件尚未完成",
+    error: "反推引擎校验未通过（outline_review）：独立大纲审校仍有 3 个阻断问题 [assessment]/[load]",
+    phase: "review",
+    ready: false,
+    started: false,
+    metrics: {estimated_cost_usd: 0.1, routes: {reverse_review: 2}},
+    course: {target: {title: "网络原理"}},
+  }]);
+  const fetchMock = vi.fn().mockResolvedValue({ok: true, blob: async () => new Blob(["log text"])});
+  vi.stubGlobal("fetch", fetchMock);
+  const createObjectURL = vi.fn(() => "blob:runtime-log");
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {value: createObjectURL, configurable: true});
+  Object.defineProperty(URL, "revokeObjectURL", {value: revokeObjectURL, configurable: true});
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const view = render(<CourseJobHistory slug="cpp"/>);
+  const details = screen.getByText("课件生成记录").closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(await screen.findByText(/这次生成没有成功/)).toBeVisible();
+  expect(screen.queryByText(/outline_review/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/反推引擎/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/reverse_review/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/review ·/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", {name: "下载运行日志"}));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+    "/api/course-jobs/failed-technical/runtime-log", {cache: "no-store"},
+  ));
+  await waitFor(() => expect(click).toHaveBeenCalled());
+  expect(createObjectURL).toHaveBeenCalled();
+  click.mockRestore();
+  view.unmount();
+  vi.unstubAllGlobals();
+});

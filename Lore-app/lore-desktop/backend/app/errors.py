@@ -351,6 +351,118 @@ def from_exception(
     )
 
 
+# ---------- 课程任务用户可见错误 ----------
+# 课程生成是长流程，内部校验/审校/模型协议细节写运行日志，不直接展示给用户。
+COURSE_CODE_QUALITY = "course_quality_failed"
+COURSE_CODE_BUDGET = "course_budget_exhausted"
+COURSE_CODE_MODEL = "course_model_unavailable"
+COURSE_CODE_REQUEST = "course_request_failed"
+COURSE_CODE_INTERNAL = "course_internal"
+COURSE_CODE_USER_STOPPED = "course_user_stopped"
+
+# 这类文本属于运行期诊断或审校明细，绝不能出现在任务 error 字段。
+_TECHNICAL_MARKERS = (
+    "反推引擎", "outline_review", "阻断", "审校", "未通过", "校验", "引擎", "Traceback",
+    "[internal]", "[upstream", "schema", "Schema", "JSON", "编译失败", "编译器", "对象",
+    "课件示例验证", "发布清单", "复核", "保留其他结果", "输出达到上限", "空回复",
+    "provider_protocol", "HTTPException", "请求失败", "上游服务", "内部错误", "role",
+    "reverse_", "lesson_quality", "plan_quality",
+)
+_COURSE_SAFE_ERRORS = frozenset(
+    {
+        "这门课已归档，请恢复课程后重试。",
+        "课程已删除。",
+        "找不到课程。",
+        "找不到目标课时。",
+        "找不到生成任务。",
+        "未找到可用的课程大纲。",
+        "大纲已更新，原目标课时已不存在。",
+        "受影响课时已不存在。",
+        "请在 AI 开课页选择已连接的模型。",
+        "发布清单与当前课件不一致，请重新准备。",
+        "课程已准备好。",
+        "暂时连不上学习服务，生成可能仍在进行。",
+        "所选课程模型不可用，请在 AI 开课页选择已连接的模型。",
+        "未找到可用的课程大纲。",
+        "此课正在另一个操作中准备，请稍后重试。",
+        "未能整理课程需求，请重试或切换模型。",
+    }
+)
+
+
+def looks_technical_error(text: Any) -> bool:
+    value = str(text or "")
+    if not value:
+        return False
+    if len(value) > 180:
+        return True
+    return any(marker in value for marker in _TECHNICAL_MARKERS)
+
+
+def course_friendly_error(
+    code: str, *, course_saved: bool = False, stopped: bool = False
+) -> str:
+    if code == COURSE_CODE_BUDGET:
+        return "本次生成已达到时间、请求或费用上限，已完成的部分已保存。可以稍后继续或调整预算后重试。"
+    if code == COURSE_CODE_MODEL:
+        return "模型服务暂时没有返回可用内容，课程尚未完成。请稍后重试。"
+    if code == COURSE_CODE_USER_STOPPED:
+        return ""
+    if code == COURSE_CODE_QUALITY:
+        return (
+            "这次生成的内容没有通过课程质量检查，本次未完成。可以稍后重试，或下载运行日志发给开发者协助排查。"
+            if course_saved else
+            "这次没有生成出可用的课程。可以调整学习目标或课时数后重试，或下载运行日志发给开发者协助排查。"
+        )
+    if code == COURSE_CODE_REQUEST:
+        return "当前请求无法完成，请稍后重试。"
+    return (
+        "生成过程中出现了内部问题，本次未完成。请稍后重试，或下载运行日志发给开发者协助排查。"
+    )
+
+
+def course_user_error(exc: BaseException, *, course_saved: bool = False) -> tuple[str, str]:
+    """Map a course-job exception to (stable code, user-facing message).
+
+    Technical detail stays in the caller-owned runtime log; the returned text
+    is safe to persist in course_jobs.error and show in the UI.
+    """
+    status = getattr(exc, "status_code", None)
+    detail = getattr(exc, "detail", None)
+    text = str(detail if detail is not None else exc)
+    if any(word in text for word in ("预算已用尽", "费用上限", "时长或请求上限", "请求上限", "已超时")) or status == 429:
+        return COURSE_CODE_BUDGET, course_friendly_error(COURSE_CODE_BUDGET)
+    if text in _COURSE_SAFE_ERRORS or (status in (404, 409) and not looks_technical_error(text)):
+        return COURSE_CODE_REQUEST, text or course_friendly_error(COURSE_CODE_REQUEST)
+    if looks_technical_error(text) or status in (422, 500, 502, 503, 504):
+        return COURSE_CODE_QUALITY, course_friendly_error(COURSE_CODE_QUALITY, course_saved=course_saved)
+    if status in (401, 403) or any(word in text for word in ("API Key", "未配置模型", "模型不可用", "尚未配置")):
+        return COURSE_CODE_MODEL, course_friendly_error(COURSE_CODE_MODEL)
+    info = from_exception(exc)
+    if info.code in {
+        CODE_UPSTREAM_HTTP, CODE_UPSTREAM_TRANSPORT, CODE_UPSTREAM_TIMEOUT, CODE_UPSTREAM_EOF,
+        CODE_UPSTREAM_EMPTY, CODE_PROVIDER_PROTOCOL, CODE_BUDGET_EXHAUSTED, CODE_NO_API_KEY,
+    }:
+        if info.code == CODE_BUDGET_EXHAUSTED:
+            return COURSE_CODE_BUDGET, course_friendly_error(COURSE_CODE_BUDGET)
+        return COURSE_CODE_MODEL, course_friendly_error(COURSE_CODE_MODEL)
+    return COURSE_CODE_INTERNAL, course_friendly_error(COURSE_CODE_INTERNAL)
+
+
+def sanitize_course_job_error(error: Any, *, course_saved_unknown: bool = True) -> str:
+    """Output-time sanitizer for tasks persisted before log separation."""
+    value = str(error or "")
+    if not value:
+        return ""
+    if value in _COURSE_SAFE_ERRORS:
+        return value
+    if any(word in value for word in ("预算已用尽", "费用上限", "时长或请求上限", "请求上限")):
+        return course_friendly_error(COURSE_CODE_BUDGET)
+    if looks_technical_error(value):
+        return "这次生成没有成功，已保存的进度可以继续使用。可以重试，或下载运行日志发给开发者协助排查。"
+    return value
+
+
 # ---------- stop intent：绑定当前 active turn_id ----------
 
 _active_turns: dict[str, str] = {}

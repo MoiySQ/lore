@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
 
-from app import course_research, curriculum_store, produce
+from app import config, course_research
+from app.desktop_app import app as desktop_app
 from app.lesson_visuals import render_flows
-from app.main import app
 
 
 def test_search_bounds_deduplicates_and_continues_on_failed_engine_request(monkeypatch):
@@ -74,7 +76,7 @@ def test_windows_guide_and_empty_search_results(monkeypatch):
 
 
 def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeypatch):
-    from app import course_facts, course_fixtures
+    from app import course_facts, course_fixtures, course_jobs, course_runtime
 
     inputs = {}
     original = course_fixtures.fixture
@@ -95,21 +97,33 @@ def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeyp
         )
 
     monkeypatch.setattr(course_research, "find", search)
-    params = {"workspace": str(tmp_path)}
-    with TestClient(app) as client:
-        response = client.post("/api/courses/learn", params=params, json={"goal": "理解网络"})
-        assert response.is_success, response.text
-        result = response.json()
-        slug = result["summary"]["slug"]
-        course = client.get(f"/api/courses/{slug}", params=params).json()
-        assert course["research"]["sources"] == [{"title": "网络原理文档", "url": "https://example.org/network"}]
-    base = tmp_path / ".learning" / "subjects" / slug
+    monkeypatch.setattr(course_jobs, "database_path", lambda: tmp_path / "jobs.sqlite3")
+    monkeypatch.setattr(course_runtime, "cache_path", lambda: tmp_path / "cache.sqlite3")
+    with TestClient(desktop_app) as client:
+        job_id = uuid4()
+        response = client.put(f"/api/course-jobs/{job_id}", json={"goal": "理解网络", "web_search": True})
+        assert response.status_code == 202, response.text
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            job = client.get(f"/api/course-jobs/{job_id}").json()
+            if job["status"] == "ready":
+                break
+            if job["status"] in {"failed", "cancelled"}:
+                raise AssertionError(job["error"])
+            time.sleep(0.05)
+        else:
+            raise AssertionError("课程任务未在预期时间内完成")
+        slug = job["course"]["target"]["slug"]
+    base = config.DATA_DIR / "local" / "workspace" / ".learning" / "subjects" / slug
+    saved_research = course_research.load(base)
+    assert saved_research is not None
+    assert [source.url for source in saved_research.sources] == ["https://example.org/network"]
     facts = course_facts.load(base)
+    assert facts is not None
     assert facts.scope(1)["environment"] == facts.contract.environment
     for role in ("reverse_assess", "reverse_outline"):
         assert inputs[role]["research"]["sources"][0]["url"] == "https://example.org/network"
         assert inputs[role]["research"]["sources"][0]["snippet"] == "演示如何记录请求"
-    assert curriculum_store.validate_curriculum(result["curriculum"]) == []
 
 
 def test_flow_conversion_preserves_branches_and_leaves_code_examples_intact():

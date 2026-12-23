@@ -202,16 +202,6 @@ class SummaryRequest(BaseModel):
     extra_context: str | None = None
 
 
-class GenerateCourseRequest(BaseModel):
-    name: str
-    purpose: str
-    level: str
-    background: str
-    project: str | None = None
-    carrier: str | None = None
-    slug: str | None = None
-
-
 class MaterialRequest(BaseModel):
     """建课草稿的落盘结构化资料（粘贴文本 → 转 Markdown 入 reference/）。"""
 

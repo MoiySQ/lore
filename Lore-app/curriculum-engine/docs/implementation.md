@@ -31,6 +31,21 @@
 - `complete=true`、`release_approved=true`、`lessons=24`、`minimum_review_score=95`、结构校验 `passed=true score=1.0`、执行验证 `verified`、`unresolved={}`。
 - 长课中暴露并修复的问题：评审对 `planned.demo` 单行伪代码摘要误判、答案材料里 strip 规则表述误判、工作区总行数/坏行行号声明误判、故意错误示范的中间输出被当成最终工作区声明、失败批次被误判后无法被 salvage。每个修复都有 `tests/test_trials.py` 回归用例（引擎测试 130 项全部通过）。
 
+### 2.1 长课稳定性调优（2026-12-23）
+
+- `workspace._declared_output_blocks` 只接受带输出语言标签的围栏（`text/txt/console/output/plaintext`），不再把紧邻的 `python` 代码闭合围栏误判为输出声明；新增回归用例后引擎测试 137 项全部通过。
+- `structure_first_use` 在节点声明 `introduces` 时仍会扫描该课 `demo` 中出现的结构，`first.setdefault` 以真实首次使用为准；避免“本课示范已经用到 else，却被判为提前使用”。
+- `planned_content_errors` 对含 Tab 的契约 token 同时按原文与可视化写法（`[Tab]`、`<Tab>`、`（Tab）`、`⇥`、`\t`）匹配，避免合理图示被当作改写了练习数据。
+- `_planned_tokens` 不再按 ASCII 逗号拆分预期数字（`坏行行号2,3,5,7,9` 保持为一个结果），并排除预期/核对描述，避免把计划中的结果说明误当成必须逐字出现在 `practice` 的样本数据。
+- 长课批量生成时若计划沿用此前课时的练习数据（“用第N课练习的……”），`previous` 上下文现在携带各前置课时计划中的 `原练习` 原文；大纲提示词要求练习自包含，内容提示词要求先查前课材料、修复提示词要求保留 planned 已明确的预期结果并修正输入数据，评审提示词不再建议改写 planned 明确写出的预期输出。
+- 评审提示词明确 workspace 字符串的行数计算规则（末尾 `\n` 是最后一行结束符，中间连续两个 `\n` 才产生空行），要求评审逐行核对实算 stdout/report 后才能报告缺行，避免对完整材料误判。
+- 大纲确定性校验新增 `python_outline_data_errors`：从 `planned.practice` 提取 `N行：...` 数据示例，逐行推算空行/Tab 编辑、有效行数、坏行号；当计划声明的行数、有效行数或坏行号与输入数据自相矛盾时，在生成前报错并要求修正计划，而不是把矛盾留给作者和评审反复拉扯。
+- 工作区回放修正：`canonicalize_workspace` 与 `workspace_verification` 在回放 `other.txt` 等变体时，按声明先把变体改名为程序读取的主输入 `data.txt` 再运行，不再把“文件名不同”误报成 FileNotFoundError 并改写正确输出；评审同时收到回放实测的 `stdout`/`report` 与匹配结果。
+- 生成与修复提示词要求复习课完整贴出当前 `main.py`（即使计划写“保持不变”）；复习课沿用上一课主程序逻辑，空坏行时终端保留历史输出“坏行行号：”（空串）而 `report.txt` 写“坏行行号：无”；评审与修复提示阻止为迎合输出描述而修改历史代码。`planned.practice` 中“临时改名并恢复”等流程动作由确定性契约检查（生成内容缺改名/替换，或缺少“恢复/改回/还原”即判改写计划）与评审双重把关；计划正文中出现多个文件（如 `other.txt` 的“共4行”）时，行数断言只核对主输入文件。`strip()` 示意只需在真正讲授该方法的正文里精确解释，复习课复用代码不强制重讲。
+- 评审提示明确：带 workspace 的示范数据由引擎在示范前自动插入可见换行/Tab 图示与精确 PowerShell 写入命令，课件解释中写“系统会在示范前准备好 data.txt/输入材料”并省略重复手工创建步骤属于合法表述，不得因此判 blocking；只有计划明确要求学员亲手建文件或练习要求自行修改/改名/恢复而正文未给步骤时才检查手动步骤。
+- `tests/test_trials.py` 覆盖输出围栏识别、首次使用扫描、Tab 契约归一化、计划算术自洽、改名恢复流程、其他文件行数忽略、复习课 strip 解释与改名回退语义（引擎测试 142 项全部通过）。
+- 2026-12-23 真实验证：`deepseek-v4.1-flash-1214` 生成 Python 24 课长课（8 批×3 课，`qwen3.8-flash` 独立评审），最终 `complete=true`、`release_approved=true`、`lessons=24`、`minimum_review_score=95`、结构校验 `passed=true score=1.0`、`unresolved=[]`；运行产物在 `.runs/stage3-long-v47`（不入库）。
+
 接入后端后的真实模型端到端验证（2026-12-22，`backend/scripts/verify_course_compiler.py python --all`，使用本机桌面设置中的 `deepseek-v4.1-flash-1214`，隔离临时目录 `lore-compiler-iaer2dlm`）：
 
 - 首次真实运行在 `reverse_outline` 返回空回复（`finish_reason=length`，3960 个 completion tokens 全部被模型的 reasoning 流用完）；`reverse_assess` 也因 4200 预算触发过一次截断重试。提高两个反推角色的输出预算（`reverse_assess=9000`，`reverse_outline=max(12000+课数×400, …)`，上限 30000，含 `test_model_runtime.py` 断言）后恢复任务成功。
@@ -47,11 +62,17 @@
 
 课件链沿用原逐课生成结构，但 scope 与节点来自新的 `CourseFacts`：`activities` → 语义复核 → `explain` / `example` → 复核与至多两轮修复 → `LessonSpec` → `course_validation_runtime.validate_lesson_spec` → `course_compiler.publish`。已验证 24 课、30 课、3 课类型都能在新链生成；无 `course-facts.json` 的历史课程保持只读回退（`curriculum.yaml`）。
 
+### 3.1 用户可见错误与运行日志
+
+- 课程任务只向 UI 返回稳定的错误码与面向用户的说明（`errors.course_user_error` / `COURSE_CODE_*`）；校验 finding、审校评审细节、异常堆栈与技术性日志不进入公开响应。
+- 每个课程任务的运行期记录追加写入 `data/runtime-logs/course-jobs/<job-id>.jsonl`（`app/runtime_log.py`），包含阶段事件、模型调用摘要、异常堆栈与校验/质量结果；沿用脱敏规则，单行超过 40000 字符截断。任务失败时由后台保留完整记录供排查。
+- 任务详情与列表接口经 `course_jobs.public_job` 清洗；`/api/course-jobs/{id}/runtime-log` 下载该任务的日志文本，AI 开课历史中的失败任务提供“下载运行日志”按钮。没有日志文件的历史任务回退导出数据库中的已脱敏运行记录。
+
 `preset/skills/course-compiler/SKILL.md` 增加了 `reverse_assess` / `reverse_outline` / `reverse_review` 三个角色规范；`Run.call` 用 JSON Schema 约束输出并在 Schema/事实校验失败时做有限修复，推理模型输出预算不足（空回复/截断）时自动放宽并重试。`course_model_router.py` 把这三个角色归入深度模型角色；`model_calling.py` 为 `reverse_assess`（9000）、`reverse_outline`（随课数缩放，上限 30000）与 `reverse_review`（18000–24000）设定输出预算；`reverse_review` 在推理耗尽预算时最多放宽一次（18k→27k），仍无结论则快速失败并提示压缩审校范围。`lce_adapter.py` 负责引擎计划与 `CourseFacts` 的双向投影（含术语与环境）；`course_runtime.py` 对三个反推角色做形状归一化。旧的分阶段提案链（`course_stages.py`、`Proposal` 提案路径、`lce_shadow_mode` 实验开关）已移除；`MilestonePlan` 仍作为 `CourseFacts.plan` 的数据模型保留。
 
 ## 4. 兼容与边界
 
-- 旧课程、旧学习记录与 `curriculum.yaml` 只读兼容；`verified` 在缺少 `course-facts.json` 时回退检查旧路径。
+- 旧课程、旧学习记录与 `curriculum.yaml` 只读兼容；`verified` 在缺少 `course-facts.json` 时回退检查旧路径。旧的课程生成与学习交互链（`/api/courses/learn`、`/api/courses/generate`、`course_planning.generate_course`、`CourseStudio` 回退分支等）已移除，不再有浏览器端的课程与学习入口。
 - 模型产生的任何能力/课时/证据都要经过 Schema 校验与引擎校验，未通过不落盘。
 - 真实模型调用只在显式 `--real` 或桌面用户配置的模型中发生；测试统一使用 `LORE_E2E_FIXTURE=1` 固定回复，不调用真实模型、不访问用户学习数据。
 - 实操类课程的环境与执行验证仍受本机隔离能力限制，不能隔离时如实标记未验证，不宣称绕过限制。

@@ -372,3 +372,35 @@ def test_planning_budget_scales_for_long_reverse_review_rounds():
     assert run.limits["prompt_tokens"] == 160000 + 30 * 5000
     assert run.limits["completion_tokens"] == 80000 + 30 * 2500
     assert run.limits["seconds"] == max(900, 1200 + 30 * 45)
+
+
+def test_stage_cannot_reappear_after_it_ended():
+    raw = _four_lesson_outline([3]).model_dump()
+    raw["lessons"][3]["stage"] = "基础统计"
+    with pytest.raises(ReverseError) as error:
+        validate_reverse_outline(ReverseOutline.model_validate(raw), _assessment(), 4)
+    assert error.value.code == "outline_stage"
+    assert "阶段不能中断后重新出现" in str(error.value)
+
+
+def test_engine_compile_rejection_is_retried_with_feedback(monkeypatch):
+    from app import course_reverse
+
+    real_compile = course_reverse.compile_reverse
+    attempts: list[int] = []
+
+    def flaky_compile(*args, **kwargs):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ReverseError("engine_reject", "反推引擎校验未通过：milestone_carry_forward（阶段未承接）")
+        return real_compile(*args, **kwargs)
+
+    monkeypatch.setattr(course_reverse, "compile_reverse", flaky_compile)
+    run = _MultiRoundStubRun(blocking_rounds=0)
+    compiled, _assessment_value, _outline_value = asyncio.run(
+        course_reverse.reverse_plan(run, {}, _reverse_contract(), SimpleNamespace(model_dump=lambda: {}), "")
+    )
+    assert len(attempts) == 2
+    revision = [data for role, data in run.calls if role == "reverse_outline"][1]
+    assert "里程碑" in revision["review_feedback"] or "milestone_carry_forward" in revision["review_feedback"]
+    assert compiled["review"] == {"findings": []}

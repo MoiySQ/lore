@@ -249,9 +249,10 @@ test("AI 开课切到课程库后保留草稿，生成后可打开课件", async
   await expect(page.getByRole("link", {name: "开始第一课"})).toBeVisible({timeout: 30000});
   await expect(page.getByRole("progressbar", {name: "生成进度"})).toHaveAttribute("value", "4");
   await expect(page.getByText("课程设计 · 2 节")).toBeVisible();
-  await page.getByText("生成统计与质量检查", {exact: true}).click();
-  await expect(page.getByTestId("reverse-strategy")).toContainText("课程反推引擎");
-  await expect(page.getByTestId("reverse-strategy")).toContainText("引擎校验评分 100 分");
+  await page.locator(".course-task details summary").filter({hasText: "生成统计"}).click();
+  await expect(page.getByTestId("reverse-strategy")).toContainText("反推课程设计");
+  await expect(page.getByTestId("reverse-strategy")).not.toContainText("引擎校验评分");
+  await expect(page.getByText("生成统计与质量检查")).toHaveCount(0);
   await page.getByText("能力与依赖 · 2 项").click();
   await expect(page.getByText("前置 · 辨认请求记录 1", {exact: true})).toBeVisible();
   expect(submits).toHaveLength(1);
@@ -392,7 +393,7 @@ test("生成任务展示实时统计，切换工作区后仍可跟踪", async ({
   await expect(page.getByRole("progressbar")).toHaveAttribute("value", "1");
 });
 
-test("规划失败时可查看检查记录，课程入口保持锁定", async ({page}) => {
+test("规划失败时只展示用户提示并可下载运行日志，课程入口保持锁定", async ({page}) => {
   await page.route("**/api/course-jobs", route => route.fulfill({json: {
     id: "draft", status: "failed", stage: "暂时无法开课", error: "第 2 阶段未通过检查。",
     ready: false, started: false, course: null, goal: "学日志分析", depth: "自动",
@@ -400,10 +401,18 @@ test("规划失败时可查看检查记录，课程入口保持锁定", async ({
       target: "阶段二", perspective: "验收", issue: "缺少独立样本", fix: "更换输入文件并独立验收",
     }]},
   }}));
+  await page.route("**/api/course-jobs/draft/runtime-log", route => route.fulfill({
+    status: 200, contentType: "text/plain; charset=utf-8", body: "outline_review blocked: detail",
+  }));
   await page.goto("/generate?view=task");
-  await expect(page.getByRole("alert").filter({hasText: "第 2 阶段未通过检查。"})).toBeVisible();
-  await page.getByText("生成统计与质量检查", {exact: true}).click();
-  await expect(page.getByText("更换输入文件并独立验收")).toBeVisible();
+  await expect(page.getByRole("alert").filter({hasText: "这次生成没有成功"})).toBeVisible();
+  await expect(page.getByText("更换输入文件并独立验收")).toHaveCount(0);
+  await expect(page.getByText("第 2 阶段未通过检查。")).toHaveCount(0);
+  await page.locator(".course-task details summary").filter({hasText: "生成统计"}).click();
+  await expect(page.getByText("更换输入文件并独立验收")).toHaveCount(0);
+  const downloading = page.waitForEvent("download");
+  await page.getByRole("button", {name: "下载运行日志"}).click();
+  expect((await downloading).suggestedFilename()).toBe("lore-course-job-draft.log");
   await expect(page.getByRole("button", {name: "继续规划大纲"})).toBeVisible();
   await expect(page.getByRole("link", {name: "开始第一课"})).toHaveCount(0);
 });

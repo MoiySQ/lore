@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { COURSE_TASK_URL } from "@/lib/courseRoutes";
 import { api } from "@/lib/api";
-import { friendlyError, lessonURL, type CourseJob } from "@/lib/learning";
+import { friendlyError, lessonURL, publicJobError, type CourseJob } from "@/lib/learning";
 import { useStudio } from "./CourseStudio";
 import { Action } from "./LearningUI";
+import { RuntimeLogDownload } from "./RuntimeLogDownload";
 
 export function CourseJobHistory({slug}: {slug?: string}) {
   const {job, busy, retry} = useStudio();
@@ -90,6 +91,7 @@ export function CourseJobHistory({slug}: {slug?: string}) {
               entry.status === "failed" ? "失败" : entry.stage}</span>
             {entry.status === "failed" && <Action tone="subtle" busy={retrying === entry.id}
               disabled={busy || !!retrying} onClick={() => void retryTask(entry.id)}>恢复</Action>}
+            {entry.status === "failed" && <RuntimeLogDownload jobId={entry.id}/>}
           </li>)}
         </ul>}
       </div>}
@@ -115,23 +117,23 @@ export function CourseJobHistory({slug}: {slug?: string}) {
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="break-words opacity-75">{entry.stage}
-              {entry.phase ? ` · ${entry.phase}` : ""}
               {entry.attempt && entry.attempt > 1 ? ` · 第 ${entry.attempt} 次` : ""}
             </p>
             {entry.metrics?.estimated_cost_usd != null &&
-              <p className="text-xs opacity-60">预计成本 ${entry.metrics.estimated_cost_usd.toFixed(4)}
-                {entry.metrics.routes ? ` · ${Object.entries(entry.metrics.routes).map(([key, value]) => `${key} ${value}`).join(" / ")}` : ""}
-              </p>}
+              <p className="text-xs opacity-60">预计成本 ${entry.metrics.estimated_cost_usd.toFixed(4)}</p>}
             {entry.fallback_model && <p className="text-xs text-[var(--link)]">已切换模型：{entry.fallback_model}</p>}
-            {entry.error && <p className="break-words">{entry.error}</p>}
+            {entry.error && <p className="break-words">{publicJobError(entry.error)}</p>}
           </div>
-          {entry.ready && entry.course
-            ? <Link className="text-[var(--link)] underline" href={lessonURL(entry.course.target)}>打开课件</Link>
-            : (entry.status === "failed" || entry.status === "cancelled")
-              ? <Action tone="subtle" busy={retrying === entry.id} disabled={busy || !!retrying}
-                  onClick={() => void retryTask(entry.id)}>恢复任务</Action>
-              : (entry.status === "queued" || entry.status === "running" || entry.status === "cancelling") &&
-                <Link className="text-[var(--link)] underline" href={COURSE_TASK_URL}>查看任务</Link>}
+          <div className="flex flex-wrap items-center gap-2">
+            {entry.ready && entry.course
+              ? <Link className="text-[var(--link)] underline" href={lessonURL(entry.course.target)}>打开课件</Link>
+              : (entry.status === "failed" || entry.status === "cancelled")
+                ? <Action tone="subtle" busy={retrying === entry.id} disabled={busy || !!retrying}
+                    onClick={() => void retryTask(entry.id)}>恢复任务</Action>
+                : (entry.status === "queued" || entry.status === "running" || entry.status === "cancelling") &&
+                  <Link className="text-[var(--link)] underline" href={COURSE_TASK_URL}>查看任务</Link>}
+            {entry.status === "failed" && <RuntimeLogDownload jobId={entry.id}/>}
+          </div>
             </div>
           </details>
         </li>)}

@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from . import concurrency, config, curriculum_store as cs, errors, llm, model_calling, workspace_ctx
+from . import concurrency, config, curriculum_store as cs, errors, llm, model_calling, runtime_log, workspace_ctx
 from . import course_compiler, course_facts, course_pipeline, course_runtime
 from .common import require_provider
 from .course_planning import LearningIntent, PlanningCancelled, plan_learning_course
@@ -210,10 +210,13 @@ def public_job(row: sqlite3.Row, snapshot: tuple | None = None) -> dict:
         or row["all_lessons"] and len(verified_for_job) != expected_count
     ):
         status, stage, error = "failed", "课件需要重新核验", "发布清单与当前课件不一致，请重新准备。"
+    if status in {"failed", "cancelled"}:
+        error = errors.sanitize_course_job_error(error)
     try:
         checkpoint = json.loads(row["content_checkpoint"]) if row["content_checkpoint"] else None
     except (TypeError, ValueError):
         checkpoint = None
+    checkpoint = _public_checkpoint(checkpoint, error, status)
     return {
         "id": row["id"], "status": status, "stage": stage, "error": error,
         "created_at": row["created"], "last_attempt_at": row["last_attempt"] or row["created"],
@@ -224,7 +227,7 @@ def public_job(row: sqlite3.Row, snapshot: tuple | None = None) -> dict:
         "all_lessons": bool(row["all_lessons"]),
         "completed_lessons": row["completed_lessons"],
         "model": json.loads(model_ref) if (model_ref := row["retry_model_ref"] or row["model_ref"]) else None,
-        "metrics": json.loads(row["metrics"]),
+        "metrics": _public_metrics(json.loads(row["metrics"])),
         "budget_usd": row["budget_usd"],
         "checkpoint": checkpoint,
         "phase": row["phase"] or (checkpoint or {}).get("phase", ""),
@@ -233,6 +236,38 @@ def public_job(row: sqlite3.Row, snapshot: tuple | None = None) -> dict:
         "resume_from": row["resume_from"] or (checkpoint or {}).get("resume_from", ""),
         "lesson_filter": lesson_filter if isinstance(lesson_filter, list) else [],
     }
+
+
+# 用户界面只需要进度、费用与结果概览。审校 findings、校验明细、
+# 模型失败回执属于运行期诊断，只写入 runtime-logs。
+_TECHNICAL_METRIC_KEYS = frozenset(
+    {"last_failure", "findings", "lesson_quality", "plan_quality", "repairs", "calls"}
+)
+
+
+def _public_metrics(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    return {key: value for key, value in raw.items() if key not in _TECHNICAL_METRIC_KEYS}
+
+
+def _log_stats(stats: Any) -> dict[str, Any]:
+    """Developer log view of generation stats; omits bulky per-call payloads."""
+    if not isinstance(stats, dict):
+        return {}
+    return {key: value for key, value in stats.items() if key not in {"calls", "contract", "domain"}}
+
+
+def _public_checkpoint(checkpoint: Any, error: str, status: str) -> Any:
+    if not isinstance(checkpoint, dict) or status not in {"failed", "cancelled"}:
+        return checkpoint
+    value = dict(checkpoint)
+    if "error" in value:
+        value["error"] = error or errors.sanitize_course_job_error(value.get("error"))
+    reasoning = value.get("reason")
+    if reasoning and errors.looks_technical_error(reasoning):
+        value.pop("reason", None)
+    return value
 
 
 def unpublished_slugs() -> set[str]:
@@ -414,6 +449,36 @@ def find(db, uid: str, key: str):
 def get_job(job_id: UUID):
     with database() as db:
         return public_job(find(db, account_id.get(), str(job_id)))
+
+
+def _legacy_runtime_log(row: sqlite3.Row) -> str:
+    """旧任务没有运行日志文件时，导出数据库里的原始运行信息。"""
+    payload = {
+        "job_id": row["id"], "status": row["status"], "stage": row["stage"], "phase": row["phase"],
+        "error": row["error"], "metrics": row["metrics"], "checkpoint": row["content_checkpoint"],
+    }
+    try:
+        raw = json.loads(row["metrics"])
+    except (TypeError, ValueError):
+        raw = row["metrics"]
+    payload["metrics"] = raw
+    text = json.dumps(payload, ensure_ascii=False, indent=2, default=str)
+    return f"{errors.redact_text(text, limit=0)}\n"
+
+
+@router.get("/{job_id}/runtime-log")
+def get_job_runtime_log(job_id: UUID):
+    key = str(job_id)
+    with database() as db:
+        row = find(db, account_id.get(), key)
+    content = runtime_log.read(key)
+    if content is None:
+        content = _legacy_runtime_log(row)
+    return Response(
+        content=content,
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="lore-course-job-{key}.log"'},
+    )
 
 
 def job_snapshot(slug: str, rows: list[sqlite3.Row]) -> tuple:
@@ -686,6 +751,8 @@ async def run(row: sqlite3.Row) -> None:
     trace_dir = config.DATA_DIR / "course-traces"
 
     def trace(event: str, **fields: Any) -> None:
+        # 运行日志始终写入应用数据目录；界面只展示友好结论。
+        runtime_log.append(key, event, elapsed_ms=round((time.monotonic() - started) * 1000), **fields)
         if not tracing:
             return
         packet = {"event": event, "elapsed_ms": round((time.monotonic() - started) * 1000), **fields}
@@ -697,7 +764,12 @@ async def run(row: sqlite3.Row) -> None:
             logger.debug("Could not write course trace", exc_info=True)
 
     trace("started", kind="lesson" if row["node_id"] else "course",
-          since_created_ms=max(0, round((time.time() - row["created"]) * 1000)))
+          since_created_ms=max(0, round((time.time() - row["created"]) * 1000)),
+          goal=row["goal"], level=row["level"], depth=row["depth"],
+          model_ref=row["retry_model_ref"] or row["model_ref"],
+          budget_usd=row["budget_usd"], all_lessons=bool(row["all_lessons"]),
+          regenerate=bool(row["regenerate"]), resume_from=row["resume_from"] or "",
+          node_id=row["node_id"] or "", lesson_filter=row["lesson_filter"] or "")
     trace_token = request_observer.set(trace) if tracing else None
     try:
         last_checkpoint: dict[str, Any] = json.loads(row["content_checkpoint"]) if row["content_checkpoint"] else {}
@@ -754,7 +826,7 @@ async def run(row: sqlite3.Row) -> None:
                     (stage, status, error, milestone, course_facts.canonical(checkpoint),
                      phase, attempt, fallback_model, resume_from, uid, key, status),
                 )
-        trace("job_status", stage=stage, status=status)
+        trace("job_status", stage=stage, status=status, error=error or None)
 
     provider = None
 
@@ -938,31 +1010,34 @@ async def run(row: sqlite3.Row) -> None:
     except JobCancelled:
         update("已停止生成，已保存的材料可以继续使用", "cancelled")
     except (HTTPException, concurrency.ConflictError) as exc:
-        message = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        code, message = errors.course_user_error(exc, course_saved=course_saved)
+        runtime_log.log_exception(key, "job_failed", exc, code=code,
+                                  phase=last_checkpoint.get("phase") or "job",
+                                  course_saved=course_saved)
         update("课件尚未完成" if course_saved else "暂时无法开课", "failed", message,
                checkpoint={**last_checkpoint, "status": "failed",
-                           "phase": last_checkpoint.get("phase") or "job", "error": message})
+                           "phase": last_checkpoint.get("phase") or "job",
+                           "error_code": code, "error": message})
     except Exception as exc:
         logger.exception("Course job failed: %s", key)
+        code, message = errors.course_user_error(exc, course_saved=course_saved)
         normalized = errors.from_exception(
             exc,
             phase="course_job",
             operation="course_generation",
             source="course_jobs",
         )
-        # Keep a stable machine-readable code in the persisted task error. The
-        # human summary remains concise while protocol failures, timeouts and
-        # upstream transport failures stay distinguishable for recovery UI and
-        # metrics. Details are already redacted by ErrorInfo.
-        message = f"[{normalized.code}] {normalized.summary}"
-        if normalized.detail and normalized.code == errors.CODE_PROVIDER_PROTOCOL:
-            message += f" {normalized.detail[:300]}"
-        error_code = normalized.code
+        runtime_log.log_exception(
+            key, "job_failed", exc, code=code, normalized_code=normalized.code,
+            normalized_summary=normalized.summary, normalized_detail=normalized.detail,
+            phase=last_checkpoint.get("phase") or normalized.phase, course_saved=course_saved,
+            stats=_log_stats(meter.stats),
+        )
         update("课件尚未完成" if course_saved else "暂时无法开课",
                "failed", message, checkpoint={
                    **last_checkpoint, "status": "failed",
                    "phase": last_checkpoint.get("phase") or normalized.phase,
-                   "error_code": error_code, "error": normalized.summary,
+                   "error_code": code, "error": message,
                })
     finally:
         trace("finished")
