@@ -45,6 +45,7 @@
 - 评审提示明确：带 workspace 的示范数据由引擎在示范前自动插入可见换行/Tab 图示与精确 PowerShell 写入命令，课件解释中写“系统会在示范前准备好 data.txt/输入材料”并省略重复手工创建步骤属于合法表述，不得因此判 blocking；只有计划明确要求学员亲手建文件或练习要求自行修改/改名/恢复而正文未给步骤时才检查手动步骤。
 - `tests/test_trials.py` 覆盖输出围栏识别、首次使用扫描、Tab 契约归一化、计划算术自洽、改名恢复流程、其他文件行数忽略、复习课 strip 解释与改名回退语义（引擎测试 142 项全部通过）。
 - 2026-12-23 真实验证：`deepseek-v4.1-flash-1214` 生成 Python 24 课长课（8 批×3 课，`qwen3.8-flash` 独立评审），最终 `complete=true`、`release_approved=true`、`lessons=24`、`minimum_review_score=95`、结构校验 `passed=true score=1.0`、`unresolved=[]`；运行产物在 `.runs/stage3-long-v47`（不入库）。
+- 2026-12-23 清链后的后端真实模型回归（`backend/scripts/verify_course_compiler.py python --all`，隔离目录 `lore-compiler-all-b44657cf`）：`deepseek-v4.1-flash-1214` 生成并验证全部 3 课，`status=ready`、`engine_score=1.0`、`engine_findings=0`、质量评估 `status=passed score=100`、`checked_lessons=3`、`exercise_count=9`，全部阅读正文、练习即时反馈与验收入口通过；16 次请求、73.45 秒、0 次修订。
 
 接入后端后的真实模型端到端验证（2026-12-22，`backend/scripts/verify_course_compiler.py python --all`，使用本机桌面设置中的 `deepseek-v4.1-flash-1214`，隔离临时目录 `lore-compiler-iaer2dlm`）：
 
