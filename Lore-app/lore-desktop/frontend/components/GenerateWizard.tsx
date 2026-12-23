@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowUp, BookOpen, ChartNoAxesCombined, Check, ClipboardList, CodeXml, Languages, Loader2, RotateCw, Sparkles, WandSparkles, SlidersHorizontal, Activity, MessageCircle, Globe } from "lucide-react";
-import { lessonURL, publicJobError } from "@/lib/learning";
+import { lessonURL, publicJobError, type CourseEstimate } from "@/lib/learning";
 import { ContractDetails, CourseDesignDetails, DomainDetails } from "./CourseDesignDetails";
 import { CourseJobHistory } from "./CourseJobHistory";
 import { RuntimeLogDownload } from "./RuntimeLogDownload";
@@ -219,6 +219,32 @@ function CourseTask({children, hasModelNotice}: {children: ReactNode; hasModelNo
             ? `部分调用未配置价格，已估算约 $${((metrics.estimated_cost_usd ?? 0)).toFixed(4)}`
             : `已用约 $${((metrics.estimated_cost_usd ?? 0)).toFixed(4)}`}
         </p>}
+        {metrics.cost_by_stage && <div className="job-metrics mt-2" data-testid="cost-by-stage">
+          {([
+            ["课程设计", metrics.cost_by_stage.design],
+            ["课时生成", metrics.cost_by_stage.lessons],
+            ["复核", metrics.cost_by_stage.review],
+          ] as const).map(([label, stage]) => <div key={label}>
+            <span>{label}（{stage.requests} 次）</span>
+            <strong>{stage.estimated_cost_usd == null ? `— · ${Math.round(stage.seconds)} 秒`
+              : `$${stage.estimated_cost_usd.toFixed(4)} · ${Math.round(stage.seconds)} 秒`}</strong>
+          </div>)}
+        </div>}
+      </section>}
+      {job.estimate && job.estimate.ready !== false && job.estimate.lesson_count > 0 && <section className="job-telemetry" aria-label="生成前估算" data-testid="job-estimate">
+        <h3>生成前估算</h3>
+        <div className="job-metrics">
+          {[
+            ["规划节点", job.estimate.lesson_count],
+            ["本次生成", `${job.estimate.lessons_generated} 节`],
+            ["预计耗时", `${Math.round(job.estimate.duration_seconds_low / 60)}–${Math.round(job.estimate.duration_seconds_high / 60)} 分钟`],
+            ["预计费用", job.estimate.pricing_status === "estimated" && job.estimate.cost_usd_low != null
+              ? `$${job.estimate.cost_usd_low.toFixed(3)}–$${(job.estimate.cost_usd_high ?? 0).toFixed(3)}`
+              : "仅 token 估算"],
+            ["预计请求", `${job.estimate.requests} 次`],
+          ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
+        </div>
+        <p className="mt-2 text-xs leading-5 text-secondary">估算基于课程契约和实测单位成本，实际费用受缓存命中、修订轮数和模型价格影响。</p>
       </section>}
       {job.checkpoint && job.checkpoint.status !== "running" && job.checkpoint.status !== "ready" && <p className="mt-2 text-xs text-secondary">
         {job.checkpoint.status === "retrying" ? "正在根据复核意见修订" : job.checkpoint.status === "failed" ? "失败节点已记录，可从已完成课时继续" : ""}
@@ -276,12 +302,36 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
   const input = useRef<HTMLTextAreaElement>(null);
   const ready = !!brief && !brief.question;
   const text = brief ? answer : goal;
+  const [estimate, setEstimate] = useState<CourseEstimate | null>(null);
   useEffect(() => {
     if (brief && !asking) {
       input.current?.focus({preventScroll: true});
       input.current?.scrollIntoView({block: "nearest"});
     }
   }, [brief, asking]);
+  useEffect(() => {
+    if (!ready || !brief?.contract || !selectedModel || typeof api.estimateCourseJob !== "function") {
+      setEstimate(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      api.estimateCourseJob({
+        goal: (brief.summary ?? goal).trim(), level: brief.level ?? "自动判断",
+        web_search: webSearch, all_lessons: allLessons, model: selectedModel, depth: "自动",
+        contract: brief.contract, budget_usd: budgetUsd,
+      }).then(result => {
+        if (!controller.signal.aborted) setEstimate(result?.ready === false ? null : result);
+      }).catch(() => {
+        if (!controller.signal.aborted) setEstimate(null);
+      });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [ready, brief?.contract, brief?.summary, brief?.level, goal, webSearch, allLessons,
+    selectedModel?.provider_id, selectedModel?.model, selectedModel?.reasoning_variant, budgetUsd]);
   return <form className="course-assistant" inert={!hydrated}
       onSubmit={event => {
         event.preventDefault();
@@ -312,6 +362,20 @@ function CourseAssistant({selectedModel, modelField, modelNotice, hydrated}: {
           {brief && !asking && <div className="course-confirmation">
             <p className="font-medium">{ready ? "请确认课程需求" : "已了解的需求"} · {brief.level}</p>
             <p className="mt-1">{brief.summary}</p>
+            {ready && estimate && estimate.lesson_count > 0 && <div className="mt-3 rounded-xl border p-3 text-xs leading-5" data-testid="course-estimate">
+              <p className="font-medium">生成前估算：规划 {estimate.lesson_count} 个节点 · 本次生成 {estimate.lessons_generated} 节 · 预计 {Math.round(estimate.duration_seconds_low / 60)}–{Math.round(estimate.duration_seconds_high / 60)} 分钟</p>
+              <p className="mt-1">
+                {estimate.pricing_status === "estimated" && estimate.cost_usd_low != null
+                  ? `预计费用 $${estimate.cost_usd_low.toFixed(3)}–$${(estimate.cost_usd_high ?? 0).toFixed(3)}（期望约 $${(estimate.cost_usd_expected ?? 0).toFixed(3)}），约 ${estimate.requests} 次模型请求。`
+                  : `当前模型未配置价格，仅估算约 ${estimate.requests} 次请求 / ${(estimate.prompt_tokens + estimate.completion_tokens).toLocaleString()} token。`}
+              </p>
+              {!!estimate.assumptions?.length && <details className="mt-1">
+                <summary className="cursor-pointer text-[var(--link)]">估算依据</summary>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4 opacity-75">
+                  {estimate.assumptions.map((item, index) => <li key={index}>{item}</li>)}
+                </ul>
+              </details>}
+            </div>}
             {ready && <Action className="mt-3" disabled={busy || !selectedModel || !!answer.trim()} onClick={() => {
               if (selectedModel) {
                 void start(selectedModel);

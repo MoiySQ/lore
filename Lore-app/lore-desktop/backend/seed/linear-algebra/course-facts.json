@@ -1,0 +1,232 @@
+{
+  "version": "course-compiler.4",
+  "contract": {
+    "subject": "线性代数",
+    "level": "未标注（迁移课程）",
+    "known": [],
+    "environment": "本机学习环境（由旧课程迁移，具体工具以课程说明为准）",
+    "deliverable": "把公式里的向量与矩阵读成具体的东西：方程组的解有几个、一个矩阵把空间变成了什么样（线性代数零基础起步，每周 3~4 次、每次 40 分钟，一个知识点一节课）",
+    "must_have": [
+      "向量与线性组合",
+      "矩阵与线性变换",
+      "高斯消元与解的结构",
+      "基、维数与坐标",
+      "特征值与特征向量"
+    ],
+    "acceptance": [
+      "完成每节课的练习与阶段验收",
+      "提交并说明最终学习成果"
+    ],
+    "constraints": [],
+    "assumptions": [],
+    "out_of_scope": [],
+    "minutes_per_lesson": 40,
+    "lessons": 5,
+    "route": "自动"
+  },
+  "plan": {
+    "project": {
+      "files": [],
+      "interfaces": [],
+      "formats": [],
+      "environments": [],
+      "plugins": []
+    },
+    "capabilities": [
+      {
+        "id": "vector.space",
+        "name": "向量与线性组合",
+        "requires": [],
+        "evidence": "能把方程组读成列向量的线性组合，并说清线性无关的几何含义",
+        "transfer": "能把方程组读成列向量的线性组合，并说清线性无关的几何含义",
+        "covers": [
+          1
+        ],
+        "kind": "concept",
+        "verification": "rubric",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "matrix.transform",
+        "name": "矩阵与线性变换",
+        "requires": [],
+        "evidence": "能把矩阵读成对空间的变换，并说出秩与零空间的含义",
+        "transfer": "能把矩阵读成对空间的变换，并说出秩与零空间的含义",
+        "covers": [
+          2
+        ],
+        "kind": "concept",
+        "verification": "rubric",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "system.elimination",
+        "name": "高斯消元与解的结构",
+        "requires": [],
+        "evidence": "能手写消元把线性方程组解出来，并判断解的存在性与自由度",
+        "transfer": "能手写消元把线性方程组解出来，并判断解的存在性与自由度",
+        "covers": [
+          3
+        ],
+        "kind": "procedure",
+        "verification": "artifact_evidence",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "space.basis",
+        "name": "基、维数与坐标",
+        "requires": [],
+        "evidence": "能为一组向量求基与维数，并在给定基下写出坐标",
+        "transfer": "能为一组向量求基与维数，并在给定基下写出坐标",
+        "covers": [
+          4
+        ],
+        "kind": "concept",
+        "verification": "rubric",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "eigen.basic",
+        "name": "特征值与特征向量",
+        "requires": [],
+        "evidence": "能用特征分解解释一个真实变化过程（如人口迁移或图像压缩）",
+        "transfer": "能用特征分解解释一个真实变化过程（如人口迁移或图像压缩）",
+        "covers": [
+          5
+        ],
+        "kind": "construction",
+        "verification": "artifact_evidence",
+        "interfaces": [],
+        "formats": []
+      }
+    ],
+    "milestones": [
+      {
+        "id": "legacy.stage.001",
+        "deliverable": "把 2×2 方程组写成两列的线性组合，用 Python 把组合算出来验证答案，再判断一个给定向量的方程组有没有解",
+        "evidence": [
+          "能把方程组读成列向量的线性组合，并说清线性无关的几何含义",
+          "提交《向量与线性组合》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "向量与线性组合",
+            "teaches": [
+              "vector.space"
+            ],
+            "goal": "能把方程组读成列向量的线性组合，并说清线性无关的几何含义",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.002",
+        "deliverable": "给一个把平面压成一条直线的矩阵，手算它把三个具体向量送到了哪里，再解释秩与零空间各是几维",
+        "evidence": [
+          "能把矩阵读成对空间的变换，并说出秩与零空间的含义",
+          "提交《矩阵与线性变换》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "矩阵与线性变换",
+            "teaches": [
+              "matrix.transform"
+            ],
+            "goal": "能把矩阵读成对空间的变换，并说出秩与零空间的含义",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.003",
+        "deliverable": "先手算一个 3×3 方程组的消元全过程，再到 lab 里把 rref 与 solve 实现出来，让三种解的情形都通过断言",
+        "evidence": [
+          "能手写消元把线性方程组解出来，并判断解的存在性与自由度",
+          "提交《高斯消元与解的结构》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "高斯消元与解的结构",
+            "teaches": [
+              "system.elimination"
+            ],
+            "goal": "能手写消元把线性方程组解出来，并判断解的存在性与自由度",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.004",
+        "deliverable": "从四个三维向量里挑出一组基，把剩下的那个写成这组基的坐标，再用 lab 里的 pivot_columns 核对",
+        "evidence": [
+          "能为一组向量求基与维数，并在给定基下写出坐标",
+          "提交《基、维数与坐标》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "基、维数与坐标",
+            "teaches": [
+              "space.basis"
+            ],
+            "goal": "能为一组向量求基与维数，并在给定基下写出坐标",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.005",
+        "deliverable": "为一个可复现的变化过程（人口迁移或图像压缩）写出状态转移矩阵，用特征分解解释长期走向，并用代码验证",
+        "evidence": [
+          "能用特征分解解释一个真实变化过程（如人口迁移或图像压缩）",
+          "提交《特征值与特征向量》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "特征值与特征向量",
+            "teaches": [
+              "eigen.basic"
+            ],
+            "goal": "能用特征分解解释一个真实变化过程（如人口迁移或图像压缩）",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      }
+    ],
+    "final_checks": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "domain": {
+    "domain_id": "general",
+    "artifact_mode": "作品",
+    "verification_mode": "hybrid",
+    "risk_level": "low",
+    "source_policy": [
+      "教材",
+      "权威参考资料"
+    ],
+    "toolchain": [],
+    "common_misconceptions": []
+  },
+  "research_hash": "",
+  "designs": {},
+  "terms": []
+}

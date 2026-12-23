@@ -17,7 +17,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from . import concurrency, config, curriculum_store as cs, errors, llm, model_calling, runtime_log, workspace_ctx
-from . import course_compiler, course_facts, course_pipeline, course_runtime
+from . import course_compiler, course_estimate, course_facts, course_pipeline, course_runtime
 from .common import require_provider
 from .course_planning import LearningIntent, PlanningCancelled, plan_learning_course
 from .device_context import teaching_context
@@ -228,6 +228,7 @@ def public_job(row: sqlite3.Row, snapshot: tuple | None = None) -> dict:
         "completed_lessons": row["completed_lessons"],
         "model": json.loads(model_ref) if (model_ref := row["retry_model_ref"] or row["model_ref"]) else None,
         "metrics": _public_metrics(json.loads(row["metrics"])),
+        "estimate": course_estimate.estimate_for_row(row),
         "budget_usd": row["budget_usd"],
         "checkpoint": checkpoint,
         "phase": row["phase"] or (checkpoint or {}).get("phase", ""),
@@ -248,7 +249,37 @@ _TECHNICAL_METRIC_KEYS = frozenset(
 def _public_metrics(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return {}
-    return {key: value for key, value in raw.items() if key not in _TECHNICAL_METRIC_KEYS}
+    public = {key: value for key, value in raw.items() if key not in _TECHNICAL_METRIC_KEYS}
+    calls = raw.get("calls")
+    if isinstance(calls, list) and calls:
+        stages = {
+            "design": {"requests": 0, "seconds": 0.0, "estimated_cost_usd": 0.0, "priced": 0},
+            "lessons": {"requests": 0, "seconds": 0.0, "estimated_cost_usd": 0.0, "priced": 0},
+            "review": {"requests": 0, "seconds": 0.0, "estimated_cost_usd": 0.0, "priced": 0},
+        }
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            role = str(call.get("role") or "")
+            stage = "design" if role in {"contract", "reverse_assess", "reverse_outline", "reverse_review"} else (
+                "review" if role == "review" else "lessons")
+            bucket = stages[stage]
+            bucket["requests"] += 1
+            bucket["seconds"] += float(call.get("ms") or 0) / 1000
+            cost = call.get("estimated_cost_usd")
+            if isinstance(cost, (int, float)):
+                bucket["estimated_cost_usd"] += float(cost)
+                bucket["priced"] += 1
+        public["cost_by_stage"] = {
+            name: {
+                "requests": value["requests"],
+                "seconds": round(value["seconds"], 1),
+                "estimated_cost_usd": (round(value["estimated_cost_usd"], 6)
+                                       if value["priced"] else None),
+            }
+            for name, value in stages.items()
+        }
+    return public
 
 
 def _log_stats(stats: Any) -> dict[str, Any]:
@@ -362,6 +393,17 @@ class RetryRequest(BaseModel):
     budget_usd: float | None = Field(default=None, gt=0, le=1000)
 
 
+@router.post("/estimate")
+def estimate_course_job(request: CourseRequest):
+    """Forecast requests, cost and time before the user starts a course job."""
+    if request.contract is None:
+        return {"ready": False, "reason": "请先完成课程需求梳理。"}
+    provider = job_provider(request.model)
+    return course_estimate.estimate_course(
+        request, request.contract, model=str(provider.get("model") or ""),
+    )
+
+
 def job_provider(model: ActiveRef | None) -> dict[str, Any]:
     if model is None or is_fixture_mode():
         return require_provider()
@@ -451,29 +493,14 @@ def get_job(job_id: UUID):
         return public_job(find(db, account_id.get(), str(job_id)))
 
 
-def _legacy_runtime_log(row: sqlite3.Row) -> str:
-    """旧任务没有运行日志文件时，导出数据库里的原始运行信息。"""
-    payload = {
-        "job_id": row["id"], "status": row["status"], "stage": row["stage"], "phase": row["phase"],
-        "error": row["error"], "metrics": row["metrics"], "checkpoint": row["content_checkpoint"],
-    }
-    try:
-        raw = json.loads(row["metrics"])
-    except (TypeError, ValueError):
-        raw = row["metrics"]
-    payload["metrics"] = raw
-    text = json.dumps(payload, ensure_ascii=False, indent=2, default=str)
-    return f"{errors.redact_text(text, limit=0)}\n"
-
-
 @router.get("/{job_id}/runtime-log")
 def get_job_runtime_log(job_id: UUID):
     key = str(job_id)
     with database() as db:
-        row = find(db, account_id.get(), key)
+        find(db, account_id.get(), key)
     content = runtime_log.read(key)
     if content is None:
-        content = _legacy_runtime_log(row)
+        raise HTTPException(404, "找不到运行日志。")
     return Response(
         content=content,
         media_type="text/plain; charset=utf-8",

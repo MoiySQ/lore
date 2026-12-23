@@ -40,9 +40,30 @@ export type CourseOutlineNode = {id: string; title: string; objective: string; k
   prerequisites?: string[]; teaches?: string[]; requires?: string[]; checkpoint?: {task: string; variant: string; evidence: string} | null};
 export type CourseJobCourse = {name: string; lessons: string[]; target: LessonTarget; purpose?: string; depth?: string; tool?: string;
   contract?: LearningContract; domain?: DomainProfile; project?: CourseDesign["project"]; capabilities?: CourseCapability[]; milestones?: CourseMilestone[];
-  final_checks?: number[]; outline?: CourseOutlineNode[]; design?: CourseDesign};
+  final_checks?: number[]; outline?: CourseOutlineNode[]; design?: CourseDesign; research?: import("./types").CourseDetail["research"]};
 export type CourseTurn = {question: string; answer: string};
 export type CourseBrief = {summary: string; level: string; question: string; choices: string[]; contract?: LearningContract | null};
+export type CostStage = {requests: number; seconds: number; estimated_cost_usd: number | null};
+export type CourseEstimate = {
+  ready?: boolean;
+  reason?: string;
+  lesson_count: number;
+  lessons_generated: number;
+  all_lessons: boolean;
+  web_search: boolean;
+  model?: string;
+  requests: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  pricing_status: "estimated" | "token_only";
+  currency?: string | null;
+  cost_usd_low: number | null;
+  cost_usd_high: number | null;
+  cost_usd_expected: number | null;
+  duration_seconds_low: number;
+  duration_seconds_high: number;
+  assumptions?: string[];
+};
 export type CourseJob = {
   depth?: string;
   id: string;
@@ -69,6 +90,7 @@ export type CourseJob = {
   ready: boolean;
   started: boolean;
   course: CourseJobCourse | null;
+  estimate?: CourseEstimate | null;
   metrics?: {requests: number; prompt_tokens: number; completion_tokens: number; hits: number; shared: number; revisions: number;
     approved: number; schema_failures: number; fact_failures: number; seconds?: number; used?: Record<string, number>;
     missing?: string; contract?: LearningContract; domain?: DomainProfile; proposals?: number; milestones?: number;
@@ -91,6 +113,7 @@ export type CourseJob = {
     calls?: {role: string; status: string; ms: number; prompt_tokens?: number; completion_tokens?: number}[];
     estimated_cost_usd?: number; pricing_status?: "estimated" | "partial" | "token_only" | "unknown";
     routes?: Record<string, number>;
+    cost_by_stage?: {design: CostStage; lessons: CostStage; review: CostStage};
     priced_calls?: number; unpriced_calls?: number};
 };
 

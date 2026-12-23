@@ -299,10 +299,15 @@ export interface CourseDetail {
   recommendation?: LessonRecommendation;
   research?: {
     status: "available" | "unavailable" | "disabled";
+    search_status?: "ok" | "partial" | "failed" | "disabled";
     searched_on: string;
-    sources: Array<{title: string; url: string}>;
+    provider?: string;
+    query_plan?: string[];
+    query_results?: Array<{query: string; provider: string; status: "ok" | "empty" | "failed"; result_count: number; error?: string}>;
+    failure_reason?: string;
+    sources: Array<{title: string; url: string; source_type?: "official" | "educational" | "reference" | "community" | "unknown"; fetched_on?: string}>;
     research_summary?: string;
-    evidence_chunks?: Array<{text: string; url: string; content_hash: string}>;
+    evidence_chunks?: Array<{text: string; url: string; content_hash: string; source_type?: string; fetched_on?: string}>;
   } | null;
   graph: { nodes: GraphNode[]; edges: GraphEdge[] };
   environments?: import("./learning").CourseEnvironment[];

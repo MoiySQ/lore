@@ -91,6 +91,36 @@ def test_cache_key_includes_repair_rule(calls):
     assert run.stats["hits"] == 1
 
 
+def test_blocking_reverse_review_is_never_cached_and_retry_calls_model_again(tmp_path, monkeypatch):
+    from app.course_reverse import ReverseReview
+
+    replies = [
+        '{"findings":[{"severity":"blocking","category":"load","evidence":"第 1 课过载",'
+        '"suggestion":"拆分第 1 课","lessons":[1]}]}',
+        '{"findings":[]}',
+    ]
+    seen = []
+
+    async def reply(provider, messages, **options):
+        seen.append(messages)
+        return replies[min(len(seen) - 1, len(replies) - 1)]
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    data = {"outline": {"lessons": [{"id": "cap.1"}]}}
+    first = asyncio.run(run.call(PROVIDER, "reverse_review", data, ReverseReview))
+    assert first.findings and first.findings[0].severity == "blocking"
+    # Retrying the same revision must not replay the cached blocking verdict.
+    second = asyncio.run(run.call(PROVIDER, "reverse_review", data, ReverseReview))
+    assert second.findings == []
+    assert len(seen) == 2 and run.stats["hits"] == 0
+    third = asyncio.run(run.call(PROVIDER, "reverse_review", data, ReverseReview))
+    assert third.findings == [] and len(seen) == 2
+    assert run.stats["hits"] == 1
+
+
 def test_shared_request_and_cancelled_owner(calls, monkeypatch):
     async def scenario():
         run = runtime.Run()

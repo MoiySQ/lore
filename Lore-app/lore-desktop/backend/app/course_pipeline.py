@@ -37,8 +37,6 @@ async def plan(intent, slug, provider, update, check):
 
     run = current.get() or Run(check=check)
     device = system_information()
-    research = await course_research.find(intent.goal, enabled=intent.web_search)
-    research.device = device
     update("整理学习契约与验收目标")
     def validate_contract(value):
         value.validate_goal(intent.goal)
@@ -48,6 +46,14 @@ async def plan(intent, slug, provider, update, check):
     validate_contract(contract)
     if intent.level != "自动判断":
         contract.level = intent.level
+    # Research uses the clarified subject, after the contract exists.  Doing it
+    # before the contract produced noisy queries from the raw sentence and made
+    # every later prompt carry unrelated pages.
+    update("检索与学习目标相关的权威资料")
+    research = await course_research.find(
+        intent.goal, enabled=intent.web_search, subject=contract.subject,
+    )
+    research.device = device
     strategy = PlanningStrategy.select(intent, contract)
     contract.route = strategy.depth
     count = strategy.lesson_count(len(contract.must_have), lesson_scope_units(contract.must_have))

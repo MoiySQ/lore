@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "source": "curriculum.yaml",
+  "facts_hash": "e251ad59c4c21efbd35f4555678dc4d5f4827131f9c630b3c395edcf4f2edcf6",
+  "artifacts": {
+    "lessons/0001-net.layers.md": "b2de8da99cce86fb2ea7a037fad66c5ea0dd8301693947b3673e316c3790e7a8",
+    "lessons/0001-net.layers.quiz.json": "0ff340ea1893e69802f00decd5ae9993b658ac560741bbc60b5fcca8144d7b5c",
+    "lessons/0002-net.link.md": "0e14d2c29454224e1f2d7e48cb746415b9cab9bcd3801d1f33e6d40bb5303c7f",
+    "lessons/0002-net.link.quiz.json": "5f16e8349f9e35908f68b485142732f71fdb5fa8dc09c654cd4a7970f6d32fae",
+    "lessons/0003-net.ip.md": "fff6a8ad866a32b47a8e8b2d97539e11c994bcd6d2a991a044b32d1b1bed4ee8",
+    "lessons/0003-net.ip.quiz.json": "f2295eaeb338c11e3c648efd43734d9a984a38ca7a474297e0ccbb4693f40b26"
+  }
+}

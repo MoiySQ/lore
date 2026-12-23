@@ -1,15 +1,63 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from uuid import uuid4
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app import config, course_research
 from app.desktop_app import app as desktop_app
 from app.lesson_visuals import render_flows
+
+
+@pytest.fixture(autouse=True)
+def _isolated_cache(monkeypatch):
+    from app import course_runtime
+
+    monkeypatch.setattr(course_runtime, "cache", lambda *_args, **_kwargs: None)
+
+
+def _rss(*items: tuple[str, str, str]) -> str:
+    entries = "".join(
+        f"<item><title>{title}</title><link>{url}</link><description>{desc}</description></item>"
+        for title, url, desc in items
+    )
+    return f"<rss><channel>{entries}</channel></rss>"
+
+
+def test_research_queries_are_topic_scoped_and_bounded():
+    queries = course_research._queries("我零基础，用 Windows 学 Python 做日志统计，导出 CSV")
+    assert len(queries) == 3
+    assert all("Windows" in query and "Python" in query for query in queries)
+    assert all("我零基础" not in query for query in queries)
+    assert "官方文档" in queries[0]
+    ai = course_research._queries("系统学习 AI 攻防与信息安全，方向两者兼顾，最终能独立完成综合项目")
+    assert len(ai) == 3 and all("AI" in query and "攻防" in query for query in ai)
+
+
+def test_relevance_requires_core_topic_coverage_not_one_platform_word():
+    goal = "我零基础，用 Windows 学 Python 做日志统计，导出 CSV"
+    irrelevant = course_research.Source(title="Windows CSV 工具", url="https://example.org/")
+    assert not course_research._relevant(goal, irrelevant)
+    relevant = course_research.Source(
+        title="Python 日志统计与 CSV 导出教程", url="https://example.org/python-csv",
+        snippet="在 Windows 上运行 Python 脚本，统计日志并导出 CSV")
+    assert course_research._relevant(goal, relevant)
+    portal = course_research.Source(
+        title="Bing 搜索结果", url="https://www.bing.com/search?q=python",
+        snippet="Python 日志统计 CSV")
+    assert not course_research._relevant(goal, portal)
+    assert course_research._relevant(
+        "我想学习线性代数", course_research.Source(title="线性代数教程", url="https://example.org/math"))
+    assert not course_research._relevant(
+        "我想学习线性代数", course_research.Source(title="Windows CSV 工具", url="https://example.org/"))
+    assert not course_research._relevant(
+        "零基础学 Python", course_research.Source(
+            title="C++ reference - cppreference.com", url="https://en.cppreference.com/w/"))
 
 
 def test_search_bounds_deduplicates_and_continues_on_failed_engine_request(monkeypatch):
@@ -20,59 +68,97 @@ def test_search_bounds_deduplicates_and_continues_on_failed_engine_request(monke
     def serve(request):
         requests.append(request)
         if request.url.host == "docs.python.org":
-            return httpx.Response(200, text="<html><p>Python installation documentation.</p></html>",
-                                  headers={"content-type": "text/html"})
+            return httpx.Response(
+                200,
+                text="<html><nav>menu</nav><main><p>Python installation documentation.</p></main></html>",
+                headers={"content-type": "text/html"},
+            )
         if "official" not in request.url.params["q"]:
             return httpx.Response(503)
-        return httpx.Response(200, text="""
-            <rss><channel>
-              <item><title>Python docs</title><link>https://docs.python.org/3/#install</link>
-                <description>Setup &lt;b&gt;steps&lt;/b&gt;</description></item>
-              <item><title>Duplicate</title><link>https://docs.python.org/3/</link></item>
-              <item><title>Windows AI tools</title><link>https://example.org/ai</link></item>
-              <item><title>Bad</title><link>javascript:alert(1)</link></item>
-            </channel></rss>
-        """)
+        return httpx.Response(200, text=_rss(
+            ("Python docs", "https://docs.python.org/3/#install", "Setup &lt;b&gt;steps&lt;/b&gt;"),
+            ("Duplicate", "https://docs.python.org/3/", ""),
+            ("Windows AI tools", "https://example.org/ai", ""),
+            ("Bad", "javascript:alert(1)", ""),
+        ))
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(serve))
     monkeypatch.setattr(course_research.httpx, "AsyncClient", lambda **_kwargs: client)
     assert asyncio.run(course_research.find("Python installation", enabled=False)).status == "disabled"
     assert requests == []
     result = asyncio.run(course_research.find("Python installation", enabled=True))
-    assert len(requests) == 3
+    # Three bounded search queries plus one trusted full-text fetch.
+    assert len(requests) == 4
     assert result.status == "available"
-    assert result.sources == [course_research.Source(
-        title="Python docs", url="https://docs.python.org/3/", snippet="Setup steps",
-    )]
+    assert result.search_status == "partial"
+    assert [s.url for s in result.sources] == ["https://docs.python.org/3/"]
+    assert result.sources[0].snippet == "Setup steps"
+    assert result.sources[0].source_type == "official"
     assert result.evidence_chunks[0].text == "Python installation documentation."
+    assert "menu" not in result.evidence_chunks[0].text
     assert result.evidence_chunks[0].content_hash
+    assert result.failure_reason
 
 
-def test_search_checks_topic_even_when_platform_matches():
-    goal = "我零基础，用 Windows 学 Python 做日志统计，导出 CSV"
-    source = course_research.Source(title="Windows CSV 工具", url="https://example.org/")
-    assert not course_research._relevant(goal, source)
-    assert course_research._relevant(goal, source.model_copy(update={"snippet": "在 Windows 上运行 Python3"}))
-    assert not course_research._relevant("我想学习线性代数", source)
-    assert course_research._relevant("我想学习线性代数", source.model_copy(update={"title": "线性代数教程"}))
+def test_searxng_primary_falls_back_to_bing_and_records_query_status(monkeypatch):
+    monkeypatch.setenv("LORE_SEARXNG_SEARCH_URL", "https://searx.example.org/search")
+    monkeypatch.setattr(course_research, "is_fixture_mode", lambda: False)
+
+    def serve(request):
+        if request.url.host == "searx.example.org":
+            return httpx.Response(503)
+        if request.url.host == "www.bing.com":
+            return httpx.Response(200, text=_rss(
+                ("Python 官方文档", "https://docs.python.org/3/", "Python 官方文档与安装"),
+            ))
+        return httpx.Response(404)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(serve))
+    monkeypatch.setattr(course_research.httpx, "AsyncClient", lambda **_kwargs: client)
+    result = asyncio.run(course_research.find("Python installation", enabled=True))
+    assert result.status == "available"
+    assert result.provider == "searxng+bing"
+    assert any(outcome.provider == "searxng" and outcome.status == "failed" for outcome in result.query_results)
+    assert any(outcome.provider == "bing" and outcome.status == "ok" for outcome in result.query_results)
+    assert result.sources[0].source_type == "official"
 
 
-def test_windows_guide_and_empty_search_results(monkeypatch):
+def test_all_search_failures_are_reported_without_leaking_internals(monkeypatch):
     monkeypatch.delenv("LORE_SEARXNG_SEARCH_URL", raising=False)
     monkeypatch.setattr(course_research, "is_fixture_mode", lambda: False)
-    async_client = httpx.AsyncClient
-    for status in (200, 503):
-        def serve(request):
-            if request.url.host == "docs.python.org":
-                return httpx.Response(status, text="<title>Windows &#8212; Python 文档</title>")
-            return httpx.Response(200, text="<rss><channel><item><title>无关内容</title>"
-                                           "<link>https://example.org/</link></item></channel></rss>")
 
-        client = async_client(transport=httpx.MockTransport(serve))
-        monkeypatch.setattr(course_research.httpx, "AsyncClient", lambda **_kwargs: client)
-        result = asyncio.run(course_research.find("Windows 上学 Python", enabled=True))
-        assert result.status == ("available" if status == 200 else "unavailable")
-        assert [s.title for s in result.sources] == (["Windows — Python 文档"] if status == 200 else [])
+    def serve(request):
+        raise httpx.ConnectError("connection refused at secret internal host")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(serve))
+    monkeypatch.setattr(course_research.httpx, "AsyncClient", lambda **_kwargs: client)
+    result = asyncio.run(course_research.find("Python installation", enabled=True))
+    assert result.status == "unavailable"
+    assert result.search_status == "failed"
+    assert "搜索服务暂时不可用" in result.failure_reason
+    assert "secret internal host" not in result.failure_reason
+    assert all(outcome.error and "secret internal" not in outcome.error for outcome in result.query_results)
+
+
+def test_research_model_context_is_compact_and_load_rejects_old_parser(tmp_path):
+    research = course_research.CourseResearch(
+        status="available", search_status="ok", searched_on="2026-12-23",
+        query_plan=["python official documentation"],
+        query_results=[course_research.QueryOutcome(
+            query="python official documentation", provider="bing", status="ok", result_count=1)],
+        sources=[course_research.Source(
+            title="Python docs", url="https://docs.python.org/3/", snippet="x" * 260)],
+        research_summary="官方 1",
+    )
+    context = research.model_context()
+    assert "query_plan" not in context and "query_results" not in context
+    assert len(context["sources"][0]["snippet"]) == 180
+    assert context["sources"][0]["source_type"] == "official"
+    assert "parser_version" not in context
+    (tmp_path / course_research.CONTEXT_FILE).write_text(json.dumps({
+        "status": "available", "parser_version": "research.1", "sources": [],
+    }), encoding="utf-8")
+    assert course_research.load(tmp_path) is None
 
 
 def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeypatch):
@@ -86,11 +172,13 @@ def test_course_saved_with_research_and_reused_by_lesson_roles(tmp_path, monkeyp
         return original(role, data)
 
     monkeypatch.setattr(course_fixtures, "fixture", record)
-    async def search(goal, *, enabled):
+
+    async def search(goal, *, enabled, subject=""):
         assert goal == "理解网络"
         assert enabled
+        assert subject
         return course_research.CourseResearch(
-            status="available", searched_on="2026-12-16",
+            status="available", search_status="ok", searched_on="2026-12-16",
             sources=[course_research.Source(
                 title="网络原理文档", url="https://example.org/network", snippet="演示如何记录请求",
             )],

@@ -376,6 +376,9 @@ def manifest_path(key: str) -> str:
     return f"manifests/{key}.json"
 
 
+legacy_manifest_path = "manifests/legacy-course.json"
+
+
 def block(value: str) -> str:
     fence = "`" * max(3, 1 + max(map(len, re.findall("`+", value)), default=0))
     return f"{fence}\n{value}\n{fence}"
@@ -454,23 +457,16 @@ def verified(base: Path, index: int, key: str, facts: CourseFacts | None = None,
              outlines: list[dict] | None = None) -> bool:
     marker = base / manifest_path(key)
     try:
-        # 旧课程在课程事实编译器接入前只保存 curriculum.yaml 与 lessons/*.md，
-        # 没有新链路的 manifest。它们仍是合法的历史课程，允许只读展示与旧流程
-        # 继续工作。新链路一旦有 course-facts.json，仍必须走严格 manifest 校验。
-        if facts is None and not (base / "course-facts.json").is_file() and (base / "curriculum.yaml").is_file():
-            return (base / lesson_rel(index, key, "md")).is_file()
         if not marker.is_file():
-            return False
+            return _legacy_verified(base, index, key, facts)
         manifest = ArtifactManifest.model_validate_json(marker.read_bytes())
         facts = facts or load(base)
-        if not facts or manifest.compiler_version not in {"course-compiler.3", VERSION} or manifest.lesson_id != key:
+        if not facts or manifest.compiler_version != VERSION or manifest.lesson_id != key:
             return False
         scope = facts.scope(index, outlines=outlines)
         required = paths(index, key)
         spec = LessonSpec.model_validate_json((base / required[-1]).read_bytes())
-        stored = spec.model_dump(mode="json")
-        legacy = {key: value for key, value in stored.items() if key != "lab_files"}
-        spec_ok = manifest.spec_hash in {digest(spec), digest(legacy)}
+        spec_ok = manifest.spec_hash == digest(spec)
         assets = [p for p in manifest.artifacts if p.startswith(f"lab/{index:04d}-stage/")]
         expected = set(required) | set(assets)
         return (scope["lesson"]["id"] == key and manifest.source_hash == digest(scope)
@@ -479,6 +475,32 @@ def verified(base: Path, index: int, key: str, facts: CourseFacts | None = None,
                 and all(digest((base / path).read_bytes()) == manifest.artifacts[path] for path in expected))
     except (OSError, ValueError, IndexError, KeyError):
         return False
+
+
+def _legacy_verified(base: Path, index: int, key: str, facts: CourseFacts | None) -> bool:
+    """Read-only integrity check for legacy markdown lessons migrated from YAML."""
+    marker = base / legacy_manifest_path
+    if not marker.is_file():
+        return False
+    record = json.loads(marker.read_text(encoding="utf-8"))
+    facts = facts or load(base)
+    if (not facts or record.get("version") != 1
+            or record.get("facts_hash") != digest(facts)):
+        return False
+    artifacts = record.get("artifacts")
+    if not isinstance(artifacts, dict):
+        return False
+    lesson = lesson_rel(index, key, "md")
+    if lesson not in artifacts:
+        return False
+    expected = [lesson]
+    quiz = lesson_rel(index, key, "quiz.json")
+    if quiz in artifacts:
+        expected.append(quiz)
+    return all(
+        (base / path).is_file() and digest((base / path).read_bytes()) == artifacts[path]
+        for path in expected
+    )
 
 
 async def publish(base: Path, facts: CourseFacts, index: int, spec: LessonSpec) -> None:

@@ -276,7 +276,7 @@ class Run:
         # feedback and also describes the role's fixed constraints).  Omitting
         # it reused an old validated outline/review after the rules were
         # tightened, so a retry replayed a stale blocking review in seconds.
-        key_parts = [VERSION, llm.is_fixture_mode(), model_runtime.profile_cache_key(provider),
+        key_parts = [VERSION, llm.is_fixture_mode(), model_runtime.profile_cache_key(provider), role,
                      params, llm.TEMPERATURE, system, raw]
         if repair_rule:
             key_parts.append(repair_rule)
@@ -330,13 +330,28 @@ class Run:
             self.report(last_role=role, approved=self.stats["approved"]+1)
             return obj
 
+        def review_blocked(candidate) -> bool:
+            """A blocking audit is a verdict about one revision, never reusable."""
+            if role != "review" and not role.endswith("_review"):
+                return False
+            for finding in getattr(candidate, "findings", ()) or ():
+                if (bool(getattr(finding, "blocking", False))
+                        or str(getattr(finding, "severity", "")).casefold() == "blocking"):
+                    return True
+            return False
+
         if not fresh and (cached := cache(key)):
             try:
                 obj = parse(json.loads(cached))
             except ValueError:
                 discard(key)
             else:
-                return reused(obj, "hits")
+                if review_blocked(obj):
+                    # Entries written by older versions could still hold a
+                    # blocking reverse_review; discard it and review afresh.
+                    discard(key)
+                else:
+                    return reused(obj, "hits")
         if identity in _pending:
             try:
                 value = await asyncio.wait_for(asyncio.shield(_pending[identity]), self.remaining(role, waiting=True))
@@ -639,7 +654,7 @@ class Run:
                 }
                 final_parts = [
                     VERSION, llm.is_fixture_mode(),
-                    model_runtime.profile_cache_key(provider),
+                    model_runtime.profile_cache_key(provider), role,
                     final_params, llm.TEMPERATURE, system, raw,
                 ]
                 if repair_rule:
@@ -649,11 +664,7 @@ class Run:
                 # not a reusable proposal. Caching it made every retry replay
                 # the same findings in milliseconds without giving the course
                 # a chance to be reviewed or repaired again after prompt fixes.
-                review_blocked = (
-                    role == "review"
-                    and any(bool(getattr(finding, "blocking", False)) for finding in getattr(obj, "findings", ()))
-                )
-                if not review_blocked and (not provider.get("api_key") or provider["api_key"] not in payload):
+                if not review_blocked(obj) and (not provider.get("api_key") or provider["api_key"] not in payload):
                     cache(final_key, (role, provider.get("model"), digest(raw), payload, usage, ttl))
                 future.set_result(obj.model_dump())
                 self.report(approved=self.stats["approved"]+1)

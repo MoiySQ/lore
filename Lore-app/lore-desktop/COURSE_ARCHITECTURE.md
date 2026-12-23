@@ -22,11 +22,13 @@
 
 引擎位于 `Lore-app/curriculum-engine`，不导入桌面工程：`reverse.py` 检查从验收要求反推能力时的证据覆盖、替代条件与候选剪枝；`engine.py` 负责 `design / validate / simulate / repair / explain`；`binding.py` 把验收检查项绑定到唯一课时的证据所有者并要求最终检查落在最后一课；`workspace.py` 核对可执行材料、多输入变体与示范输出的字面一致性；`graph.py` 与 `evaluation.py` 处理依赖图、先后关系与分维度评分。适配层 `lce_adapter.py` 把 `CourseFacts` 反译成引擎请求，并把通过的引擎计划投影回 `CourseFacts`。课件生成、复核、编译与发布仍沿用原有链路与同一套发布校验。
 
-兼容历史数据：没有 `course-facts.json` 的旧课程以 `curriculum.yaml` 只读回退展示；新课程一旦写入事实文件，仍必须通过事实模型与清单校验。
+只保留一套事实格式：`course-facts.json`（`course-compiler.4`）是课程大纲、进度与课件编译的唯一事实源；缺少事实文件、旧版 `course-compiler.3`、没有发布清单或没有匹配源码哈希的课件都不会被当作已发布课程展示。旧版仅含 `curriculum.yaml` 的课程先用 `backend/scripts/migrate_legacy_course_facts.py` 备份并迁移为事实文件（保留原有课时 ID 与标题），再删除旧解析、回退和兼容分支；迁移不会删除课件或学习进度。迁移脚本还会为手写的旧 `lessons/*.md` 生成 `manifests/legacy-course.json` 哈希清单，运行时仅以只读方式校验并展示这些历史课件，不再读取 `curriculum.yaml`。命令见[运行诊断](README.md#运行诊断)。
 
 课件按课序生成，前面的材料需要先通过核验。同一课内，原理与示例可以并行写作。正常情况下每课经过出题、讲解、示例和联合复核四次角色调用。缓存命中、重试、拆分复核与返修都会改变实际请求数。联合复核的证据无效或遇到特定网关错误时，系统会分开检查题目和课文，保留阻断项。
 
-[调用运行时](backend/app/course_runtime.py) 按编译器版本、模型配置、角色规则、Schema 和输入区分缓存。复用前重新校验对象，同时到达的相同请求可共享结果。缺少 `Section.uses` 时可以从本课已确定的能力补全，缺失的题目或答案仍需模型修复。请求、输入和输出 token、耗时按生成单元计入预算。长课规划按阶段数调整请求上限。
+[调用运行时](backend/app/course_runtime.py) 按编译器版本、模型配置、角色规则、Schema 和输入区分缓存。复用前重新校验对象，同时到达的相同请求可共享结果；独立审校带阻断项的失败结果不会写入缓存，重试一定重新请求审校。缺少 `Section.uses` 时可以从本课已确定的能力补全，缺失的题目或答案仍需模型修复。请求、输入和输出 token、耗时按生成单元计入预算。长课规划按阶段数调整请求上限。
+
+资料检索（`course_research.py`）保存 `search_status`（`ok` / `partial` / `failed` / `disabled`）、每个查询的提供方、命中数与失败原因、每个来源的 `source_type` 与抓取日期、每个证据块的来源与摘录。资料是课程设计的参考输入，不替代事实校验；研究摘要按内容摘要缓存，只有有效来源和证据块进入后续大纲提示。课程详情会把检索状态、查询记录与证据来源原样投影给前端，某条查询失败时仍保留其他有效来源并显式标注缺口。
 
 修改供应商兼容逻辑时，先区分[端点协议](backend/app/provider_adapters.py)、[模型能力与探测](backend/app/model_runtime.py)和[调用参数](backend/app/model_calling.py)。修改课程范围或学科要求时，分别检查规划策略与[领域策略](backend/app/course_domains.py)。这些策略共享同一套发布校验。
 
@@ -44,7 +46,9 @@
 
 ## 质量报告、续跑与成本可观测
 
-[课程任务](backend/app/course_jobs.py) 的 `metrics` 记录 `planning_strategy`（反推链为 `reverse`）、`engine_score` / `engine_findings`、请求数、对象缓存与前缀缓存命中、供应商 token、估算费用、`output_budget_bumps` 与 `last_failure`。任务页在失败时展示出错阶段、最近一次失败类型（空回复 / 截断 / 结构 / 事实校验）、模型与原因；推理模型输出被截断或返回空回复时，运行时会结束该次尝试并按需放宽输出预算重试。重试可换用其他已启用模型并调整继续预算；规划产物和已发布且通过清单校验的课件会被复用，预算上限或总时长用尽时以 429 结束并保留已核验对象。估算费用按模型价格表计算，仅作预算参考，实际扣费以服务商账单为准。
+[课程任务](backend/app/course_jobs.py) 的公开 `metrics` 只暴露进度、token、估算费用、请求数与 `cost_by_stage`（`design` / `lessons` / `review` 三个阶段的请求数、耗时与估算费用），不向前端返回审校 findings、校验明细、修复记录、失败回执或原始调用记录；这些运行期诊断写入数据目录 `runtime-logs/course-jobs/<任务 ID>.log`，失败时由用户下载后发给开发者。任务页只在失败时显示面向学习者的提示（预算、质量检查或内部问题），并明确区分“下载运行日志”与“继续重试”；运行期异常不再直接显示代码细节。
+
+`POST /api/course-jobs/estimate` 接收与创建课程任务相同的目标、范围、联网设置、模型与可选契约，使用和真正生成相同的 `PlanningStrategy`（课数与需求范围一致）返回预计节点数、本次生成节点数、请求数、token、耗时区间、费用区间或 `token_only`，并在界面「开始反推」前展示估算依据。任务详情也附带同一口径的 `estimate`。估算按模型价格表计算，仅作预算参考，实际扣费以服务商账单为准；生成完成后按阶段汇总实际调用费用，未配置价格的模型显示 token 估算。
 
 课程概览中的「课程质量报告（按需检查）」调用本地 `GET /api/quality/courses/{slug}?sample_size=5`，由[课程门禁](backend/app/course_gates.py)按结构、目标覆盖、正文与练习抽样给出分维度评分、待改进项和状态，不调用大模型。缺少 `course-facts.json` 的旧版课程会返回不可用并提示。报告中的 `unverified` 表示该实操证据未在隔离环境执行（如纸笔、纯文本课程），是“未验证”而不是“已通过”；课件验证记录同样区分 `passed` 与 `unverified`，界面把没有自动执行证据的示例显示为「未验证」并说明未运行过示例代码。评分与问题清单只是复核线索，不能替代人工试学、独立复算和真实模型验证。
 

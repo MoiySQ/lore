@@ -691,6 +691,12 @@ export const api = {
     jsonFetch<import("./learning").CourseBrief>("/api/course-jobs/interview", {
       method: "POST", body: JSON.stringify({goal, level, turns, model}),
     }),
+  estimateCourseJob: (payload: {goal: string; level: string; web_search: boolean; all_lessons: boolean;
+    model?: import("./types").ActiveProvider | null; depth?: string; contract?: import("./learning").LearningContract | null;
+    budget_usd?: number | null}) =>
+    jsonFetch<import("./learning").CourseEstimate>("/api/course-jobs/estimate", {
+      method: "POST", body: JSON.stringify(payload),
+    }),
   createCourseJob: (id: string, goal: string, level: string, webSearch: boolean,
     allLessons = false, model: import("./types").ActiveProvider | null = null, depth = "自动",
     contract?: import("./learning").LearningContract | null, budgetUsd?: number | null) =>

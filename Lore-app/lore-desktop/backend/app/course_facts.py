@@ -1005,9 +1005,7 @@ def indexed(items):
 
 
 class CourseFacts(Fact):
-    # course-compiler.3 remains readable so existing courses and progress can
-    # be opened while new plans are written with the current schema.
-    version: Literal["course-compiler.3", "course-compiler.4"] = VERSION
+    version: Literal["course-compiler.4"] = VERSION
     contract: LearningContract
     plan: MilestonePlan
     domain: DomainProfile = Field(default_factory=DomainProfile)

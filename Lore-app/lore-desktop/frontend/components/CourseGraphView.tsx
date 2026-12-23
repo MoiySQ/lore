@@ -294,6 +294,12 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
   const validationStatusLabels: Record<string, string> = {
     passed: "已验证", partial: "部分验证", failed: "验证失败", blocked: "验证未通过", unverified: "未验证",
   };
+  const sourceTypeLabels: Record<string, string> = {
+    official: "官方", educational: "教育机构", reference: "参考", community: "社区", unknown: "其他",
+  };
+  const searchStatusLabels: Record<string, string> = {
+    ok: "检索正常", partial: "部分查询失败", failed: "检索失败", disabled: "未开启联网",
+  };
   const executionStatusLabels: Record<string, string> = {
     passed: "已执行并通过", partial: "部分执行", failed: "执行失败", skipped: "未执行代码",
   };
@@ -383,6 +389,26 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
       </div>}
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <h2 className="pt-2 text-lg font-semibold">参考资料</h2>
+      {research && <div className="rounded-2xl border bg-[var(--surface-card)] p-4 text-sm" data-testid="research-status">
+        <p className="font-medium">{searchStatusLabels[research.search_status ?? ""] ?? "检索状态未知"}
+          {research.provider ? ` · ${research.provider}` : ""}
+          {research.searched_on ? ` · ${research.searched_on}` : ""}</p>
+        <p className="mt-1 text-xs text-secondary">
+          可用来源 {research.sources.length} 个 · 正文证据 {research.evidence_chunks?.length ?? 0} 段
+          {research.query_results?.length ? ` · 已执行查询 ${research.query_results.length} 条` : ""}
+        </p>
+        {research.failure_reason && <p className="mt-1 text-xs text-amber-700">未检索到资料的原因：{research.failure_reason}</p>}
+        {!!research.query_results?.length && <details className="mt-2 text-xs">
+          <summary className="min-h-8 cursor-pointer content-center font-medium">检索查询与结果（{research.query_results.length}）</summary>
+          <ul className="mt-1 space-y-1">
+            {research.query_results.map((item, index) => <li key={`${item.query}-${index}`} className="break-words">
+              <span>{item.query}</span>
+              <span className="ml-2 text-secondary">{item.provider} · {item.status === "ok" ? `${item.result_count} 条` : item.status === "empty" ? "无结果" : "失败"}
+                {item.error ? `（${item.error}）` : ""}</span>
+            </li>)}
+          </ul>
+        </details>}
+      </div>}
       {research?.research_summary && <p className="text-sm text-secondary">{research.research_summary}</p>}
       {contract?.environment && <div className="space-y-2 rounded-2xl border bg-[var(--surface-card)] p-4 text-sm">
         <h3 className="font-semibold">{contract.environment}</h3>
@@ -394,6 +420,9 @@ function CourseResources({course, workspace}: {course: CourseDetail; workspace?:
             onClick={event => {event.preventDefault(); openCourseSource(new URL(source.url));}}>
             <ExternalLink size={15} className="mt-0.5 shrink-0"/><span className="min-w-0">{source.title}</span>
           </a>
+          <p className="mt-1 text-xs text-secondary">
+            {sourceTypeLabels[source.source_type ?? "unknown"] ?? "其他"}{source.fetched_on ? ` · 抓取于 ${source.fetched_on}` : ""}
+          </p>
           {research.evidence_chunks?.filter(chunk => chunk.url === source.url).map(chunk =>
             <p key={chunk.content_hash} className="mt-2 text-xs leading-5 text-secondary">{chunk.text}</p>)}
         </li>)}

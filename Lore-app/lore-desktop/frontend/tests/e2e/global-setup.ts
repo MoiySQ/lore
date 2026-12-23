@@ -39,10 +39,10 @@ const FIXTURE_SETTINGS = () => {
   };
 };
 
-function copyYamlOnly(source: string, target: string): void {
+function copyCurriculumFiles(source: string, target: string): void {
   fs.mkdirSync(target, { recursive: true });
   for (const entry of fs.readdirSync(source)) {
-    if (entry.endsWith(".yaml") || entry.endsWith(".yml")) {
+    if (entry.endsWith(".yaml") || entry.endsWith(".yml") || entry.endsWith(".json")) {
       fs.copyFileSync(path.join(source, entry), path.join(target, entry));
     }
   }
@@ -93,7 +93,7 @@ function prepareWorkspace(repoRoot: string): void {
   fs.mkdirSync(subjectsDir, { recursive: true });
   for (const entry of fs.readdirSync(seedDir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
-      copyYamlOnly(path.join(seedDir, entry.name), path.join(subjectsDir, entry.name));
+      copyCurriculumFiles(path.join(seedDir, entry.name), path.join(subjectsDir, entry.name));
     }
   }
 
@@ -104,9 +104,12 @@ function prepareWorkspace(repoRoot: string): void {
     throw new Error(`E2E 术语表源缺失：${glossarySource}`);
   }
   fs.copyFileSync(glossarySource, path.join(subjectDir, "GLOSSARY.md"));
-  for (const name of ["lessons", "assets"]) {
+  for (const name of ["lessons", "assets", "manifests"]) {
     const source = path.join(exampleSubjectDir, name);
     if (!fs.existsSync(source)) {
+      if (name === "manifests") {
+        continue;
+      }
       throw new Error(`E2E 课件源缺失：${source}`);
     }
     fs.cpSync(source, path.join(subjectDir, name), { recursive: true });

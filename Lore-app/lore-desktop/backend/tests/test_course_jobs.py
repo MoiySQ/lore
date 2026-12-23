@@ -369,9 +369,9 @@ def test_done_without_manifest_never_marks_ready(monkeypatch):
         assert "未通过发布清单核验" in log.text
         assert "Traceback" in log.text
         monkeypatch.setattr(course_jobs.runtime_log, "read", lambda job_id: None)
-        legacy = client.get(f"/api/course-jobs/{failed['id']}/runtime-log")
-        assert legacy.status_code == 200
-        assert failed["id"] in legacy.text
+        missing = client.get(f"/api/course-jobs/{failed['id']}/runtime-log")
+        assert missing.status_code == 404
+        assert "找不到运行日志" in missing.text
         assert client.get(f"/api/course-jobs/{uuid4()}/runtime-log").status_code == 404
 
 

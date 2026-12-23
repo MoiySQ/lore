@@ -1,0 +1,232 @@
+{
+  "version": "course-compiler.4",
+  "contract": {
+    "subject": "计算机网络",
+    "level": "未标注（迁移课程）",
+    "known": [],
+    "environment": "本机学习环境（由旧课程迁移，具体工具以课程说明为准）",
+    "deliverable": "从零弄清一次网页请求在网线里到底经过了什么：能用抓包逐层指出每层加了什么头，能手算子网并判断两台机器是否同网段，能读懂一次 TCP 会话的建立、传输与关闭。零基础起步，每周 3~4 次、每次 40 分钟，一个知识点一节课。",
+    "must_have": [
+      "分层模型与封装",
+      "链路层与以太网帧",
+      "IP 地址、子网与路由",
+      "TCP 与可靠传输",
+      "实验：TCP 回显客户端与抓包"
+    ],
+    "acceptance": [
+      "完成每节课的练习与阶段验收",
+      "提交并说明最终学习成果"
+    ],
+    "constraints": [],
+    "assumptions": [],
+    "out_of_scope": [],
+    "minutes_per_lesson": 40,
+    "lessons": 5,
+    "route": "自动"
+  },
+  "plan": {
+    "project": {
+      "files": [],
+      "interfaces": [],
+      "formats": [],
+      "environments": [],
+      "plugins": []
+    },
+    "capabilities": [
+      {
+        "id": "net.layers",
+        "name": "分层模型与封装",
+        "requires": [],
+        "evidence": "能画出一次网页请求经过的各层，并说清每层加了什么头",
+        "transfer": "能画出一次网页请求经过的各层，并说清每层加了什么头",
+        "covers": [
+          1
+        ],
+        "kind": "concept",
+        "verification": "rubric",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "net.link",
+        "name": "链路层与以太网帧",
+        "requires": [],
+        "evidence": "能读出一个以太网帧的字段，并说清 MAC 地址与交换机的作用",
+        "transfer": "能读出一个以太网帧的字段，并说清 MAC 地址与交换机的作用",
+        "covers": [
+          2
+        ],
+        "kind": "concept",
+        "verification": "rubric",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "net.ip",
+        "name": "IP 地址、子网与路由",
+        "requires": [],
+        "evidence": "能算出一个网段的可用地址范围，并说清一个包怎么被逐跳转发",
+        "transfer": "能算出一个网段的可用地址范围，并说清一个包怎么被逐跳转发",
+        "covers": [
+          3
+        ],
+        "kind": "procedure",
+        "verification": "artifact_evidence",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "net.tcp",
+        "name": "TCP 与可靠传输",
+        "requires": [],
+        "evidence": "能解释三次握手、确认重传与流量控制在解决什么问题",
+        "transfer": "能解释三次握手、确认重传与流量控制在解决什么问题",
+        "covers": [
+          4
+        ],
+        "kind": "concept",
+        "verification": "rubric",
+        "interfaces": [],
+        "formats": []
+      },
+      {
+        "id": "net.experiment",
+        "name": "实验：TCP 回显客户端与抓包",
+        "requires": [],
+        "evidence": "能用真实抓包解释一次完整 TCP 会话的建立、传输与关闭",
+        "transfer": "能用真实抓包解释一次完整 TCP 会话的建立、传输与关闭",
+        "covers": [
+          5
+        ],
+        "kind": "construction",
+        "verification": "artifact_evidence",
+        "interfaces": [],
+        "formats": []
+      }
+    ],
+    "milestones": [
+      {
+        "id": "legacy.stage.001",
+        "deliverable": "以讲为主：先把\"每层各管一段\"的框架立起来，再拿一条真实的 HTTP 请求按层数一遍字节数。",
+        "evidence": [
+          "能画出一次网页请求经过的各层，并说清每层加了什么头",
+          "提交《分层模型与封装》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "分层模型与封装",
+            "teaches": [
+              "net.layers"
+            ],
+            "goal": "能画出一次网页请求经过的各层，并说清每层加了什么头",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.002",
+        "deliverable": "以讲为主，配一张按字节比例画的帧结构图；练习是从一段十六进制 dump 里切出地址字段。",
+        "evidence": [
+          "能读出一个以太网帧的字段，并说清 MAC 地址与交换机的作用",
+          "提交《链路层与以太网帧》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "链路层与以太网帧",
+            "teaches": [
+              "net.link"
+            ],
+            "goal": "能读出一个以太网帧的字段，并说清 MAC 地址与交换机的作用",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.003",
+        "deliverable": "讲练并重：手写位运算算子网（lab 的源码 + 测试），再用 Python 标准库 ipaddress 复核。",
+        "evidence": [
+          "能算出一个网段的可用地址范围，并说清一个包怎么被逐跳转发",
+          "提交《IP 地址、子网与路由》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "IP 地址、子网与路由",
+            "teaches": [
+              "net.ip"
+            ],
+            "goal": "能算出一个网段的可用地址范围，并说清一个包怎么被逐跳转发",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.004",
+        "deliverable": "以讲为主：把序号与确认画成一条时间轴，用一次丢包走一遍重传。",
+        "evidence": [
+          "能解释三次握手、确认重传与流量控制在解决什么问题",
+          "提交《TCP 与可靠传输》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "TCP 与可靠传输",
+            "teaches": [
+              "net.tcp"
+            ],
+            "goal": "能解释三次握手、确认重传与流量控制在解决什么问题",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      },
+      {
+        "id": "legacy.stage.005",
+        "deliverable": "里程碑验收：写一个回显客户端，在同一台机器上抓下整段会话，逐行指出握手、数据与关闭。",
+        "evidence": [
+          "能用真实抓包解释一次完整 TCP 会话的建立、传输与关闭",
+          "提交《实验：TCP 回显客户端与抓包》的练习结果并说明依据"
+        ],
+        "variant": "更换材料或场景后独立完成同类任务",
+        "lessons": [
+          {
+            "title": "实验：TCP 回显客户端与抓包",
+            "teaches": [
+              "net.experiment"
+            ],
+            "goal": "能用真实抓包解释一次完整 TCP 会话的建立、传输与关闭",
+            "environments": [],
+            "embedded_tools": []
+          }
+        ]
+      }
+    ],
+    "final_checks": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ]
+  },
+  "domain": {
+    "domain_id": "general",
+    "artifact_mode": "作品",
+    "verification_mode": "hybrid",
+    "risk_level": "low",
+    "source_policy": [
+      "教材",
+      "权威参考资料"
+    ],
+    "toolchain": [],
+    "common_misconceptions": []
+  },
+  "research_hash": "",
+  "designs": {},
+  "terms": []
+}

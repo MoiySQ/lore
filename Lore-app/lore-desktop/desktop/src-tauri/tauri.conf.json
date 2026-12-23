@@ -1,6 +1,6 @@
 {
   "productName": "Lore",
-  "version": "2.2.1",
+  "version": "3.0.0",
   "identifier": "dev.lore.desktop",
   "app": { "windows": [] },
   "bundle": { "active": false }

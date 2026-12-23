@@ -203,17 +203,10 @@ def save_subject(slug: str, data: dict[str, Any]) -> None:
 
 
 def get_curriculum(slug: str) -> dict[str, Any] | None:
-    if facts := course_facts.load(subject_dir(slug)):
-        return facts.curriculum(enriched=True)
-    # 兼容课程反推引擎接入前已存在的课程。旧课程以 curriculum.yaml
-    # 作为唯一大纲来源，验收前不能因为新 facts 文件缺失而显示成空课程。
-    legacy = _read_yaml(_yaml_path(slug, "curriculum.yaml"))
-    if legacy is None:
+    facts = course_facts.load(subject_dir(slug))
+    if facts is None:
         return None
-    problems = validate_curriculum(legacy)
-    if problems:
-        logger.warning("读取旧课程大纲存在结构问题，仍按可读快照返回：%s (%s)", slug, "；".join(problems))
-    return legacy
+    return facts.curriculum(enriched=True)
 
 
 def get_progress(slug: str) -> dict[str, Any]:
