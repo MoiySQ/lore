@@ -59,14 +59,13 @@ test("capture visual screenshots of the new theme system and workbench ui", asyn
 
   // 6. 查看课程图谱点阵背景与节点详情（不带 ?subject= 是首页嵌入，图谱需显式带科目）
   await page.goto("/courses?subject=computer-networks");
-  await expect(page.getByTestId("course-graph-rail")).toBeVisible();
-  // 2026-10-04：大纲与图谱都收进右栏、默认显示图谱；先切到大纲选节点，再切回图谱截图
-  await page.getByTestId("rail-view-outline").click();
   const outlineNode = page.locator('[data-testid^="outline-node-"]').first();
   await expect(outlineNode).toBeVisible();
   await outlineNode.click();
   await expect(page.getByTestId("course-node-detail")).toBeVisible();
-  await page.getByTestId("rail-view-graph").click();
+  await page.getByRole("link", {name: "路线图谱"}).click();
+  await expect(page.getByTestId("course-graph-canvas")).toBeVisible();
+  await expect(page.getByTestId("mindmap-root")).toBeVisible();
   await page.waitForTimeout(600);
   await page.screenshot({
     path: path.join(SCREENSHOT_DIR, "06-courses-dot-matrix-detail.png"),
