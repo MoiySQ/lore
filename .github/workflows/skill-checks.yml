@@ -4,10 +4,12 @@ on:
   push:
     branches: [main]
     paths:
+      - '.dsh/skills/github-auto-sync/scripts/**'
       - '.dsh/skills/lore-*/scripts/**'
       - '.github/workflows/skill-checks.yml'
   pull_request:
     paths:
+      - '.dsh/skills/github-auto-sync/scripts/**'
       - '.dsh/skills/lore-*/scripts/**'
       - '.github/workflows/skill-checks.yml'
 
@@ -25,5 +27,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+      - run: python .dsh/skills/github-auto-sync/scripts/test_auto_sync.py
       - run: python .dsh/skills/lore-release/scripts/test_release.py
       - run: python .dsh/skills/lore-course-quality/scripts/test_audit_course.py

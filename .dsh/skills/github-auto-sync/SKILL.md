@@ -1,6 +1,6 @@
-﻿---
+---
 name: github-auto-sync
-description: 在 Lore 项目（MoiySQ/lore）每次完成代码、测试、文档或配置修改后，把本次改动的文件自动提交并推送到当前 GitHub 分支，并核验远端提交。用于完成任何功能/修复/文档改动后、或用户要求提交推送同步改动时。不用于纯问答、只读排查、无文件改动或用户明确要求暂不提交的场景。
+description: Lore 项目代码或文档修改验证后，自动提交指定路径，通过 Windows 系统代理推送到 GitHub 当前分支并核验远端提交。也用于处理 GitHub 同步超时或重试。纯问答和只读排查无需提交。
 ---
 
 # GitHub 自动同步（Lore 项目）
@@ -17,6 +17,10 @@ description: 在 Lore 项目（MoiySQ/lore）每次完成代码、测试、文�
 - 同步本身不运行完整测试或构建，只做 `git diff --check` 轻量检查；完整验证由主任务负责。
 
 ## 执行流程
+
+脚本每次同步都会读取当前 Windows 用户启用的 HTTPS 手动代理，遵守系统对 github.com 的例外设置，仅为访问 GitHub 的 Git 子进程临时配置。推送和远端核验使用同一设置。系统未开启手动代理、仅有 PAC 或非 Windows 环境沿用 Git 原有配置。不要硬编码端口、记录代理凭据、关闭 TLS 校验或修改全局 Git 配置。
+
+代理不可用时保留本地提交，恢复连接后重跑原命令。即使本地没有新增提交也要用 `ls-remote` 核验实际远端，不能用本地跟踪引用代替。离线自测运行 `python .dsh/skills/github-auto-sync/scripts/test_auto_sync.py`。
 
 1. 确认改动已完成且相关验证通过（如后端 `pytest` / `compileall`、前端生产构建、e2e 等按工程约定执行）。
 2. 在仓库根运行脚本（优先用项目后端虚拟环境解释器，脚本只用标准库，Python 3.9+）：

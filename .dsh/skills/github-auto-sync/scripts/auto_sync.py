@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 # Path segments that must never be committed, even if the caller passes --paths.
@@ -216,6 +217,20 @@ def upstream_info(root, branch):
     return name_out.strip(), ahead
 
 
+def network_env():
+    """Apply Windows' current HTTPS proxy only to GitHub in child Git processes."""
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if hasattr(urllib.request, "getproxies_registry"):
+        proxy = urllib.request.getproxies_registry().get("https")
+        if proxy and not urllib.request.proxy_bypass_registry("github.com"):
+            index = int(env.get("GIT_CONFIG_COUNT", "0"))
+            env[f"GIT_CONFIG_KEY_{index}"] = "http.https://github.com/.proxy"
+            env[f"GIT_CONFIG_VALUE_{index}"] = proxy
+            env["GIT_CONFIG_COUNT"] = str(index + 1)
+    return env
+
+
 def remote_branch_sha(root, branch, env, attempts=3):
     for attempt in range(1, attempts + 1):
         code, out, err = git(["ls-remote", "origin", f"refs/heads/{branch}"], root, env=env)
@@ -319,9 +334,6 @@ def main(argv=None):
         emit(result, args.json)
         return 0
 
-    env = os.environ.copy()
-    env["GIT_TERMINAL_PROMPT"] = "0"
-
     if selected and not args.message.strip():
         result["error"] = "缺少提交信息：有改动需要提交时请用 --message/-m 提供（Conventional Commits 风格）。"
         result["skipped"] = skipped
@@ -370,18 +382,15 @@ def main(argv=None):
     upstream, ahead = upstream_info(root, branch)
     needs_push = bool(result.get("new_commit")) or ahead > 0 or upstream is None
 
+    env = network_env()
     if not needs_push:
         code, out, _ = git(["log", "-1", "--pretty=%s"], root)
         result["message"] = out.strip()
         result["status"] = "nothing_to_commit" if not selected else "up_to_date"
         result["pushed"] = False
-        result["remote_verified"] = True
-        result["remote_sha"] = head_after
-        emit(result, args.json)
-        return 0
 
     # Push with retries. Keep the local commit even if the network is unavailable.
-    attempts = max(1, args.max_push_attempts)
+    attempts = max(1, args.max_push_attempts) if needs_push else 0
     pushed = False
     last_error = ""
     for attempt in range(1, attempts + 1):
@@ -393,9 +402,9 @@ def main(argv=None):
         if attempt < attempts:
             time.sleep(min(2 * attempt, 8))
     result["pushed"] = pushed
-    result["push_error"] = None if pushed else last_error
+    result["push_error"] = last_error if needs_push and not pushed else None
 
-    if not pushed:
+    if needs_push and not pushed:
         result["status"] = "push_failed"
         result["error"] = last_error
         emit(result, args.json)
@@ -413,7 +422,8 @@ def main(argv=None):
         emit(result, args.json)
         return 2
 
-    result["status"] = "synced"
+    if pushed:
+        result["status"] = "synced"
     emit(result, args.json)
     return 0
 
