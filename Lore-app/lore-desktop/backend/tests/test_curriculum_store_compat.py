@@ -118,7 +118,83 @@ def test_migrated_legacy_lessons_stay_readable_with_integrity_manifest(tmp_path:
     result = migrate_subject(subject, apply=True)
 
     assert result.startswith("migrated")
-    assert (subject / "manifests" / course_compiler.legacy_manifest_path.split("/")[-1]).is_file()
+    assert (subject / "manifests" / "first.lesson.json").is_file()
     assert course_compiler.verified(subject, 1, "first.lesson")
     lesson.write_text("# 第一课\n\n被篡改的正文\n", encoding="utf-8")
     assert not course_compiler.verified(subject, 1, "first.lesson")
+
+
+def test_auto_upgrade_preserves_backup_progress_and_skips_second_run(tmp_path, monkeypatch):
+    from app import course_upgrade as upgrade, curriculum_store as cs
+    from app.routers.courses import upgrade_courses
+
+    monkeypatch.setattr(cs, "workspace_dir", lambda: tmp_path)
+    root = cs.subjects_dir()
+    old = root / "old"
+    old.mkdir(parents=True)
+    (old / "curriculum.yaml").write_text("nodes: [{id: intro, title: 入门, status: 初步理解}]", encoding="utf-8")
+    progress = "nodes: {intro: {status: 能独立应用, notes: 保留笔记}}"
+    (old / "progress.yaml").write_text(progress, encoding="utf-8")
+    broken = root / "broken"
+    broken.mkdir()
+    (broken / "curriculum.yaml").write_text("nodes: []")
+    results = {item["course"]: item for item in upgrade_courses()["results"]}
+    assert "error" in results["broken"]
+    assert (broken / "curriculum.yaml").read_text() == "nodes: []"
+    backup = Path(results["old"]["backup"])
+    assert (backup / "progress.yaml").read_text(encoding="utf-8") == progress
+    assert not (old / "curriculum.yaml").exists()
+    assert upgrade.read_yaml(old / "progress.yaml")["nodes"]["intro"] == {"status": "已学完", "notes": "保留笔记"}
+    before = (old / "progress.yaml").stat().st_mtime_ns
+    assert [item["course"] for item in upgrade_courses()["results"]] == ["broken"]
+    assert (old / "progress.yaml").stat().st_mtime_ns == before
+
+
+def test_backup_failure_and_interrupted_swap_keep_original(tmp_path, monkeypatch):
+    from app import course_upgrade as upgrade
+
+    root = tmp_path / "subjects"
+    old = root / "sample"
+    old.mkdir(parents=True)
+    raw = b"nodes: [{id: intro}]"
+    (old / "curriculum.yaml").write_bytes(raw)
+    with monkeypatch.context() as patch:
+        patch.setattr(upgrade.filecmp, "cmp", lambda *args, **kwargs: False)
+        assert "error" in upgrade.upgrade_workspace(root)["results"][0]
+    assert (old / "curriculum.yaml").read_bytes() == raw
+    rename = Path.rename
+
+    def fail_install(path, dest):
+        if path.parent.name == "staging":
+            raise OSError("interrupted")
+        return rename(path, dest)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fail_install)
+        assert "interrupted" in upgrade.upgrade_workspace(root)["results"][0]["error"]
+    assert (old / "curriculum.yaml").read_bytes() == raw
+    old.rename(upgrade.backup_dir(root) / "sample.pending")
+    assert "backup" in upgrade.upgrade_workspace(root)["results"][0]
+    assert upgrade.upgrade_workspace(root)["results"] == []
+
+
+
+def test_upgrade_endpoint_isolates_workspace_and_rejects_corrupt_manifest(tmp_path, client, monkeypatch):
+    import json
+    from app import course_facts, course_upgrade, curriculum_store
+
+    monkeypatch.setattr(curriculum_store, "workspace_dir", lambda: tmp_path)
+    subject = curriculum_store.subjects_dir() / "example"
+    (subject / "manifests").mkdir(parents=True)
+    (subject / "curriculum.yaml").write_text("nodes: [{id: intro}]")
+    marker = subject / course_upgrade.MARKER
+    marker.write_text(json.dumps({"version": 1, "facts_hash": "invalid", "artifacts": {}}))
+    response = client.post("/api/course-upgrades")
+    assert response.status_code == 200
+    assert "error" in response.json()["results"][0]
+    assert course_facts.load(subject) is None
+    assert marker.exists()
+    marker.unlink()
+    result = client.post("/api/course-upgrades").json()["results"][0]
+    assert Path(result["backup"]).joinpath("curriculum.yaml").is_file()
+    assert client.post("/api/course-upgrades").json() == {"results": []}

@@ -359,6 +359,7 @@ class ArtifactManifest(Fact):
     compiler_version: str = VERSION
     lesson_id: LessonKey
     source_hash: str
+    source_kind: Literal["spec", "markdown"] = "spec"
     spec_hash: str
     artifacts: dict[str, str]
 
@@ -374,9 +375,6 @@ def lab_asset_rel(index: int, name: str) -> str:
 
 def manifest_path(key: str) -> str:
     return f"manifests/{key}.json"
-
-
-legacy_manifest_path = "manifests/legacy-course.json"
 
 
 def block(value: str) -> str:
@@ -458,49 +456,30 @@ def verified(base: Path, index: int, key: str, facts: CourseFacts | None = None,
     marker = base / manifest_path(key)
     try:
         if not marker.is_file():
-            return _legacy_verified(base, index, key, facts)
+            return False
         manifest = ArtifactManifest.model_validate_json(marker.read_bytes())
         facts = facts or load(base)
         if not facts or manifest.compiler_version != VERSION or manifest.lesson_id != key:
             return False
         scope = facts.scope(index, outlines=outlines)
         required = paths(index, key)
-        spec = LessonSpec.model_validate_json((base / required[-1]).read_bytes())
-        spec_ok = manifest.spec_hash == digest(spec)
-        assets = [p for p in manifest.artifacts if p.startswith(f"lab/{index:04d}-stage/")]
-        expected = set(required) | set(assets)
-        return (scope["lesson"]["id"] == key and manifest.source_hash == digest(scope)
-                and spec_ok
-                and set(manifest.artifacts) == expected
+        if scope["lesson"]["id"] != key or manifest.source_hash != digest(scope):
+            return False
+        if manifest.source_kind == "markdown":
+            page, quiz = required[:2]
+            expected = {page, quiz} if (base / quiz).exists() else {page}
+            if manifest.spec_hash != manifest.artifacts.get(page):
+                return False
+        else:
+            spec = LessonSpec.model_validate_json((base / required[-1]).read_bytes())
+            if manifest.spec_hash != digest(spec):
+                return False
+            assets = [p for p in manifest.artifacts if p.startswith(f"lab/{index:04d}-stage/")]
+            expected = set(required) | set(assets)
+        return (set(manifest.artifacts) == expected
                 and all(digest((base / path).read_bytes()) == manifest.artifacts[path] for path in expected))
     except (OSError, ValueError, IndexError, KeyError):
         return False
-
-
-def _legacy_verified(base: Path, index: int, key: str, facts: CourseFacts | None) -> bool:
-    """Read-only integrity check for legacy markdown lessons migrated from YAML."""
-    marker = base / legacy_manifest_path
-    if not marker.is_file():
-        return False
-    record = json.loads(marker.read_text(encoding="utf-8"))
-    facts = facts or load(base)
-    if (not facts or record.get("version") != 1
-            or record.get("facts_hash") != digest(facts)):
-        return False
-    artifacts = record.get("artifacts")
-    if not isinstance(artifacts, dict):
-        return False
-    lesson = lesson_rel(index, key, "md")
-    if lesson not in artifacts:
-        return False
-    expected = [lesson]
-    quiz = lesson_rel(index, key, "quiz.json")
-    if quiz in artifacts:
-        expected.append(quiz)
-    return all(
-        (base / path).is_file() and digest((base / path).read_bytes()) == artifacts[path]
-        for path in expected
-    )
 
 
 async def publish(base: Path, facts: CourseFacts, index: int, spec: LessonSpec) -> None:

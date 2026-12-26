@@ -397,6 +397,10 @@ export const api = {
       { method: "DELETE" },
     ),
 
+  upgradeCourses: (workspace?: WorkspaceParam) =>
+    jsonFetch<{ results: { course: string; backup?: string; error?: string }[] }>(
+      withWorkspace("/api/course-upgrades", workspace), { method: "POST" },
+    ),
   listCourses: (workspace?: WorkspaceParam) =>
     jsonFetch<SubjectSummary[]>(withWorkspace("/api/courses", workspace)),
   createCourse: (payload: CreateCoursePayload, workspace?: WorkspaceParam) =>

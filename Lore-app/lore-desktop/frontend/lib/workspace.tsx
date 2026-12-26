@@ -131,6 +131,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   /** 按指定工作区重载科目列表（null = 默认工作区）；旧响应不得覆盖新工作区的结果 */
+  const [upgradeNotice, setUpgradeNotice] = useState("");
   const subjectsRequestRef = useRef(0);
   const subjectsInFlight = useRef(new Map<string | null, Promise<void>>());
   const loadSubjects = useCallback(async (workspace: string | null) => {
@@ -139,6 +140,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const requestId = ++subjectsRequestRef.current;
     const request = (async () => {
       try {
+        try {
+          const { results } = await api.upgradeCourses(workspace);
+          if (requestId === subjectsRequestRef.current && results.length) {
+            const failed = results.filter(item => item.error).length;
+            const details = results.map(item => item.error
+              ? `${item.course}：${item.error}`
+              : `${item.course} · 备份位置 ${item.backup}`);
+            setUpgradeNotice([`课程升级完成，成功 ${results.length - failed} 门，失败 ${failed} 门`, ...details].join("\n"));
+          }
+        } catch {
+          if (requestId === subjectsRequestRef.current) setUpgradeNotice("课程升级检查失败，请重试。");
+        }
         const list = await api.listCourses(workspace);
         if (requestId !== subjectsRequestRef.current || workspace !== activeWorkspaceRef.current) return;
         setSubjects(previous => JSON.stringify(previous) === JSON.stringify(list) ? previous : list);
@@ -177,6 +190,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setSubjectsError(false);
       subjectsRequestRef.current++;
       subjectsInFlight.current.clear();
+      setUpgradeNotice("");
       setActiveWorkspaceState(path);
       void loadSubjects(path);
     },
@@ -391,7 +405,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     ],
   );
 
-  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+  return (
+    <WorkspaceContext.Provider value={value}>
+      {children}
+      {upgradeNotice && (
+        <aside role="status" className="fixed bottom-4 right-4 z-50 max-h-[50vh] max-w-[90vw] overflow-auto rounded-lg bg-white p-4 text-sm text-black shadow-lg dark:bg-neutral-900 dark:text-white">
+          <p className="whitespace-pre-wrap break-all">{upgradeNotice}</p>
+          <button type="button" onClick={() => { setUpgradeNotice(""); void refreshSubjects(); }}>重新检查</button>
+          <button type="button" className="ml-4" onClick={() => setUpgradeNotice("")}>关闭</button>
+        </aside>
+      )}
+    </WorkspaceContext.Provider>
+  );
 }
 
 export function useWorkspace(): WorkspaceValue {

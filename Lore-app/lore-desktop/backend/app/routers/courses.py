@@ -44,6 +44,14 @@ def _effective_views(curriculum: dict, entries: dict) -> list[dict[str, Any]]:
     ]
 
 
+@router.post("/course-upgrades")
+def upgrade_courses(workspace: str | None = None) -> dict:
+    from ..course_upgrade import upgrade_workspace
+
+    with bound_workspace(workspace):
+        return upgrade_workspace(cs.subjects_dir())
+
+
 @router.get("/courses")
 def list_courses(workspace: str | None = None) -> list[dict[str, Any]]:
     with bound_workspace(workspace):
