@@ -450,3 +450,50 @@ def test_blocking_review_is_not_cached_for_retry(calls, monkeypatch):
     assert first.findings[0].blocking is True
     assert second.findings[0].blocking is True
     assert len(calls) == 2
+
+
+def test_split_review_gets_one_wider_retry_only(tmp_path, monkeypatch):
+    seen = []
+
+    async def reply(provider, messages, **options):
+        seen.append(provider["max_output_tokens"])
+        observe = runtime.llm.request_observer.get()
+        observe("model_stream_summary", finish_reason="length" if len(seen) < 3 else "stop")
+        return '{"findings":[]}'
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    with pytest.raises(runtime.ProposalRejected):
+        asyncio.run(run.call(PROVIDER, "review", {}, Review, max_repair_attempts=0))
+    asyncio.run(run.call(PROVIDER, "review", {"review_fields": {"explain": ["body"]}}, Review))
+    assert len(seen) == 3 and seen[0] == seen[1] < seen[2]
+
+
+def test_revision_reserves_room_for_recheck():
+    run = runtime.Run(limits={"prompt_tokens": 160000})
+    run.stats["prompt_tokens"] = 123182
+    run.stats["calls"].extend([{"role": "review", "prompt_tokens": 26351},
+                               {"role": "activities", "prompt_tokens": 24173}])
+    with pytest.raises(HTTPException, match="复验"):
+        run.check_revision({"activities"})
+    run.stats["prompt_tokens"] = 60000
+    run.check_revision({"activities"})
+    run.stats["requests"] = run.limits["requests"] - 1
+    with pytest.raises(HTTPException, match="复验"):
+        run.check_revision({"activities"})
+
+
+def test_revision_cost_and_unit_boundary():
+    from app import errors
+    run = runtime.Run(limits={"budget_usd": 1.0})
+    run.stats["estimated_cost_usd"] = 0.9
+    run.stats["calls"].append(dict(role="review", prompt_tokens=10, estimated_cost_usd=0.12))
+    with pytest.raises(HTTPException) as failure:
+        run.check_revision(["example"])
+    assert errors.course_user_error(failure.value)[0] == errors.COURSE_CODE_BUDGET
+    assert errors.sanitize_course_job_error(failure.value.detail) == failure.value.detail
+    run.unit()
+    run.check_revision(["example"])
+    assert run.stats["estimated_cost_usd"] == 0.9

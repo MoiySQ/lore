@@ -236,6 +236,13 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                     else:
                         field_value = getattr(value, field, None)
                     evidence_sources[f"{target}.{field}"] = cc.canonical(field_value)
+        def validate_review(verdict):
+            try:
+                verdict.grounded(objects)
+            except ValueError as exc:
+                # An invalid verdict leaves the entire requested scope unresolved.
+                raise ValueError("复核引用未通过，请逐字引用本轮字段原文") from exc
+
         result = await call("review", dict(
             scope=review_scope, **objects, review_targets=[target for target in objects if target != "tasks"],
             review_fields=review_fields or {},
@@ -244,7 +251,9 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
             prior_findings=prior or [],
             rubric="仅检查 review_targets 指定对象中的可复现错误。逐项核对题目是否有唯一明确的判定口径，"
                    "参考实现是否有对应输出，独立验收是否符合本课已教及已知能力。"
-                   "只对明确的错答案、无法根据材料求得的精确答案、不能运行的必需操作或真实矛盾阻断。"
+                   "对机制推演，独立用最小状态变化检验关键结论及题解，检查计数与下标、变化方向、"
+                   "对象有效期与观测时点。正文与题解重复同一说法不能互证。"
+                   "只对明确的事实错误、错答案、无法根据材料求得的精确答案、不能运行的必需操作或真实矛盾阻断。"
                    "仅按题面给定样本和约束判断，不要求覆盖未出现的边界情形或为开放设计确定唯一政策。"
                    "评估开放证据时允许多种合理设计及对缺失信息的明确说明。"
                    "同名人物、项目等非答案信息的重复不构成阻断。允许多种正确实现。"
@@ -256,30 +265,13 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                    "不得把 correct 当成从 1 开始的下标而报告“选项错位”。"
                    "answer_key 只是辅助核对，不能作为 evidence 的来源。"
                    "对示范中列出的输入逐项独立重算，核对分项、合计和预期输出。环境默认值须注明适用条件。"
-                   "找不到证据则仅作为建议。复审仅核对 prior_findings 及被修订字段实际引入的错误；"
+                   "引用用于定位，不证明结论正确。先根据题设和适用资料独立推导，再与参考解比较。复审仅核对 prior_findings 及被修订字段实际引入的错误；"
                    "不要拓展任务或新增验收标准。已消除原错误即通过。issue 和 fix 各不超过120字。"
                    "最多报告6项有证据的问题，无问题返回空数组。" + field_rule),
-            cc.Review, fresh=regenerate,
+            cc.Review, validate_review, fresh=regenerate,
             max_repair_attempts=max_repair_attempts,
             repair_rule="阻断证据只取目标字段中一个字符串内的连续原文，不拼接字段、不加省略号或解释。请逐字核对。",
             retry_transport=retry_transport)
-        def evidence_matches(finding):
-            try:
-                cc.Review(findings=[finding]).grounded(objects)
-            except ValueError:
-                return False
-            return True
-
-        # A reviewer can identify a plausible issue while quoting a paraphrase
-        # instead of the source text. Keep that information as a non-blocking
-        # suggestion so a provider's citation mistake cannot discard an
-        # otherwise valid lesson. Genuine blockers still require exact evidence.
-        normalized_findings = [
-            finding.model_copy(update={"blocking": False})
-            if finding.blocking and not evidence_matches(finding) else finding
-            for finding in result.findings
-        ]
-        result = cc.Review(findings=normalized_findings)
         run.report(findings=[f.model_dump() for f in result.findings])
         return result
 
@@ -326,8 +318,10 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                     )
                     requested[target] = [
                         field for field in fields
-                        if getattr(objects[target], field, None) is not None
+                        if (objects[target].get(field) if isinstance(objects[target], dict)
+                            else getattr(objects[target], field, None)) is not None
                     ]
+            covered = set()
             for target, fields in requested.items():
                 if target not in objects:
                     continue
@@ -357,7 +351,8 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                     retry_transport=False,
                 )
                 findings.extend(split.findings)
-            if not findings and not requested:
+                covered.add(target)
+            if not covered or not set(requested).issubset(covered):
                 raise
             # A split review can produce more findings than one review call.
             # Preserve blockers first so publication cannot hide an error.
@@ -503,6 +498,15 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     # cap.16 实测第 3 轮才发现示例的 4 处具体不一致。允许至多 4 轮局部修订，
     # 每轮仍要求真实改动被指出的字段并经整份复核，不做无限重试。
     repair_round = 0
+    rejected_states = set()
+
+    def before_revision(targets):
+        state = digest(objects)
+        if state in rejected_states:
+            raise HTTPException(422, "返修回到了已被否决的内容，已停止重复修改并保留进度。")
+        rejected_states.add(state)
+        run.check_revision(targets)
+
     spec = None
     validation = None
     while True:
@@ -510,12 +514,13 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
             if repair_round >= 4:
                 finding = blocked[0]
                 raise HTTPException(422, f"{node_id} · {finding.target} 复审未通过。{finding.fix}")
+            repairs = sorted({f.target for f in blocked})
+            before_revision(repairs)
             repair_round += 1
             revisions.extend(blocked)
             run.report(revisions=run.stats["revisions"] + len({f.target for f in blocked}),
                        repairs=[f.model_dump() for f in blocked])
             await emit(dict(event="retry", code="local_revision"))
-            repairs = sorted({f.target for f in blocked})
             # The activity specification is the source of truth for both sections.
             # Repair it before writing any dependent section and review both
             # unchanged and changed sections against the new task definitions.
@@ -550,13 +555,11 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                 updates = await parallel(*(fix_section(target) for target in repairs if target != "activities"))
                 objects.update(updates)
             except UnchangedRevision:
-                # 复核意见可能指向跨段矛盾中“没错”的那一侧：例如 explain 写了错误
-                # 的空目录行为，复核却要求 example 改得与 explain 一致。此时只修
-                # 被点名的一节会反复原样返回。把两段课文一起重看，以 activities 与
-                # 标准答案为权威，允许直接修改真正与任务矛盾的那一节。
+                # Reconsider both sides without assuming the answer key is correct.
                 prose = [name for name in ("explain", "example") if name in objects]
                 if len(prose) < 2:
                     raise
+                run.check_revision(prose)
                 prose_findings = [item for item in blocked if item.target in prose]
                 async def reconcile(name):
                     sibling_name = next(other for other in prose if other != name)
@@ -569,11 +572,9 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                         sibling={sibling_name: objects[sibling_name]},
                         repair=prose_findings,
                         revise_only=["body"],
-                        repair_rule="以 activities 的任务、标准答案、示例运行结果和 questions 为准。"
-                                    "先核对 original 与 sibling 谁与权威任务矛盾，再真实改写本段中"
-                                    "与权威任务或另一段不一致的正文；若被复核点名的字段本身正确，"
-                                    "而矛盾来自另一段课文，请直接修正本段使其与权威任务和另一段一致，"
-                                    "不得为了迁就错误描述新增规则或前置要求，也不得原样返回。",
+                        repair_rule="根据题设、输入和适用资料核对原理、示例与标准答案，三者都可能出错。"
+                                    "只修改能证实有误的正文。若问题在另一段或答案中，保留本段正确内容，"
+                                    "不得为了迁就错误描述新增规则或前置要求。",
                     ), cc.Section, accept, fresh=regenerate)
                 reconciled = dict(await parallel(*(reconcile(name) for name in prose)))
                 if all(digest(reconciled[name].body) == digest(objects[name].body) for name in prose):
@@ -613,6 +614,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
             break
         if repair_round >= 4:
             break
+        before_revision({"activities"})
         repair_round += 1
         detail = next((item.error for item in validation.evidence if item.error), "示例验证未通过")
         actual = next((item.stdout for item in validation.evidence if item.error), "")
@@ -643,7 +645,8 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     lesson_checks = [
         {"id": "structure", "title": "结构与编译核验", "status": "passed"},
         {"id": "coverage", "title": "能力引用与验收覆盖", "status": "passed"},
-        {"id": "facts", "title": "课时事实与语义复核", "status": "passed"},
+        {"id": "facts", "title": "课时内容复核", "status": "passed"},
+        {"id": "independent_facts", "title": "课时事实独立核验", "status": "skipped"},
         {"id": "exercises", "title": "练习结构、答案与语义复核", "status": "passed"},
         {"id": "examples", "title": "示例语法（支持的语言）与语义复核", "status": "passed"},
         {"id": "execution", "title": "示例代码独立执行", "status": execution_status},

@@ -149,6 +149,7 @@ class Run:
     def unit(self):
         self.limits.update(LIMITS, **self.overrides)
         self.baseline = {k: self.stats[k] for k in ("requests", "prompt_tokens", "completion_tokens")}
+        self.unit_start_call = len(self.stats["calls"])
         self.unit_started = time.monotonic()
         self.stats.pop("missing", None)
 
@@ -171,6 +172,32 @@ class Run:
                           used={k: self.stats[k] - v for k, v in self.baseline.items()})
         if self.save:
             self.save(self.stats)
+
+    def check_revision(self, targets):
+        """Estimate the next edit and its review from calls in this lesson."""
+        from .errors import REVISION_LIMIT
+
+        self.remaining("review")
+        roles = set(targets) | {"review"}
+        recent = {}
+        for index in range(len(self.stats["calls"]) - 1, self.unit_start_call - 1, -1):
+            call = self.stats["calls"][index]
+            if call["role"] in roles and call.get("prompt_tokens"):
+                recent.setdefault(call["role"], call)
+            if len(recent) == len(roles):
+                break
+        cost_limit = self.limits.get("budget_usd")
+        if cost_limit is not None:
+            expected = sum(c.get("estimated_cost_usd") or 0 for c in recent.values())
+            if self.stats["estimated_cost_usd"] + expected > cost_limit:
+                self.report(missing="review", revision_limit="budget_usd")
+                raise HTTPException(429, REVISION_LIMIT)
+        for key in self.baseline:
+            available = self.limits[key] - (self.stats[key] - self.baseline[key])
+            needed = len(roles) if key == "requests" else sum(c.get(key, 0) for c in recent.values())
+            if available < needed:
+                self.report(missing="review", revision_limit=key)
+                raise HTTPException(429, REVISION_LIMIT)
 
     def remaining(self, role, *, waiting=False):
         if self.check:
@@ -265,11 +292,9 @@ class Run:
             if isinstance(data, dict) and "sibling" in data:
                 system += (
                     "\n若输入包含 sibling，这是跨段一致性修订：sibling 是同一课另一段课文的当前版本。"
-                    "以 activities 的任务、标准答案、示例运行结果和 questions（quick、challenge）为准，"
-                    "判断 original 与 sibling 谁与权威任务矛盾，并直接修正本段中与权威任务或另一段"
-                    "不一致之处；若矛盾实际来自另一段，不要为了迁就它而修改本段正确内容，可依据权威"
-                    "任务重写本段表述并保持与任务一致。不得新增任务未规定的规则、提示或前置要求，"
-                    "也不得原样返回未改动的对象。输出完整的新 Section 对象。"
+                    "依据题设、可用资料和独立推导判断冲突来源。参考答案也可能错误。"
+                    "若本段有误才修正；若仅另一段或参考答案错误，保留本段正确内容。"
+                    "禁止为迁就答案新增题面没有的规则。输出完整的新 Section 对象。"
                 )
         elif role == "roadmap":
             system += (
@@ -488,8 +513,16 @@ class Run:
                     observe("validation_failure", detail=detail,
                             output_preview=text[:2000] if text else "")
                     self.stats[info["status"]] += 1
-                    if info.get("finish_reason") == "length" and role == "review":
-                        raise ProposalRejected(role, "复核输出已截断，需缩小复核范围") from None
+                    if truncated and role == "review":
+                        if not data.get("review_fields") or repair_attempts or not max_repair_attempts:
+                            raise ProposalRejected(role, "复核输出已截断，需缩小复核范围") from None
+                        widen_output_budget()
+                        if not output_bumps:
+                            raise ProposalRejected(role, "复核输出已达到上限") from None
+                        repair_attempts += 1
+                        attempt += 1
+                        feedback = ""
+                        continue
                     if not text:
                         # An empty stream is a transport/provider symptom, not a
                         # malformed proposal. Retry the original prompt so we do

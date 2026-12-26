@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import pytest
 from types import SimpleNamespace
 
 from app import course_compiler as compiler, course_facts as facts, course_pipeline
@@ -54,31 +55,32 @@ def test_validation_failure_triggers_directed_activity_repair(tmp_path, monkeypa
     assert compiler.verified(tmp_path, 1, node_id)
 
 
-def test_ungrounded_blocking_review_is_downgraded_to_suggestion(tmp_path, monkeypatch):
+def test_ungrounded_blocking_review_cannot_certify_a_lesson(tmp_path, monkeypatch):
     contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
     course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
     facts.save(tmp_path, course)
     node_id = course.outlines()[0]["id"]
-    original_call = course_runtime.Run.call
+    original_fixture = course_fixtures.fixture
     ungrounded = compiler.Review(findings=[compiler.Finding(
         target="explain", field="body", perspective="课程质量复核", blocking=True,
         evidence="这句话并没有出现在正文里", issue="疑似矛盾", fix="核对正文",
     )])
 
-    async def review_override(self, provider, role, *args, **kwargs):
+    def review_override(role, data):
         if role == "review":
-            return ungrounded
-        return await original_call(self, provider, role, *args, **kwargs)
+            return ungrounded.model_dump()
+        return original_fixture(role, data)
 
     async def emit(event):
         return None
 
-    monkeypatch.setattr(course_runtime.Run, "call", review_override)
-    asyncio.run(course_pipeline.design(
-        tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit,
-    ))
-
-    assert compiler.verified(tmp_path, 1, node_id)
+    monkeypatch.setattr(course_fixtures, "fixture", review_override)
+    monkeypatch.setattr(course_runtime.config, "DATA_DIR", tmp_path)
+    with pytest.raises(course_runtime.ProposalRejected, match="逐字引用"):
+        asyncio.run(course_pipeline.design(
+            tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit,
+        ))
+    assert not compiler.verified(tmp_path, 1, node_id)
 
 
 def test_review_receives_zero_based_answer_key(tmp_path, monkeypatch):
@@ -420,3 +422,60 @@ def test_previous_opening_only_uses_previous_lesson(tmp_path):
     lessons.mkdir()
     (lessons / "0001-cap.1.md").write_text("---\ntitle: 日志\n---\n\n## 开始\n\n假设你有日志。\n\n下一段", encoding="utf-8")
     assert course_pipeline.previous_opening(tmp_path, 2, rows) == "假设你有日志。"
+
+
+def test_failed_citation_can_be_cleared_by_clean_split_review(tmp_path, monkeypatch):
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    node_id = course.outlines()[0]["id"]
+    original = course_fixtures.fixture
+    checked = set()
+
+    def reply(role, data):
+        if role != "review":
+            return original(role, data)
+        if data["review_fields"]:
+            checked.update(data["review_fields"])
+            return {"findings": []}
+        return {"findings": [dict(target="explain", field="body", perspective="复核",
+            blocking=True, evidence="不存在的引文", issue="待核对", fix="检查原文")]}
+
+    async def emit(event):
+        assert event.get("code") != "local_revision"
+
+    monkeypatch.setattr(course_runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(course_fixtures, "fixture", reply)
+    asyncio.run(course_pipeline.design(tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit))
+    assert checked == {"activities", "explain", "example"}
+    assert compiler.verified(tmp_path, 1, node_id)
+
+
+def test_repair_cycle_stops_before_another_edit(tmp_path, monkeypatch):
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    node_id = course.outlines()[0]["id"]
+    original = course_fixtures.fixture
+    repairs = []
+
+    def reply(role, data):
+        if role == "review":
+            return {"findings": [dict(target="explain", field="body", perspective="复核",
+                blocking=True, evidence=data["explain"].body[:12], issue="示例条件冲突", fix="核对示例条件")]}
+        if role == "explain" and "repair" in data:
+            section = data["original"].model_dump()
+            repairs.append(section["body"])
+            section["body"] = repairs[0] + ("\n\n这是第二版。" if len(repairs) == 1 else "")
+            return section
+        return original(role, data)
+
+    async def emit(event):
+        pass
+
+    monkeypatch.setattr(course_runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(course_fixtures, "fixture", reply)
+    with pytest.raises(course_runtime.HTTPException, match="已停止重复修改"):
+        asyncio.run(course_pipeline.design(tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit))
+    assert len(repairs) == 2
+    assert not compiler.verified(tmp_path, 1, node_id)
