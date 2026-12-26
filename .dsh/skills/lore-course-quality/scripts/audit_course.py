@@ -63,6 +63,8 @@ def audit(course_dir: Path) -> dict:
     md_files = sorted(lessons_dir.glob("*.md"))
     quiz_files = sorted(lessons_dir.glob("*.quiz.json"))
     issues: list[Issue] = []
+    if not md_files:
+        issues.append(Issue("no_lessons", "no Markdown lessons found", "lessons"))
     opening = re.compile(DEFAULT_OPENING_PATTERN)
 
     explain_total = example_total = 0
@@ -117,6 +119,7 @@ def audit(course_dir: Path) -> dict:
 
     mcq = 0
     mcq_answers: Counter[int] = Counter()
+    by_width: dict[int, Counter[int]] = {}
     open_with_expected = 0
     open_mismatch = 0
     independent_acceptance = 0
@@ -154,6 +157,7 @@ def audit(course_dir: Path) -> dict:
                         ))
                     else:
                         mcq_answers[ans] += 1
+                        by_width.setdefault(len(opts), Counter())[ans] += 1
                     cleaned = [str(o).strip() for o in opts]
                     if len(set(cleaned)) != len(cleaned):
                         issues.append(Issue("mcq_duplicate_options", f"{label} has duplicate options", rel, {"label": label}))
@@ -176,22 +180,26 @@ def audit(course_dir: Path) -> dict:
                                 rel, {"label": label},
                             ))
 
-    if mcq >= DEFAULT_MIN_MCQ_FOR_BIAS and mcq_answers:
-        top_idx, top_count = mcq_answers.most_common(1)[0]
-        share = top_count / mcq
-        if share > DEFAULT_MAX_ANSWER_SHARE:
+    for width, answers in sorted(by_width.items()):
+        total = sum(answers.values())
+        if total < DEFAULT_MIN_MCQ_FOR_BIAS:
+            continue
+        top_idx, top_count = answers.most_common(1)[0]
+        # A 50% threshold would reject every odd-sized binary sample.
+        limit = 0.75 if width == 2 else DEFAULT_MAX_ANSWER_SHARE
+        if top_count / total > limit:
             issues.append(Issue(
                 "mcq_answer_position_bias",
-                f"correct option is at index {top_idx} in {top_count}/{mcq} single-choice questions "
-                f"(> {DEFAULT_MAX_ANSWER_SHARE:.0%}); a student can score by position guessing",
-                "", {"top_index": top_idx, "count": top_count, "total": mcq},
+                f"correct option is at index {top_idx} in {top_count}/{total} questions with {width} options "
+                f"(> {limit:.0%}); a student can score by position guessing",
+                "", {"top_index": top_idx, "count": top_count, "total": total, "width": width},
             ))
-        missing = [i for i in range(4) if i not in mcq_answers]
-        if mcq >= 20 and missing:
+        missing = [i for i in range(width) if i not in answers]
+        if total >= 20 and missing:
             issues.append(Issue(
                 "mcq_answer_position_unused",
-                f"option positions {missing} are never correct across {mcq} questions",
-                "", {"unused": missing, "total": mcq},
+                f"option positions {missing} are never correct across {total} questions with {width} options",
+                "", {"unused": missing, "total": total, "width": width},
             ))
 
     return {

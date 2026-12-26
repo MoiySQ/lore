@@ -73,6 +73,52 @@ def _write_course(root: Path, *, template: bool = False, answer: int = -1, misma
 
 
 class AuditCourseTest(unittest.TestCase):
+    def test_empty_lessons_cannot_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "lessons").mkdir()
+            report = audit_course.audit(Path(tmp))
+            self.assertFalse(report["passed"])
+            self.assertIn("no_lessons", {i["code"] for i in report["issues"]})
+
+    def test_position_checks_use_available_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_course(root)
+            quiz = root / "lessons" / "0001-cap.1.quiz.json"
+            for width in range(2, 6):
+                questions = [{"q": str(i), "opts": list("ABCDE"[:width]), "ans": i % width}
+                             for i in range(20)]
+                quiz.write_text(json.dumps({"quiz": questions}), encoding="utf-8")
+                self.assertTrue(audit_course.audit(root)["passed"], width)
+            for item in questions:
+                item["ans"] %= 4
+            quiz.write_text(json.dumps({"quiz": questions}), encoding="utf-8")
+            issues = audit_course.audit(root)["issues"]
+            self.assertIn("mcq_answer_position_unused", {i["code"] for i in issues})
+
+    def test_binary_position_bias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_course(root)
+            quiz = root / "lessons" / "0001-cap.1.quiz.json"
+            for majority, passes in ((6, True), (9, False)):
+                questions = [{"q": str(i), "opts": list("AB"), "ans": int(i < majority)}
+                             for i in range(11)]
+                quiz.write_text(json.dumps({"quiz": questions}), encoding="utf-8")
+                self.assertEqual(audit_course.audit(root)["passed"], passes)
+
+    def test_mixed_widths_and_invalid_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_course(root)
+            quiz = root / "lessons" / "0001-cap.1.quiz.json"
+            questions = [{"q": str(i), "opts": list("AB"), "ans": i % 2} for i in range(20)]
+            questions.extend({"q": "四选一", "opts": list("ABCD"), "ans": 0} for _ in range(12))
+            questions.append({"q": "越界", "opts": list("AB"), "ans": 2})
+            quiz.write_text(json.dumps({"quiz": questions}), encoding="utf-8")
+            codes = {i["code"] for i in audit_course.audit(root)["issues"]}
+            self.assertEqual(codes, {"mcq_answer_position_bias", "mcq_answer_out_of_range"})
+
     def test_clean_course_passes_and_independent_acceptance_is_not_compared(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             _write_course(Path(tmp))

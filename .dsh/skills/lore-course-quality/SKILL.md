@@ -15,6 +15,8 @@ description: 在 Lore 项目进行课程生成、课程质量检查、真实模�
 
 配套脚本：`scripts/audit_course.py`（仅标准库，Python 3.9+）。默认参数说明见 `--help`。
 
+离线审计和人工抽查仅供开发与发版验证。发行版由系统自动评审，不要求学习者执行脚本或解读诊断。修改规则后先在仓库根运行 `python .dsh/skills/lore-course-quality/scripts/test_audit_course.py`，用合法、非法、混合输入和缺失证据验证边界。
+
 ## 规则一：真实交付，先有证据再说完成
 
 - 不得宣称“已跑通 / 已通过 / 已执行 / 满分”除非有本次命令输出、文件或接口结果作证；无法实际运行验证的命令必须如实标注未验证，不能写成已执行。
@@ -48,8 +50,9 @@ python .dsh/skills/lore-course-quality/scripts/audit_course.py <course-dir> --js
 | --- | --- | --- |
 | `template_opening_ratio` | explain 或 example 以“假设你/假设我们/想象你…”模板开场的课 > 50% | 防止千篇一律的假设开头；30 课样例实测 explain 22/30、example 28/30，应失败 |
 | `shared_template_code_example` | 单课 explain 与 example 都是模板开场且都含代码块 | 提示“讲解和示例重复同一场景/代码”；需人工复核 example 是否提供真正不同的场景 |
-| `mcq_answer_position_bias` | 单选 ≥10 道且某一位置正确占比 > 50% | 防止答案位置可猜测；样例实测 A/B/C/D = 40/17/3/0（60 题） |
-| `mcq_answer_position_unused` | 单选 ≥20 道且四个位置有空缺 | 防止 D 永远不是正确答案等模式 |
+| `no_lessons` | lessons 下没有 Markdown 课件 | 仅有题目或空目录无法证明正文质量 |
+| `mcq_answer_position_bias` | 按选项数分组，每组有效答案 ≥10 道，某位置占比超过 50%（二选一超过 75%） | 二选一奇数样本必有一项超过一半。75% 是开发筛查阈值，未按真实长课校准 |
+| `mcq_answer_position_unused` | 同样选项数的有效答案 ≥20 道，实际可选位置有空缺 | 越界答案单报，二选一无需覆盖 C/D，五选一须检查 E |
 | `open_answer_mismatch` | 带非空 `expected_output` 的开放题 `answer != expected_output` | 仅比较真正有标准输出的题目；“独立验收”不计入 |
 | 结构项 | 缺 explain/example 节、正文 < 200 字、题面为空、选项重复/为空、`ans` 越界、JSON 非法 | 基础完整性 |
 
