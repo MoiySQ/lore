@@ -6,12 +6,14 @@ on:
     tags: ['v*']
     paths:
       - 'Lore-app/lore-desktop/**'
+      - 'Lore-app/curriculum-engine/**'
       - 'Lore-app/preset/skills/**'
       - 'Lore-app/templates/**'
       - '.github/workflows/desktop-ci.yml'
   pull_request:
     paths:
       - 'Lore-app/lore-desktop/**'
+      - 'Lore-app/curriculum-engine/**'
       - 'Lore-app/preset/skills/**'
       - 'Lore-app/templates/**'
       - '.github/workflows/desktop-ci.yml'
@@ -56,6 +58,12 @@ jobs:
       - name: Check application versions and release tag
         run: node Lore-app/lore-desktop/desktop/check-version.cjs
 
+      - name: Check release and course audit tools
+        if: github.ref_type == 'tag'
+        run: |
+          python .dsh/skills/lore-release/scripts/test_release.py
+          python .dsh/skills/lore-course-quality/scripts/test_audit_course.py
+
       - name: Install frontend dependencies
         working-directory: Lore-app/lore-desktop/frontend
         run: npm ci
@@ -66,6 +74,10 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
           .venv/bin/python -m pip install --require-hashes -r requirements-dev.lock.txt
+
+      - name: Curriculum engine tests
+        working-directory: Lore-app/curriculum-engine
+        run: ../lore-desktop/backend/.venv/bin/python -m pytest -q tests
 
       - name: Backend tests and syntax check
         working-directory: Lore-app/lore-desktop/backend
@@ -195,7 +207,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           name: windows-installer
-          path: release
+          path: Lore-app/lore-desktop/desktop/release
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -204,14 +216,15 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[].name' 2>/dev/null | grep -qx 'Lore-Setup.exe'; then
             echo "Release $RELEASE_TAG already has Lore-Setup.exe; keeping the published installer."
-          elif gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release/Lore-Setup.exe \
+            exit 0
+          fi
+          python .dsh/skills/lore-release/scripts/release.py manifest "$RELEASE_TAG"
+          installer=Lore-app/lore-desktop/desktop/release/Lore-Setup.exe
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$installer" \
               --repo "$GITHUB_REPOSITORY"
-          elif [ -f "docs/releases/$RELEASE_TAG.md" ]; then
-            gh release create "$RELEASE_TAG" release/Lore-Setup.exe \
+          else
+            gh release create "$RELEASE_TAG" "$installer" \
               --repo "$GITHUB_REPOSITORY" --verify-tag --title "Lore $RELEASE_TAG" \
               --notes-file "docs/releases/$RELEASE_TAG.md"
-          else
-            gh release create "$RELEASE_TAG" release/Lore-Setup.exe \
-              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
           fi

@@ -288,8 +288,11 @@ def cmd_check(args) -> int:
         e2e_env.pop("LORE_TEST_EDGE", None)
 
     step("版本一致性", lambda: run(["node", "desktop/check-version.cjs"], cwd=DESKTOP))
+    step("发布脚本自测", lambda: run([py, ".dsh/skills/lore-release/scripts/test_release.py"], cwd=ROOT))
+    step("课程审计自测", lambda: run([py, ".dsh/skills/lore-course-quality/scripts/test_audit_course.py"], cwd=ROOT))
     step("后端语法检查", lambda: run([py, "-m", "compileall", "-q", "app"], cwd=BACKEND))
     if not args.quick:
+        step("课程引擎 pytest", lambda: run([py, "-m", "pytest", "-q", "tests"], cwd=DESKTOP.parent / "curriculum-engine"))
         step("后端 pytest", lambda: run([py, "-m", "pytest", "-q", "tests"], cwd=BACKEND))
     step("前端严格类型检查", lambda: run(
         [NPX, "tsc", "--noEmit", "--incremental", "false", "--noUnusedLocals", "--noUnusedParameters"],
@@ -347,16 +350,17 @@ def cmd_manifest(args) -> int:
     print("| 项目 | 值 |\n| --- | --- |")
     print("| 安装包文件名 | `Lore-Setup.exe` |")
     print_manifest(info)
-    if ver and info.get("installer_sha256"):
+    if ver:
         notes = NOTES_DIR / f"v{ver}.md"
+        if not info.get("installer_exists"):
+            return 1
         if not notes.exists():
             print(f"\n没有找到发布说明：{notes}")
-        else:
-            text = read_text(notes).upper()
-            ok = info["installer_sha256"] in text
-            print(f"\n发布说明 {notes.relative_to(ROOT)} 中的 SHA-256 {'一致' if ok else '不一致或缺失，请更新校验表'}")
-            if not ok:
-                return 1
+            return 1
+        ok = notes_match_installer(read_text(notes), info["installer_bytes"], info["installer_sha256"])
+        print(f"\n发布说明 {notes.relative_to(ROOT)} 中的大小与 SHA-256 {'一致' if ok else '不一致或缺失，请更新校验表'}")
+        if not ok:
+            return 1
     return 0
 
 
@@ -391,23 +395,28 @@ def cmd_tag(args) -> int:
                 f"当前 HEAD {head[:10]} 与 origin/main {remote_main[:10]} 不一致；请先把提交推到 main（或 --allow-not-main）"
             )
     local_tag = git_capture(["rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}"], check=False)
-    existed = bool(local_tag)
-    if existed and local_tag != head:
-        if not args.move:
-            raise SystemExit(f"标签 {tag} 已存在并指向 {local_tag[:10]}，当前 HEAD {head[:10]}；如需移动请加 --move")
-        run(["git", "tag", "-f", "-a", tag, "-m", f"Release {tag}", head], cwd=ROOT)
-    elif not existed:
-        run(["git", "tag", "-a", tag, "-m", f"Release {tag}", head], cwd=ROOT)
     remote_before = remote_tag_commit(tag)
+    push_options = []
+    if (local_tag and local_tag != head) or (remote_before and remote_before != head):
+        if not args.move:
+            raise SystemExit(f"标签 {tag} 指向其他提交。仅本次尚未发布时可用 --move")
+        token = github_token()
+        base = f"https://api.github.com/repos/{REPO}"
+        if remote_before and remote_before != head:
+            # Lease the raw ref, not the peeled commit of an annotated tag.
+            _, ref = api("GET", f"{base}/git/ref/tags/{tag}", token)
+            push_options = [f"--force-with-lease=refs/tags/{tag}:{ref['object']['sha']}"]
+        status, _ = api("GET", f"{base}/releases/tags/{tag}", token, soft=True)
+        if status != 404:
+            raise SystemExit(f"{tag} 已发布或无法确认未发布（HTTP {status}），拒绝移动标签")
+    if local_tag and local_tag != head:
+        run(["git", "tag", "-f", "-a", tag, "-m", f"Release {tag}", head], cwd=ROOT)
+    elif not local_tag:
+        run(["git", "tag", "-a", tag, "-m", f"Release {tag}", head], cwd=ROOT)
     if remote_before == head:
         print(f"远端标签 {tag} 已指向 {head[:10]}，无需推送")
         return 0
-    if remote_before and not args.move:
-        raise SystemExit(f"远端标签 {tag} 已指向 {remote_before[:10]}；如需覆盖请加 --move")
-    if remote_before and args.move:
-        run(["git", "push", "--force", "origin", f"refs/tags/{tag}"], cwd=ROOT)
-    else:
-        run(["git", "push", "origin", f"refs/tags/{tag}"], cwd=ROOT)
+    run(["git", "push", *push_options, "origin", f"refs/tags/{tag}"], cwd=ROOT)
     if remote_tag_commit(tag) != head:
         raise SystemExit(f"推送后远端标签 {tag} 未指向 {head[:10]}")
     print(f"标签 {tag} 已推送并指向 {head[:10]}")
@@ -415,6 +424,18 @@ def cmd_tag(args) -> int:
 
 
 # ---------------------------------------------------------------- publish
+def notes_match_installer(notes: str, size, digest) -> bool:
+    sizes = re.findall(r"(?m)^\|\s*安装包大小\s*\|\s*([0-9,]+)\s*字节", notes)
+    hashes = re.findall(r"(?m)^\|\s*SHA-256\s*\|\s*`?([0-9a-fA-F]{64})`?\s*\|", notes)
+    return (len(sizes) == len(hashes) == 1 and sizes[0].replace(",", "") == str(size)
+            and hashes[0].lower() == (digest or "").lower())
+
+
+def notes_match_tag(notes: str, tag: str) -> bool:
+    original = git_capture(["show", f"refs/tags/{tag}:docs/releases/{tag}.md"], check=False)
+    return bool(original) and original.replace("\r\n", "\n") == notes.replace("\r\n", "\n").strip()
+
+
 def cmd_publish(args) -> int:
     ver = normalize_version(args.version)
     tag = f"v{ver}"
@@ -425,11 +446,13 @@ def cmd_publish(args) -> int:
     if not INSTALLER.exists():
         raise SystemExit(f"缺少安装包：{INSTALLER}；请先运行 build")
     info = local_manifest()
-    if not args.skip_notes_check and info["installer_sha256"] not in notes.upper():
-        raise SystemExit("发布说明中的 SHA-256 与本地安装包不一致；请更新校验表（或 --skip-notes-check）")
+    if not notes_match_installer(notes, info["installer_bytes"], info["installer_sha256"]):
+        raise SystemExit("发布说明中的大小或 SHA-256 与本地安装包不一致，请更新校验表")
     local_tag = git_capture(["rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}"], check=False)
     if not local_tag:
         raise SystemExit(f"本地缺少标签 {tag}；请先运行 tag {ver}")
+    if not notes_match_tag(notes, tag):
+        raise SystemExit(f"发布说明与 {tag} 标签提交中的说明不一致，拒绝发布")
     remote_tag = remote_tag_commit(tag)
     if remote_tag != local_tag:
         raise SystemExit(f"远端标签 {tag} 指向 {remote_tag}，本地为 {local_tag}；请先运行 tag {ver} 推送标签")
@@ -445,7 +468,9 @@ def cmd_publish(args) -> int:
     status, release = api("GET", f"{base}/releases/tags/{tag}", token, soft=True)
     if status == 200 and isinstance(release, dict):
         release_id = release["id"]
-        if release.get("body") != notes or release.get("name") != f"Lore {tag}":
+        if (release.get("body") or "").replace("\r\n", "\n").strip() != notes.strip() or release.get("name") != f"Lore {tag}":
+            if release.get("draft") is not True:
+                raise SystemExit(f"{tag} 已发布，禁止覆盖标题或正文。修复请升级补丁版本")
             print(f"更新 release 说明：{tag}")
             api("PATCH", f"{base}/releases/{release_id}", token,
                 payload={"name": f"Lore {tag}", "body": notes})
@@ -474,17 +499,19 @@ def cmd_publish(args) -> int:
         print(f"上传资产：{asset_name}")
     else:
         same_size = existing.get("size") == info["installer_bytes"]
-        same_digest = existing.get("digest") in (None, digest)
+        same_digest = (existing.get("digest") or "").lower() == digest
         if same_size and same_digest:
             print(f"资产已存在且一致，保留：{asset_name}")
         else:
+            if release.get("draft") is not True:
+                raise SystemExit(f"{tag} 已发布，资产不一致或缺少摘要，禁止替换。修复请升级补丁版本")
             if not args.replace_asset:
                 raise SystemExit(
                     f"已有资产 {asset_name} 与本地不一致（size {existing.get('size')} vs {info['installer_bytes']}, "
                     f"digest {existing.get('digest')}）；如需替换请加 --replace-asset"
                 )
             print(f"删除旧资产并重新上传：{asset_name}")
-            api("DELETE", f"{base}/releases/assets/{existing['id']}", token, soft=True)
+            api("DELETE", f"{base}/releases/assets/{existing['id']}", token)
             need_upload = True
     if need_upload:
         raw = INSTALLER.read_bytes()
@@ -641,16 +668,19 @@ def cmd_verify(args) -> int:
         return 1
     record("GitHub Release 存在且已发布", not release.get("draft"), f"id={release.get('id')} url={release.get('html_url')}")
     if notes is not None:
+        record("发布说明与标签提交一致", notes_match_tag(notes, tag), tag)
         same_body = (release.get("body") or "").replace("\r\n", "\n").strip() == notes.replace("\r\n", "\n").strip()
         record("Release 说明与本地一致", same_body, str(notes_path.relative_to(ROOT)))
     asset = next((a for a in release.get("assets") or [] if a.get("name") == INSTALLER.name), None)
     if asset is None:
         record("Release 安装包资产", False, f"缺少 {INSTALLER.name}")
     else:
-        size_ok = asset.get("size") == info.get("installer_bytes") if info.get("installer_exists") else True
         digest = (asset.get("digest") or "").lower()
-        digest_ok = (digest == f"sha256:{info['installer_sha256'].lower()}") if info.get("installer_exists") else True
-        record("Release 安装包资产", size_ok and digest_ok,
+        matches = digest.startswith("sha256:") and notes_match_installer(notes or "", asset.get("size"), digest[7:])
+        if info.get("installer_exists"):
+            matches = (matches and asset.get("size") == info["installer_bytes"]
+                       and digest == f"sha256:{info['installer_sha256'].lower()}")
+        record("Release 安装包资产与校验表一致", matches,
                f"size={asset.get('size')} digest={asset.get('digest')} "
                f"url={asset.get('browser_download_url')}")
 
@@ -697,7 +727,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_bump)
 
     p = sub.add_parser("check", help="运行版本检查/后端/前端验证")
-    p.add_argument("--quick", action="store_true", help="跳过后端全量 pytest")
+    p.add_argument("--quick", action="store_true", help="跳过后端和课程引擎全量 pytest")
     p.add_argument("--e2e", action="store_true", help="额外运行桌面端到端冒烟")
     p.add_argument("--browser", choices=["edge", "chromium"], default=None, help="e2e 浏览器（edge 使用本机 Edge）")
     p.set_defaults(func=cmd_check)
@@ -713,7 +743,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("tag", help="创建并推送版本标签（需先提交推送 main）")
     p.add_argument("version")
-    p.add_argument("--move", action="store_true", help="允许移动已存在的本地/远端标签")
+    p.add_argument("--move", action="store_true", help="仅修正本次尚未发布的标签")
     p.add_argument("--allow-dirty", action="store_true")
     p.add_argument("--allow-not-main", action="store_true")
     p.set_defaults(func=cmd_tag)
@@ -721,8 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("publish", help="创建/更新 GitHub Release 并上传安装包")
     p.add_argument("version")
     p.add_argument("--notes-file", default=None)
-    p.add_argument("--skip-notes-check", action="store_true")
-    p.add_argument("--replace-asset", action="store_true")
+    p.add_argument("--replace-asset", action="store_true", help="仅允许替换未发布草稿中的资产")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(func=cmd_publish)
 

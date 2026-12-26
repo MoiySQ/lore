@@ -19,7 +19,7 @@ description: 在 Lore（MoiySQ/lore）发布桌面版新版本时使用：统一
 - 7 个版本文件由 `bump` 统一维护：桌面/前端 `package.json` 与 `package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`。不要手改其中一部分。
 - 工作流：`.github/workflows/desktop-ci.yml`。标签推送触发 Windows 构建、安装/启动检查和 Publish；`main` 推送也会触发 Linux/Windows 测试。
 - 发布顺序：先把含版本升级与发布说明的提交推送 `main`，再推标签。**禁止**在未推送的提交上打标签。
-- 当 Release 已存在且含 `Lore-Setup.exe` 时，CI 的 Publish **不会覆盖**该资产；本地重新打包后必须用 `publish --replace-asset`（确认后）或由 CI 在资产缺失时上传，并更新发布说明校验表。
+- 已发布的标签、说明和安装包不可覆盖。缺失资产时，只上传与标签提交中校验表一致的安装包。修复已发布版本必须升补丁位。
 - 本地打包需要 Windows、Node 已安装依赖、Inno Setup（或 `LORE_ISCC`）。本地跑桌面 E2E 可用 `--browser edge`（等价 `LORE_TEST_EDGE=1`）。
 
 以下命令均在仓库根目录执行；把 `release.py` 换成 `.dsh/skills/lore-release/scripts/release.py`，用可用的 Python 3 启动（如 `python`、`py -3` 或工程 venv）。
@@ -31,12 +31,12 @@ description: 在 Lore（MoiySQ/lore）发布桌面版新版本时使用：统一
    - 写入 `docs/releases/v<x.y.z>.md`：改动摘要、验证情况、安装/升级说明、校验表（安装包文件名/大小/SHA-256、免安装目录大小/文件数）。
 
 2. **本地发布前检查**
-   - `python .dsh/skills/lore-release/scripts/release.py check`：版本一致性、后端 compileall + 全量 pytest、前端严格类型检查 + lint + 组件测试 + 生产构建（含静态导出）。
-   - `--quick` 跳过后端全量 pytest；`--e2e --browser edge` 额外运行桌面端到端冒烟。发布前应至少跑过一次完整 `check`（包含 E2E）。
+   - `python .dsh/skills/lore-release/scripts/release.py check` 执行版本、发布和审计脚本自测、引擎与后端 pytest、后端语法、前端类型检查、lint、组件测试和静态构建。
+   - `--quick` 跳过后端和课程引擎 pytest。发版前完整执行 `check --e2e --browser edge`。仅改脚本时可先运行 `python .dsh/skills/lore-release/scripts/test_release.py`，测试模拟 Git 与 GitHub 写操作。
 
 3. **本地打包与校验表**
    - `python .dsh/skills/lore-release/scripts/release.py build`：执行 `npm run pack --prefix desktop`，随后运行 `smoke.cjs --release` 与 `packaged-smoke.cjs`（`--skip-smoke` 跳过；`--with-windows-ci` 额外运行安装/便携测试脚本）。产物为 `Lore-app/lore-desktop/desktop/release/Lore-Setup.exe` 与 `Lore/`。
-   - `python .dsh/skills/lore-release/scripts/release.py manifest <x.y.z>`：输出校验表并核对发布说明中的 SHA-256 是否与本地安装包一致；不一致时更新发布说明后重跑。
+   - `python .dsh/skills/lore-release/scripts/release.py manifest <x.y.z>` 核对本地安装包大小与 SHA-256。须有且仅有一组对应校验行，按命令输出填写发布说明。
 
 4. **提交并推送 main**
    - 提交版本文件与发布说明（可用 `github-auto-sync` 技能），确认 `git push origin main` 成功，且工作区已干净。
@@ -46,19 +46,19 @@ description: 在 Lore（MoiySQ/lore）发布桌面版新版本时使用：统一
    - `python .dsh/skills/lore-release/scripts/release.py ci <x.y.z> --wait`：轮询标签触发的运行，打印 job/step 状态；失败时自动下载失败 job 日志到 `.runs/release-logs/` 并打印末尾（`--tail N` 可调）。不等待则直接返回当前状态；也可 `--run-id <id>` 指定运行。
 
 6. **创建/更新 Release 并上传安装包**
-   - 首选由标签 CI 的 Publish job 创建/更新 Release 并上传 CI 构建的 `Lore-Setup.exe`。
-   - 若 CI 已通过但 Release 或资产缺失，或需要用本地验证过的安装包：`python .dsh/skills/lore-release/scripts/release.py publish <x.y.z>`。它会创建/更新 Release（标题 `Lore v<版本>`，正文取 `docs/releases/v<版本>.md`），上传或在一致时保留 `Lore-Setup.exe`；发布说明摘要必须与本地安装包一致（`--skip-notes-check` 仅用于明确知情）。本地与远端资产不一致时默认拒绝，确认后用 `--replace-asset`。`--dry-run` 只打印计划，不改 GitHub。
-   - 脚本要求本地标签与远端标签指向同一提交。
+   - 标签 CI 在首次上传前执行 `manifest`。已有安装包则保留，仍需最终核验。
+   - 若 Release 或资产缺失，用 `python .dsh/skills/lore-release/scripts/release.py publish <x.y.z>` 创建或补齐。安装包须匹配校验表。已发布标题、正文或资产不一致时命令停止，`--replace-asset` 只适用于明确标记为草稿的响应。`--dry-run` 不访问 GitHub API。
+   - 脚本要求本地标签与远端标签指向同一提交。发布和核验均以标签提交中的说明为准，工作区或自定义文件不能改写该版本的校验表。
 
 7. **最终核验（必须全部 OK 才能报告发布完成）**
-   - `python .dsh/skills/lore-release/scripts/release.py verify <x.y.z>`：检查发布说明存在、远端标签等于本地标签、Release 已发布且正文一致、`Lore-Setup.exe` 大小与 SHA-256 摘要一致、标签触发的 CI `completed/success` 且 `head_sha` 就是标签提交。
-   - 失败时先按第 8 节定位，不要向用户宣称发布成功。
+   - `python .dsh/skills/lore-release/scripts/release.py verify <x.y.z>` 检查标签一致、已发布正文与仓库说明一致、在线安装包大小与 SHA-256 符合校验表、标签 CI 成功且对应同一提交。本地有安装包时还需与本地文件一致。无本地文件时核对的是 GitHub 资产元数据，未重新下载验算。
+   - 失败时按下方故障处理说明定位，暂缓宣布成功。
 
 ## 失败处理
 
-- **标签 CI 失败**：`ci <ver> --wait`（或 `ci --run-id <id> --tail 150`）会打印失败 job 的日志末尾；完整日志在 `.runs/release-logs/ci-<run>-<job>.log`。修复真实原因（测试、打包、导入校验、安装/启动）→ 提交推送 `main` → 重新打标签（见下）→ 重新 `ci --wait`。
-- **修复已发布版本**：若该版本已经发布过 Release 或安装包可被下载，**禁止移动标签**；按语义化版本升级补丁位（`bump <x.y.z+1>`），写新的发布说明，推送 `main` 后创建新标签并走完整 CI/资产/verify 流程。旧版本的 Release 保留为历史记录，不做 `--replace-asset` 覆盖（除非是本次尚未对外发布的发布修正）。旧标签触发的 run 不会自动改变。
-- **重打标签后资产摘要不一致**：标签 CI 不会替换已存在的 Release 资产；本地重新 `build` 后先用 `manifest <ver>` 更新 `docs/releases/v<ver>.md` 的校验表，再 `publish <ver> --replace-asset`（会同步 Release 正文；若正文变化，CI 的 Publish 在之后也可能 PATCH 为仓库中同一份说明文件），最后 `ci <ver> --wait` 与 `verify <ver>`。
+- **标签 CI 失败**。`ci <ver> --wait` 查看失败日志。同一提交的临时故障重跑原任务。代码修复先推送 main，仅本次尚未发布的标签可用 `--move`。脚本在写入前查询发布状态，远端改动使用带预期标签对象的推送。
+- **修复已发布版本**。保留旧版，升级补丁位，提交说明并重新完成发布和核验。禁止通过移动标签或替换资产修正已发布版本。
+- **CI 重建摘要不一致**。暂停首次上传。核对提交、依赖与安装测试。若只有打包字节差异且本地保留了与标签校验表一致、已验证的原包，用 `publish <ver>` 首次上传原包，再重跑失败的发布任务并执行 `verify`。缺少可信原包时停止，查清后按发布状态决定是否换版本。
 - **Release 资产缺失但 CI Publish 通过**：检查 Publish job 日志；若是并发/权限/网络问题可重跑或直接 `publish <ver>` 上传本地验证过的安装包，然后 `verify <ver>` 确认摘要和大小。
 - **Windows 构建通过但 Linux 测试失败（或相反）**：以标签 CI 的完整结果为准；环境路径/大小写/换行/子进程启动顺序等问题常只在单平台暴露。
 - **`tag` 报 HEAD 与 origin/main 不一致/工作区脏**：先提交并推送 `main`；不要在 `--allow-dirty`/`--allow-not-main` 下发布。
@@ -67,7 +67,7 @@ description: 在 Lore（MoiySQ/lore）发布桌面版新版本时使用：统一
 ## 完成检查清单
 
 - [ ] `node Lore-app/lore-desktop/desktop/check-version.cjs` 输出 `v<版本>`，7 个版本文件一致
-- [ ] `check`（含后端 pytest、前端构建与 E2E）通过
+- [ ] `check --e2e`（含脚本自测、引擎与后端 pytest、前端构建与 E2E）通过
 - [ ] `docs/releases/v<版本>.md` 校验表与本地安装包一致
 - [ ] `main` 已推送，标签 `v<版本>` 指向该提交
 - [ ] 标签 CI 所有 job 成功（含 Publish）

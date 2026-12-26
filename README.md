@@ -87,14 +87,14 @@ Tauri 2 使用系统 WebView2 显示界面。一个仅监听本机回环地址�
 
 ## 版本更新
 
-当前版本 **v2.2.0**（2026-12-23）。本版把生成失败时的技术细节收敛到本机运行日志，界面只显示可读原因并提供「下载运行日志」；开课统一走课程反推引擎单一链路，移除旧备用生成链路，并为大纲练习数据与工作区回放加入确定性校验，修复一批导致课件返修的误报。完整改动、验证情况与安装包校验信息见 [v2.2.0 更新说明](docs/releases/v2.2.0.md)，安装包与历史版本见 [Releases](https://github.com/MoiySQ/lore/releases/latest)。
+版本更新、已验证范围与安装包校验信息见 [各版更新说明](docs/releases/)。下载请使用 [GitHub 最新发行版](https://github.com/MoiySQ/lore/releases/latest)。
 
 <details>
 <summary>维护者发布流程</summary>
 
 采用语义化版本 `主版本.次版本.补丁版本`。不兼容变更升主版本，兼容的新功能升次版本，修复和兼容性优化升补丁版本。全流程已沉淀为 `lore-release` 技能（[技能说明](.dsh/skills/lore-release/SKILL.md)）与脚本 [release.py](.dsh/skills/lore-release/scripts/release.py)：脚本统一维护 7 个版本文件、发布前检查、打包、标签、Release 与 CI 诊断。后续发版优先按技能执行。
 
-每个版本的更新说明写入 `docs/releases/v<版本>.md`（本版为 [v2.2.0 更新说明](docs/releases/v2.2.0.md)）。推送标签后由 CI 发布 Release：存在对应更新说明文件时以其为 Release 正文，否则回退为自动生成说明；若 Release 已手动创建并包含 `Lore-Setup.exe`，CI 会保留已发布安装包，缺少安装包时才上传 CI 构建产物。需要手动发布时，用 `publish <版本>` 上传本地校验过的 `Lore-Setup.exe`（发布说明默认读取 `docs/releases/v<版本>.md`，资产与本地摘要不一致时需显式 `--replace-asset`）。
+每个版本的更新说明写入 `docs/releases/v<版本>.md`。推送标签后，CI 在首次上传前核对安装包大小与 SHA-256，已有安装包会保留。如果 CI 重建结果与校验表不一致，先排查差异。仅在确认原包与标签相符且已验证时，用 `publish <版本>` 补齐缺失的资产，再重跑发布任务和核验。
 
 ```powershell
 # 在仓库根目录执行；<版本> 如 2.2.0
@@ -109,7 +109,7 @@ python .dsh/skills/lore-release/scripts/release.py ci <版本> --wait
 python .dsh/skills/lore-release/scripts/release.py verify <版本>        # 全部 [OK] 才算发布完成
 ```
 
-[桌面检查](https://github.com/MoiySQ/lore/actions/workflows/desktop-ci.yml) 会核对标签、运行回归并检查 Windows 安装和启动。`ci` 在失败时会下载失败 job 日志到 `.runs/release-logs/` 并打印末尾；标签指向已修复提交但同一版本需重跑时用 `tag <版本> --move`（仅限刚创建的本次发布）。发布后从 Release 下载 `Lore-Setup.exe`，核对摘要、产品版本和安装结果。升级时使用完整安装包或完整免安装目录，避免混用不同版本的资源。
+[桌面检查](https://github.com/MoiySQ/lore/actions/workflows/desktop-ci.yml) 会核对标签、运行回归并检查 Windows 安装和启动。失败时 `ci` 会下载日志到 `.runs/release-logs/`。同一提交的临时故障直接重跑原任务。已发布版本禁止移动标签或替换安装包，修复请升级补丁版本。发布后从 Release 下载 `Lore-Setup.exe`，核对摘要、产品版本和安装结果。升级时使用完整安装包或完整免安装目录，避免混用不同版本的资源。
 
 </details>
 

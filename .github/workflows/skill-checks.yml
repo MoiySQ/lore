@@ -1,0 +1,29 @@
+name: Maintenance script checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.dsh/skills/lore-*/scripts/**'
+      - '.github/workflows/skill-checks.yml'
+  pull_request:
+    paths:
+      - '.dsh/skills/lore-*/scripts/**'
+      - '.github/workflows/skill-checks.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: python .dsh/skills/lore-release/scripts/test_release.py
+      - run: python .dsh/skills/lore-course-quality/scripts/test_audit_course.py
