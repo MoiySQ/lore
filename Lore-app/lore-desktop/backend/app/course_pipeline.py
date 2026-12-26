@@ -97,6 +97,16 @@ async def plan(intent, slug, provider, update, check):
     return {"summary": summary, "curriculum": facts.curriculum(enriched=True)}
 
 
+def previous_opening(base, index, rows):
+    if index <= 1:
+        return ""
+    path = base / cc.lesson_rel(index - 1, rows[index - 2]["id"], "md")
+    if not path.is_file():
+        return ""
+    body = path.read_text(encoding="utf-8").partition("\n## ")[2]
+    return body.partition("\n")[2].strip().split("\n", 1)[0][:100]
+
+
 def previous_signal(slug, index, rows):
     if index <= 1:
         return {}
@@ -245,6 +255,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                    "（运行时按 options[correct] 计算），也可自行按 options[correct] 核对。"
                    "不得把 correct 当成从 1 开始的下标而报告“选项错位”。"
                    "answer_key 只是辅助核对，不能作为 evidence 的来源。"
+                   "对示范中列出的输入逐项独立重算，核对分项、合计和预期输出。环境默认值须注明适用条件。"
                    "找不到证据则仅作为建议。复审仅核对 prior_findings 及被修订字段实际引入的错误；"
                    "不要拓展任务或新增验收标准。已消除原错误即通过。issue 和 fix 各不超过120字。"
                    "最多报告6项有证据的问题，无问题返回空数组。" + field_rule),
@@ -447,6 +458,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                     lab_files=sorted(lab_files.files) if lab_files else [],
                     teaching_rule="下列任务说明是唯一的交付约定。先示范完成任务所需的每个新操作，使用另一个样本，保持格式和步骤一致。"
                                   "不得为任务新增限制；明确区分通用做法与任务规定。"
+                                  "举例时从具体输入逐项推导结果，核对列举数量与合计。环境默认行为依配置而异时写明条件。"
                                   "遵守原理与示例各自的角色，不把练习材料或答案写入课文。"
                                   "若正文声称课程提供文件，只能引用 lab_files 列出的真实文件；没有列出的材料必须写为需自备或题面输入。",
                     tasks=[dict(instruction=tasks.apply.instruction, fixture=tasks.apply.fixture,
@@ -455,6 +467,9 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
                     questions=[tasks.quick.question, tasks.challenge.question])
 
     section_data = directions(activities)
+    if opening := previous_opening(base, index, rows):
+        section_data["previous_opening"] = opening
+        section_data["teaching_rule"] += "承接上一课的实际成果或未解决的问题，避免重复 previous_opening 的句式和情境。"
     await emit(dict(event="stage", stage="讲解", status="start"))
     await emit(dict(event="lesson_section", label="分块编写原理和示例"))
 

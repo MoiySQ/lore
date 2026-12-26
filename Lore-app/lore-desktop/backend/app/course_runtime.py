@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 current: ContextVar[Run | None] = ContextVar("course_run", default=None)
 # 推理模型的隐藏思考 token 与正文共用 completion 计数，单课 4–5 次调用
 # 各按 24k 输出上限计算需要约 12 万预算；预算只作异常熔断，不应误伤正常慢课。
-LIMITS = dict(requests=18, prompt_tokens=120000, completion_tokens=120000, seconds=900)
+LIMITS = dict(requests=18, prompt_tokens=160000, completion_tokens=120000, seconds=900)
 
 
 class ProposalRejected(HTTPException):
@@ -159,7 +159,8 @@ class Run:
         lesson_count = max(stages, lessons or stages)
         self.limits.update(
             requests=max(LIMITS["requests"], 12 + stages * 6),
-            prompt_tokens=max(LIMITS["prompt_tokens"], 160000 + lesson_count * 5000),
+            # Reserve space for one corrected review and the next outline on short courses.
+            prompt_tokens=max(260000, 160000 + lesson_count * 5000),
             completion_tokens=max(LIMITS["completion_tokens"], 80000 + lesson_count * 2500),
             seconds=max(LIMITS["seconds"], 1200 + lesson_count * 45),
         )
@@ -180,8 +181,12 @@ class Run:
             cost_limit is not None
             and self.stats.get("estimated_cost_usd", 0) >= float(cost_limit)
         )
+        input_exhausted = self.stats["prompt_tokens"] - self.baseline["prompt_tokens"] >= self.limits["prompt_tokens"]
         if remaining <= 0 or over_cost or (not waiting and any(self.stats[k]-v >= self.limits[k] for k, v in self.baseline.items())):
             self.report(missing=role)
+            if role == "reverse_review" and input_exhausted and not over_cost and remaining > 0:
+                from .errors import REVIEW_INPUT_LIMIT
+                raise HTTPException(429, REVIEW_INPUT_LIMIT)
             reason = "费用上限" if over_cost else "时长或请求上限"
             raise HTTPException(429, f"当前生成预算已用尽（{reason}）。尚缺 {role}，已核验对象已保存。")
         return remaining

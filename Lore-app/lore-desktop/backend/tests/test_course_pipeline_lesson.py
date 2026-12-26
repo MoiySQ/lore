@@ -412,3 +412,11 @@ def test_review_rounds_can_fix_activities_then_example(tmp_path, monkeypatch):
     assert state["example_repairs"] == 1
     assert state["review_calls"] == 4
     assert compiler.verified(tmp_path, 1, node_id)
+
+def test_previous_opening_only_uses_previous_lesson(tmp_path):
+    rows = [{"id": "cap.1"}, {"id": "cap.2"}]
+    assert course_pipeline.previous_opening(tmp_path, 1, rows) == ""
+    lessons = tmp_path / "lessons"
+    lessons.mkdir()
+    (lessons / "0001-cap.1.md").write_text("---\ntitle: 日志\n---\n\n## 开始\n\n假设你有日志。\n\n下一段", encoding="utf-8")
+    assert course_pipeline.previous_opening(tmp_path, 2, rows) == "假设你有日志。"

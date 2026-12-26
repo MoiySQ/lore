@@ -212,6 +212,13 @@ def _validate_body(body: str) -> None:
     if any(re.match(r"^\s*(?:#{1,6}\s|:::)", line) for line in lines):
         raise ValueError("标题、指令和导航由编译器生成")
     prose = "\n".join(line for line in lines if not line.lstrip().startswith("|"))
+    # Only check explicit record counts in prose, never examples of possible categories.
+    for match in re.finditer(r"(?:坏行|有效行|无效行|错误行|共计?\s*)\s*(\d{1,5})\s*行?（([^（）\n]+)）", prose):
+        items = match[2].split("、")
+        if len(items) > int(match[1]) and all(item.strip() for item in items) and not re.search(
+            r"例如|比如|包括|等|或|类型|种类|如|[,，；：]", match[2]
+        ):
+            raise ValueError(f"数量与列举的记录不符：{match[0]}。请逐项重算并同步各项数量与总数")
     paragraphs = [" ".join(block.split()) for block in re.split(r"\n[ \t]*\n", prose) if block.strip()]
     substantive = [block for block in paragraphs if len(block) >= 55]
     if len(substantive) != len(set(substantive)):

@@ -368,8 +368,10 @@ _TECHNICAL_MARKERS = (
     "provider_protocol", "HTTPException", "请求失败", "上游服务", "内部错误", "role",
     "reverse_", "lesson_quality", "plan_quality",
 )
+REVIEW_INPUT_LIMIT = "大纲审校尚未完成，本轮已达到输入上限。已保存通过检查的内容，可稍后继续。"
 _COURSE_SAFE_ERRORS = frozenset(
     {
+        REVIEW_INPUT_LIMIT,
         "这门课已归档，请恢复课程后重试。",
         "课程已删除。",
         "找不到课程。",
@@ -430,6 +432,8 @@ def course_user_error(exc: BaseException, *, course_saved: bool = False) -> tupl
     status = getattr(exc, "status_code", None)
     detail = getattr(exc, "detail", None)
     text = str(detail if detail is not None else exc)
+    if text == REVIEW_INPUT_LIMIT:
+        return COURSE_CODE_BUDGET, REVIEW_INPUT_LIMIT
     if any(word in text for word in ("预算已用尽", "费用上限", "时长或请求上限", "请求上限", "已超时")) or status == 429:
         return COURSE_CODE_BUDGET, course_friendly_error(COURSE_CODE_BUDGET)
     if text in _COURSE_SAFE_ERRORS or (status in (404, 409) and not looks_technical_error(text)):

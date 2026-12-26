@@ -410,3 +410,12 @@ def test_output_field_value_allows_long_capstone_summary():
     assert len(value) > 2000
     field_model = compiler.OutputField(name="成果记录", meaning="课程练习成果汇总", value=value)
     assert field_model.value == value
+
+def test_explicit_line_count_matches_enumerated_cases():
+    import pytest
+    from app.course_compiler import _validate_body
+    body = "逐行核对日志，坏行 3（空行、缩进 INFO、TRACE、只有级别）。"
+    with pytest.raises(ValueError, match="列举"):
+        _validate_body(body)
+    _validate_body(body.replace("坏行 3", "坏行 4"))
+    _validate_body("坏行 3（例如空行、缩进 INFO）。")

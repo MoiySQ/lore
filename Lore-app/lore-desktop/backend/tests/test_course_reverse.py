@@ -697,3 +697,31 @@ def test_engine_compile_rejection_is_retried_with_feedback(monkeypatch):
     revision = [data for role, data in run.calls if role == "reverse_outline"][1]
     assert "里程碑" in revision["review_feedback"] or "milestone_carry_forward" in revision["review_feedback"]
     assert compiled["review"] == {"findings": []}
+
+def test_misquoted_command_returns_exact_repair_hint_without_accepting_it():
+    source = '执行 python -c "import sys, pathlib; print(sys.version_info[0])"，输出包含 3。'
+    review = ReverseReview.model_validate({"findings": [{
+        "severity": "blocking", "category": "prerequisites", "evidence": source.replace("执行", "运行"),
+        "suggestion": "先提供可照抄步骤", "lessons": [1],
+    }]})
+    with pytest.raises(ValueError) as error:
+        validate_reverse_review(review, _outline([2]), _assessment(), {"setup": source})
+    assert source in str(error.value)
+
+
+def test_short_plan_review_budget_and_message():
+    from app.course_runtime import Run
+    from app.errors import course_user_error, sanitize_course_job_error
+    from fastapi import HTTPException
+    run = Run()
+    run.planning_budget(5, 3)
+    run.stats.update(prompt_tokens=189913, requests=8)
+    assert run.remaining("reverse_review") > 0
+    run.stats["prompt_tokens"] = run.limits["prompt_tokens"]
+    with pytest.raises(HTTPException) as error:
+        run.remaining("reverse_review")
+    message = sanitize_course_job_error(course_user_error(error.value)[1])
+    assert "大纲审校" in message and "输入" in message
+    limited = Run(limits={"prompt_tokens": 100})
+    limited.planning_budget(5, 3)
+    assert limited.limits["prompt_tokens"] == 100

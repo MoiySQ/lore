@@ -682,6 +682,7 @@ def validate_reverse_review(
     corpus_parts.extend(_evidence_strings(assessment.model_dump()))
     contract_dump = contract.model_dump() if hasattr(contract, "model_dump") else contract
     corpus_parts.extend(_evidence_strings(contract_dump))
+    source_fields = tuple(corpus_parts)
     # Models read the three objects as JSON and often quote a serialized
     # fragment (for example ``level":"零基础``). Such a quote is verbatim real
     # content; accept it in both compact and spaced JSON forms while still
@@ -696,9 +697,12 @@ def validate_reverse_review(
         if finding.severity != "blocking":
             continue
         if len(finding.evidence.strip()) < 4 or finding.evidence.strip() not in corpus:
+            from difflib import get_close_matches
+            closest = get_close_matches(finding.evidence.strip(), source_fields, n=1, cutoff=0.75)
+            hint = f"请核对相近原文：{closest[0][:180]}。仅引用能支持该判断的连续原文。" if closest else ""
             raise ValueError(
                 f"blocking 发现的 evidence 必须逐字引用 outline、assessment 或 contract 中真实存在的原文"
-                f"（当前引用未找到：{finding.evidence[:60]}）"
+                f"（当前引用未找到：{finding.evidence[:60]}）{hint}"
             )
         if finding.suggestion.strip() == finding.evidence.strip():
             raise ValueError("blocking 发现的 suggestion 必须给出具体的修改方向，不能复述 evidence")
