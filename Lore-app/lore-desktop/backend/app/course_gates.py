@@ -312,7 +312,7 @@ def evaluate_course_quality(
         body = lesson.get("body")
         body = re.sub(r"\s+", "", body) if isinstance(body, str) else ""
         if len(body) < 80:
-            missing_text.append(key)
+            missing_text.append(f"{key} {lesson.get('issue') or '缺少有效课件正文'}")
         elif body in bodies:
             repeated.append(key)
         bodies.add(body)
@@ -325,9 +325,9 @@ def evaluate_course_quality(
                 and all(map(valid_exercise, exercises))
                 and sum("opts" in q or "options" in q for q in exercises) == 2):
             invalid_tasks.append(key)
-    text_problems = [f"{key} 缺少有效课件正文" for key in missing_text]
-    text_problems.extend(f"{key} 与前课正文完全重复" for key in repeated)
+    text_problems = missing_text + [f"{key} 与前课正文完全重复" for key in repeated]
     task_problems = [
+        f"{key} {lesson_map[key]['quiz_issue']}" if lesson_map.get(key, {}).get("quiz_issue") else
         f"{key} 缺少完整的两道单选、一道实操题"
         f"{'和一道独立验收题' if next((n.get('checkpoint') for n in nodes if n.get('id') == key), None) else ''}"
         "或答案无效"

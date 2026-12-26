@@ -50,7 +50,9 @@
       {
         "id": "matrix.transform",
         "name": "矩阵与线性变换",
-        "requires": [],
+        "requires": [
+          "vector.space"
+        ],
         "evidence": "能把矩阵读成对空间的变换，并说出秩与零空间的含义",
         "transfer": "能把矩阵读成对空间的变换，并说出秩与零空间的含义",
         "covers": [
@@ -64,7 +66,10 @@
       {
         "id": "system.elimination",
         "name": "高斯消元与解的结构",
-        "requires": [],
+        "requires": [
+          "vector.space",
+          "matrix.transform"
+        ],
         "evidence": "能手写消元把线性方程组解出来，并判断解的存在性与自由度",
         "transfer": "能手写消元把线性方程组解出来，并判断解的存在性与自由度",
         "covers": [
@@ -78,7 +83,9 @@
       {
         "id": "space.basis",
         "name": "基、维数与坐标",
-        "requires": [],
+        "requires": [
+          "matrix.transform"
+        ],
         "evidence": "能为一组向量求基与维数，并在给定基下写出坐标",
         "transfer": "能为一组向量求基与维数，并在给定基下写出坐标",
         "covers": [
@@ -92,7 +99,12 @@
       {
         "id": "eigen.basic",
         "name": "特征值与特征向量",
-        "requires": [],
+        "requires": [
+          "vector.space",
+          "matrix.transform",
+          "system.elimination",
+          "space.basis"
+        ],
         "evidence": "能用特征分解解释一个真实变化过程（如人口迁移或图像压缩）",
         "transfer": "能用特征分解解释一个真实变化过程（如人口迁移或图像压缩）",
         "covers": [

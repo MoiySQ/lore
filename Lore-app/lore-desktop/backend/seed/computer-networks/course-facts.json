@@ -50,7 +50,9 @@
       {
         "id": "net.link",
         "name": "链路层与以太网帧",
-        "requires": [],
+        "requires": [
+          "net.layers"
+        ],
         "evidence": "能读出一个以太网帧的字段，并说清 MAC 地址与交换机的作用",
         "transfer": "能读出一个以太网帧的字段，并说清 MAC 地址与交换机的作用",
         "covers": [
@@ -64,7 +66,10 @@
       {
         "id": "net.ip",
         "name": "IP 地址、子网与路由",
-        "requires": [],
+        "requires": [
+          "net.layers",
+          "net.link"
+        ],
         "evidence": "能算出一个网段的可用地址范围，并说清一个包怎么被逐跳转发",
         "transfer": "能算出一个网段的可用地址范围，并说清一个包怎么被逐跳转发",
         "covers": [
@@ -78,7 +83,9 @@
       {
         "id": "net.tcp",
         "name": "TCP 与可靠传输",
-        "requires": [],
+        "requires": [
+          "net.ip"
+        ],
         "evidence": "能解释三次握手、确认重传与流量控制在解决什么问题",
         "transfer": "能解释三次握手、确认重传与流量控制在解决什么问题",
         "covers": [
@@ -92,7 +99,12 @@
       {
         "id": "net.experiment",
         "name": "实验：TCP 回显客户端与抓包",
-        "requires": [],
+        "requires": [
+          "net.layers",
+          "net.link",
+          "net.ip",
+          "net.tcp"
+        ],
         "evidence": "能用真实抓包解释一次完整 TCP 会话的建立、传输与关闭",
         "transfer": "能用真实抓包解释一次完整 TCP 会话的建立、传输与关闭",
         "covers": [

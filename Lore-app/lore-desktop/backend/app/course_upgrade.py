@@ -76,12 +76,47 @@ def read_yaml(path: Path) -> dict:
     return data
 
 
+# Exact snapshots from the two bundled courses before dependency recovery.
+BROKEN_SEEDS = {
+    "e251ad59c4c21efbd35f4555678dc4d5f4827131f9c630b3c395edcf4f2edcf6": ((), (0,), (0, 1), (2,), (0, 1, 2, 3)),
+    "25fa34ec4855016541af0395d7f35a2462dcbe89361b6bced03d137d665f75d7": ((), (0,), (0, 1), (1,), (0, 1, 2, 3)),
+}
+
+
+def restore_seed(base: Path, facts: course_facts.CourseFacts) -> None:
+    rows = facts.outlines()
+    for index, row in enumerate(rows, 1):
+        key = row["id"]
+        if (base / course_compiler.manifest_path(key)).exists() and not course_compiler.verified(base, index, key, facts):
+            raise ValueError(f"旧课件清单校验失败: {key}")
+    # Ordered prerequisites from each original YAML at 344e1a0.
+    cards = facts.plan.capabilities
+    for card, indices in zip(cards, BROKEN_SEEDS[course_facts.digest(facts)], strict=True):
+        card.requires = [cards[i].id for i in indices]
+    course_facts.save(base, facts)
+    for index, row in enumerate(rows, 1):
+        path = base / course_compiler.manifest_path(row["id"])
+        if path.exists():
+            manifest = course_compiler.ArtifactManifest.model_validate_json(path.read_bytes())
+            manifest.source_hash = course_facts.digest(facts.scope(index))
+            path.write_text(course_facts.canonical(manifest), encoding="utf-8")
+
+
 def convert_files(base: Path) -> None:
     curriculum = read_yaml(base / "curriculum.yaml")
     facts = course_facts.load(base)
     if facts is None:
         facts = convert(curriculum, read_yaml(base / "subject.yaml"), base.name)
         course_facts.save(base, facts)
+    elif course_facts.digest(facts) in BROKEN_SEEDS:
+        facts = facts.model_copy(deep=True)
+        restore_seed(base, facts)
+    if curriculum:
+        nodes = curriculum["nodes"]
+        expected = {n["id"]: set(n.get("prerequisites") or []) for n in nodes}
+        actual = {r["id"]: set(r["prerequisites"]) for r in facts.outlines()}
+        if len(expected) != len(nodes) or expected != actual:
+            raise ValueError("课程节点或先修依赖冲突，请核对原始大纲与课程事实")
     if course_facts.load(base) != facts:
         raise ValueError("课程数据无法读取")
     marker = base / MARKER
@@ -142,6 +177,14 @@ def convert_files(base: Path) -> None:
 def needs_upgrade(base: Path) -> bool:
     if (base / MARKER).is_file() or (base / "curriculum.yaml").is_file():
         return True
+    if (base / course_facts.FILE).is_file():
+        facts = course_facts.load(base)
+        if course_facts.digest(facts) in BROKEN_SEEDS:
+            return True
+        rows = facts.outlines()
+        if len(rows) > 1 and all(row["milestone_id"].startswith("legacy.stage.") and
+                                 not row["prerequisites"] for row in rows):
+            raise ValueError("迁移课程无先修记录，请核对原始大纲或备份")
     progress = base / "progress.yaml"
     if (base / course_facts.FILE).is_file() and progress.is_file() and not progress.is_symlink():
         return any(isinstance(row, dict) and row.get("status") in STATUS

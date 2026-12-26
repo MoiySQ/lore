@@ -142,13 +142,31 @@ def course_quality(
                 course_compiler.verified(base, index, node_id, facts, outlines=outlines)
                 or course_compiler.verified(base, index, node_id, facts)
             )
+            page, quiz, _, _, source = course_compiler.paths(index, node_id)
+            marker = base / course_compiler.manifest_path(node_id)
+            lesson = lesson_map[node_id] = {}
             if not verified:
+                if not marker.exists() and not (base / page).exists() and not (base / source).exists():
+                    lesson["issue"] = "尚未生成课件"
+                elif not (base / page).exists():
+                    lesson["issue"] = "正文文件缺失"
+                else:
+                    lesson["issue"] = "课件校验失败"
                 continue
             try:
-                _, _, _, _, source = course_compiler.paths(index, node_id)
-                spec = course_compiler.LessonSpec.model_validate_json((base / source).read_bytes())
-                _, quiz, _, _, _ = course_compiler.paths(index, node_id)
+                manifest = course_compiler.ArtifactManifest.model_validate_json(marker.read_bytes())
+                if manifest.source_kind == "markdown":
+                    lesson["body"] = (base / page).read_text(encoding="utf-8")
+                else:
+                    spec = course_compiler.LessonSpec.model_validate_json((base / source).read_bytes())
+                    lesson["body"] = f"{spec.explain.body}\n\n{spec.example.body}"
+            except (OSError, ValueError):
+                lesson["issue"] = "课件正文读取失败"
+                continue
+            try:
                 bank = json.loads((base / quiz).read_text(encoding="utf-8"))
+                if not isinstance(bank, dict):
+                    raise ValueError("题库格式错误")
                 exercises = [
                     {**item, "anchor": anchor}
                     for anchor, items in bank.items()
@@ -156,16 +174,16 @@ def course_quality(
                     for item in items
                     if isinstance(item, dict)
                 ]
+                lesson["exercises"] = exercises
+            except (OSError, ValueError):
+                lesson["quiz_issue"] = "题库读取失败"
+            try:
                 terms = glossary.for_lesson(
                     glossary.load(base), curriculum["nodes"][index - 1].get("concepts") or []
                 )
             except (OSError, ValueError, KeyError, IndexError, TypeError):
                 continue
-            lesson_map[node_id] = {
-                "body": f"{spec.explain.body}\n\n{spec.example.body}",
-                "exercises": exercises,
-                "terms": terms,
-            }
+            lesson["terms"] = terms
         if lesson_map:
             curriculum["lessons"] = lesson_map
         return {
