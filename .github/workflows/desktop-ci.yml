@@ -222,7 +222,20 @@ jobs:
             echo "Release $RELEASE_TAG already has Lore-Setup.exe; keeping the published installer."
             exit 0
           fi
-          python .dsh/skills/lore-release/scripts/release.py manifest "$RELEASE_TAG"
+          python .dsh/skills/lore-release/scripts/release.py manifest "$RELEASE_TAG" --skip-notes
+          export RELEASE_NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          python - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+          sys.path.insert(0, '.dsh/skills/lore-release/scripts')
+          import release
+          tag = os.environ['RELEASE_TAG']
+          info = release.local_manifest()
+          text = (Path('docs/releases') / f'{tag}.md').read_text(encoding='utf-8')
+          text = re.sub(r'(?m)^(\| 安装包大小 \| ).*$', rf'\g<1>{info["installer_bytes"]:,} 字节（约 {info["installer_mib"]:.2f} MiB） |', text)
+          text = re.sub(r'(?m)^(\| SHA-256 \| ).*$', rf'\g<1>`{info["installer_sha256"]}` |', text)
+          Path(os.environ['RELEASE_NOTES_FILE']).write_text(text, encoding='utf-8')
+          PY
           installer=Lore-app/lore-desktop/desktop/release/Lore-Setup.exe
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$installer" \
@@ -230,5 +243,5 @@ jobs:
           else
             gh release create "$RELEASE_TAG" "$installer" \
               --repo "$GITHUB_REPOSITORY" --verify-tag --title "Lore $RELEASE_TAG" \
-              --notes-file "docs/releases/$RELEASE_TAG.md"
+              --notes-file "$RELEASE_NOTES_FILE"
           fi
