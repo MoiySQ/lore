@@ -544,11 +544,6 @@ export function CourseMindMap({
   const selectedStageId = selectedNodeId ? visibleLayout?.lessonStage.get(selectedNodeId) ?? null : null;
   const selectedNode = selectedNodeId ? nodes.find((node) => node.id === selectedNodeId) ?? null : null;
   const completed = nodes.filter((node) => node.status === "已学完").length;
-  const stageById = useMemo(
-    () => new Map((visibleLayout?.stages ?? []).map((stage) => [stage.id, stage])),
-    [visibleLayout],
-  );
-
   return (
     <div className="flex h-full w-full min-w-0 flex-col">
       {!stacked && !fixedView && (
