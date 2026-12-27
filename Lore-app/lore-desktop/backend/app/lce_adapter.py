@@ -207,6 +207,15 @@ def request_from_course_facts(facts: Any) -> dict[str, Any]:
     return request.model_dump(mode="json")
 
 
+def capability_kind(practice: str, title: str, has_requirements: bool) -> str:
+    # Reporting an observation or running a supplied example isn't authoring code.
+    if any(word in practice for word in ("编写", "实现", "创建", "制作", "修改", "生成", "写一个", "写程序", "写代码", "写脚本")):
+        return "construction"
+    if any(word in title for word in ("核对", "检查", "验证", "验收", "排查")):
+        return "verification"
+    return "procedure" if has_requirements else "concept"
+
+
 def facts_from_plan(
     payload: dict[str, Any],
     *,
@@ -273,12 +282,7 @@ def facts_from_plan(
     for cap in request.get("capabilities", []):
         practice = str(cap.get("practice") or "")
         title = str(cap.get("title") or "")
-        if any(word in practice for word in ("运行", "编写", "写", "实现", "创建", "制作", "修改", "生成")):
-            kind = "construction"
-        elif any(word in title for word in ("核对", "检查", "验证", "验收", "排查")):
-            kind = "verification"
-        else:
-            kind = "procedure" if cap.get("requires") else "concept"
+        kind = capability_kind(practice, title, bool(cap.get("requires")))
         design = {
             "demo": str(cap.get("demo") or "").strip()[:1600],
             "practice": str(cap.get("practice") or "").strip()[:1600],

@@ -955,7 +955,7 @@ async def reverse_plan(
         "按 schema 返回 task、evidence、failure 与 3 至 7 项 checks；"
         "checks 按实际操作顺序排列，key 唯一，只有最后一项 final=true；"
         "验收动作必须可观察、可由材料核对，覆盖学习契约的必备要求与关键边界，不新增未提供环境。"
-        "若输入包含 review_feedback，只针对其中与 assessment 相关的审校意见修订 assessment，"
+        "若输入包含 review_feedback，基于 current_assessment 只修订被指出的验收问题，原有检查项保留 key，"
         "保持最终交付目标与契约一致、不删减验收项，输出完整的新 assessment。"
     )
     stage_task = await call_role(
@@ -971,8 +971,14 @@ async def reverse_plan(
         validate_reverse_outline(value, stage_task, int(contract.lessons or 0))
 
     def outline_rule_for(total: int) -> str:
+        compact = (
+            "长课只输出紧凑 JSON，不缩进。每课 demo、practice、evidence、recover 各用一句短句写明动作与对象，"
+            "各尽量在40字内。相同环境只定义一次，用 key 引用。术语含义和用途简写，省略可选空字段。"
+            "保留完整依赖与验收，不展开课件正文。"
+            if total >= 20 else ""
+        )
         return (
-            f"必须恰好返回 {total} 课，n 从 1 连续递增；"
+            compact + f"必须恰好返回 {total} 课，n 从 1 连续递增；"
             "每课一个可观察的新能力，requires 只填更早课号；"
             "assesses 只填 assessment.checks 的 key，每个 key 全课恰好一次，final 项必须由最后一课绑定；"
             "同一阶段的课时必须连续排列且 stage 名称完全一致，阶段不能中断后重新出现；"
@@ -1056,7 +1062,11 @@ async def reverse_plan(
             outline_data["review_round"] = review_round
             outline_data["review_feedback"] = feedback
             if outline is not None:
-                outline_data["current_outline"] = outline.model_dump()
+                previous = outline.model_dump()
+                valid_keys = {check.key for check in stage_task.checks}
+                for row in previous["lessons"]:
+                    row["assesses"] = [key for key in row["assesses"] if key in valid_keys]
+                outline_data["current_outline"] = previous
             update(f"按独立审校意见修订 {contract.lessons} 课能力路线")
         else:
             update(f"反推 {contract.lessons} 课能力路线与先修依赖")
@@ -1269,7 +1279,8 @@ async def reverse_plan(
             update("按独立审校意见修订结课实作与验收证据")
             stage_task = await call_role(
                 "reverse_assess",
-                {**assessment_data, "review_round": review_round, "review_feedback": feedback},
+                {**assessment_data, "review_round": review_round, "review_feedback": feedback,
+                 "current_assessment": stage_task.model_dump()},
                 ReverseAssessment,
                 validate_assessment,
                 assessment_rule,

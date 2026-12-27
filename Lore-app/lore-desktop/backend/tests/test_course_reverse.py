@@ -268,6 +268,7 @@ def test_blocking_assessment_finding_revises_assessment_before_regenerating_outl
         "reverse_assess", "reverse_outline", "reverse_review",
     ]
     revision = run.calls[3][1]
+    assert revision["current_assessment"] == run.calls[1][1]["assessment"]
     assert revision["review_round"] == 1
     assert "明确日志材料的来源与构造方式" in revision["review_feedback"]
     assert assessment.task == "使用课程提供的 sample.log 独立编写日志审计工具并提交运行记录"
@@ -725,3 +726,24 @@ def test_short_plan_review_budget_and_message():
     limited = Run(limits={"prompt_tokens": 100})
     limited.planning_budget(5, 3)
     assert limited.limits["prompt_tokens"] == 100
+
+
+@pytest.mark.parametrize("count,compact", [(3, False), (30, True)])
+def test_compact_outline_only_for_long_course(count, compact):
+    from app.course_reverse import reverse_plan
+
+    class StopAtOutline(Exception):
+        pass
+
+    class Capture(_MultiRoundStubRun):
+        async def call(self, provider, role, data, *args, **kwargs):
+            if role == "reverse_outline":
+                assert ("紧凑 JSON" in kwargs["repair_rule"]) == compact
+                assert f"恰好返回 {count} 课" in kwargs["repair_rule"]
+                raise StopAtOutline
+            return await super().call(provider, role, data, *args, **kwargs)
+
+    contract = _reverse_contract()
+    contract.lessons = count
+    with pytest.raises(StopAtOutline):
+        asyncio.run(reverse_plan(Capture(blocking_rounds=0), {}, contract, SimpleNamespace(model_dump=lambda: {}), ""))

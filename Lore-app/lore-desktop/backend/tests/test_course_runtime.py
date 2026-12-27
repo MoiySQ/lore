@@ -452,6 +452,28 @@ def test_blocking_review_is_not_cached_for_retry(calls, monkeypatch):
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("role,delay,expected", [
+    ("reverse_outline", 108, True), ("reverse_outline", 2, False), ("review", 108, False),
+])
+def test_stalled_relay_changes_only_long_outline_retry(calls, monkeypatch, role, delay, expected):
+    from openai import APIConnectionError
+    from types import SimpleNamespace
+    provider = dict(PROVIDER, base_url="https://relay.example/v1", kind="custom")
+    clock = [0]
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: clock[0], time=runtime.time.time))
+    monkeypatch.setattr(runtime.llm, "retry_delay", lambda *_: 0)
+    async def reply(selected, *args, **kwargs):
+        calls.append(selected.get("_structured_streaming", False))
+        if len(calls) == 1:
+            clock[0] += delay
+            raise APIConnectionError(request=runtime.llm.httpx.Request("POST", provider["base_url"]))
+        return '{"findings":[]}'
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    asyncio.run(runtime.Run().call(provider, role, {}, Review))
+    assert calls == [False, expected]
+    assert "_structured_streaming" not in provider
+
+
 def test_split_review_gets_one_wider_retry_only(tmp_path, monkeypatch):
     seen = []
 
@@ -497,3 +519,69 @@ def test_revision_cost_and_unit_boundary():
     run.unit()
     run.check_revision(["example"])
     assert run.stats["estimated_cost_usd"] == 0.9
+
+
+@pytest.mark.parametrize("body,accepted", [
+    ("段落一\n\n段落二\t示范", True),
+    ("段落一\x00段落二", False),
+])
+def test_section_recovers_only_literal_whitespace_in_body(tmp_path, monkeypatch, body, accepted):
+    original = ("正文材料必须完整且可以独立理解。" * 5) + body
+    response = json.dumps(dict(title="基本示范", body=original, uses=["cap.1"]), ensure_ascii=False)
+    response = response.replace(json.dumps(original, ensure_ascii=False), '"' + original + '"')
+
+    async def reply(*args, **kwargs):
+        return response
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    task = run.call(PROVIDER, "explain", {}, compiler.Section, max_repair_attempts=0)
+    if accepted:
+        assert asyncio.run(task).body == runtime.coerce_section_payload({"body": original})["body"]
+    else:
+        with pytest.raises(HTTPException):
+            asyncio.run(task)
+    assert run.stats["requests"] == 1
+
+
+def test_reasoning_only_review_can_recover_without_three_split_reviews(tmp_path, monkeypatch):
+    limits = []
+
+    async def chat(provider, messages, **options):
+        limits.append(provider["max_output_tokens"])
+        observe = runtime.llm.request_observer.get()
+        if len(limits) == 1:
+            observe("model_stream_summary", finish_reason="length", text_chars=0, reasoning_chars=13331)
+            raise runtime.llm.EmptyModelResponse()
+        return '{"findings":[]}'
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", chat)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    verdict = asyncio.run(run.call(PROVIDER, "review", {"review_fields": {}}, Review, max_repair_attempts=0))
+    assert verdict.findings == []
+    assert limits == [3600, 7600]
+
+
+@pytest.mark.parametrize("limit,expected", [(None, [3600, 7600]), (4100, [3600, 4100]), (3200, [3200])])
+def test_reasoning_only_stops_and_keeps_explicit_limit(tmp_path, monkeypatch, limit, expected):
+    observed = []
+
+    async def reply(provider, messages, **kwargs):
+        observed.append(provider["max_output_tokens"])
+        runtime.llm.request_observer.get()("model_stream_summary", finish_reason="length",
+                                           text_chars=0, reasoning_chars=13000)
+        raise runtime.llm.EmptyModelResponse()
+
+    monkeypatch.setattr(runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(runtime.llm, "chat_once", reply)
+    monkeypatch.setattr(runtime.llm, "is_fixture_mode", lambda: False)
+    run = runtime.Run()
+    provider = {**PROVIDER, "max_output_tokens": limit}
+    with pytest.raises(HTTPException):
+        asyncio.run(run.call(provider, "review", {"review_fields": {}}, Review, max_repair_attempts=0))
+    assert observed == expected
+    assert provider["max_output_tokens"] == limit

@@ -479,3 +479,57 @@ def test_repair_cycle_stops_before_another_edit(tmp_path, monkeypatch):
         asyncio.run(course_pipeline.design(tmp_path, "demo", node_id, {"provider_id": "fixture", "model": "fixture"}, emit))
     assert len(repairs) == 2
     assert not compiler.verified(tmp_path, 1, node_id)
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_review_uses_only_course_bound_source_excerpts(tmp_path, monkeypatch, matching):
+    from types import SimpleNamespace
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    original = course_fixtures.fixture
+    seen = []
+    chunk = {"url": "https://example.org/manual", "text": "观察记录不能推断未给出的条件。", "source_type": "official"}
+    research = SimpleNamespace(evidence_hash=lambda: course.research_hash if matching else "stale",
+                               model_context=lambda: {"evidence_chunks": [chunk], "device": "unrelated"})
+    monkeypatch.setattr(course_pipeline.course_research, "load", lambda _: research)
+    monkeypatch.setattr(course_runtime.config, "DATA_DIR", tmp_path)
+
+    def reply(role, data):
+        if role == "review":
+            seen.append(data.get("research", {}).get("evidence_chunks", []))
+            assert "device" not in data.get("research", {})
+        return original(role, data)
+
+    async def emit(event):
+        pass
+
+    monkeypatch.setattr(course_fixtures, "fixture", reply)
+    asyncio.run(course_pipeline.design(tmp_path, "demo", course.outlines()[0]["id"],
+        {"provider_id": "fixture", "model": "fixture"}, emit))
+    assert seen == [[chunk] if matching else []]
+
+
+def test_incompatible_reference_is_fixed_before_section_writers(tmp_path, monkeypatch):
+    contract = facts.LearningContract(**fixture("contract", {"level": "零基础"}), lessons=2)
+    course = facts.CourseFacts(contract=contract, plan=fixture("plan", {"contract": contract}))
+    facts.save(tmp_path, course)
+    original = course_fixtures.fixture
+    roles = []
+
+    def reply(role, data):
+        roles.append(role)
+        proposal = original(role, data)
+        if role == "activities" and len(roles) == 1:
+            proposal["apply"]["sample_code"] = "int main(void) { return 0; }"
+        return proposal
+
+    async def emit(event):
+        pass
+
+    monkeypatch.setattr(course_runtime.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(course_fixtures, "fixture", reply)
+    asyncio.run(course_pipeline.design(tmp_path, "demo", course.outlines()[0]["id"],
+        {"provider_id": "fixture", "model": "fixture"}, emit))
+    assert roles[:2] == ["activities", "activities"]
+    assert roles.count("explain") == roles.count("example") == roles.count("review") == 1

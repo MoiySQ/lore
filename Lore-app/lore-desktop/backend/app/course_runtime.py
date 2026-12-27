@@ -8,12 +8,13 @@ from contextvars import ContextVar
 from functools import lru_cache
 import logging
 import json
+import re
 from pathlib import Path
 import sqlite3
 import time
 
 from fastapi import HTTPException
-from openai import APIError
+from openai import APIConnectionError, APIError
 from pydantic import ValidationError
 
 from . import config, costing, course_model_router, errors, llm, model_calling, model_runtime, prompts
@@ -445,7 +446,8 @@ class Run:
                     current = int(request.provider.get("max_output_tokens") or 0)
                     if current <= 0 or current >= 30000 or output_bumps >= 2:
                         return
-                    widened = min(30000, max(current + 4000, int(current * 1.5)))
+                    ceiling = int(original_provider.get("max_output_tokens") or 30000)
+                    widened = min(ceiling, 30000, max(current + 4000, int(current * 1.5)))
                     if widened <= current:
                         return
                     request = request._replace(provider={**request.provider, "max_output_tokens": widened})
@@ -484,7 +486,17 @@ class Run:
                         )
                     if info.get("finish_reason") == "length":
                         raise ValueError("输出达到上限被截断，请压缩文字并保留完整结构")
-                    obj = parse(llm.extract_json(text))
+                    value = llm.extract_json(text)
+                    # Some relays emit literal line breaks in Markdown bodies.
+                    # Keep the normal parser for grading, tools and all other payloads.
+                    if value is None and role in {"explain", "example"} and not re.search(
+                        r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text
+                    ):
+                        try:
+                            value = json.loads(text, strict=False)
+                        except json.JSONDecodeError:
+                            pass
+                    obj = parse(value)
                     info["status"] = "approved"
                 except (ValueError, llm.EmptyModelResponse) as exc:
                     truncated = info.get("finish_reason") == "length"
@@ -514,8 +526,14 @@ class Run:
                             output_preview=text[:2000] if text else "")
                     self.stats[info["status"]] += 1
                     if truncated and role == "review":
-                        if not data.get("review_fields") or repair_attempts or not max_repair_attempts:
+                        # No JSON after pure reasoning: a smaller review surface
+                        # cannot reduce a response that hasn't even started.
+                        reasoning_only = not text.strip() and info.get("reasoning_chars")
+                        split = data.get("review_fields") and max_repair_attempts
+                        if repair_attempts or not (reasoning_only or split):
                             raise ProposalRejected(role, "复核输出已截断，需缩小复核范围") from None
+                        if reasoning_only and output_bumps:
+                            raise HTTPException(502, "复核连续两次用完输出额度仍未返回结论，已暂停并保留进度。") from None
                         widen_output_budget()
                         if not output_bumps:
                             raise ProposalRejected(role, "复核输出已达到上限") from None
@@ -642,6 +660,11 @@ class Run:
                             request = request._replace(provider={
                                 **provider, "_structured_streaming": False
                             })
+                        elif (role == "reverse_outline" and isinstance(exc, APIConnectionError)
+                              and time.monotonic() - began >= 90
+                              and not provider.get("_structured_streaming", llm.provider_adapters.resolve(provider).json_streaming)):
+                            # A relay can close a long buffered response before its first byte.
+                            request = request._replace(provider={**provider, "_structured_streaming": True})
                         # Retry transport failures without invalidating completed siblings.
                         delay = llm.retry_delay(exc, 1.0)
                         if delay >= self.remaining(role, waiting=True):

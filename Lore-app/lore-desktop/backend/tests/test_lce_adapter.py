@@ -62,3 +62,12 @@ def test_request_mapping_uses_real_environment_lesson_and_final_checks():
     assert payload["capabilities"][0]["environment"] == "python"
     assert payload["environments"][0]["at"] == "create"
     assert payload["environments"][0]["directory"] == "workspace/main.py"
+
+
+def test_recording_evidence_is_not_building_a_program():
+    from app.lce_adapter import capability_kind
+    assert capability_kind("写出字段观察表", "偏移观察", True) == "procedure"
+    assert capability_kind("补写报告条目", "推断", True) == "procedure"
+    assert capability_kind("运行现成示例，写出预测", "阅读", True) == "procedure"
+    assert capability_kind("写一个程序统计行数", "统计", True) == "construction"
+    assert capability_kind("编写脚本并记录结果", "验证", True) == "construction"

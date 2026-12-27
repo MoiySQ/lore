@@ -150,7 +150,7 @@ def _supports_embedded_python(code: str) -> bool:
     return True
 
 
-def _validate_python_syntax(code: str) -> ast.Module:
+def validate_python_syntax(code: str) -> ast.Module:
     if len(code) > 6000:
         raise CourseValidationError("Python 示例代码超过长度限制")
     try:
@@ -222,7 +222,7 @@ def _run_action(action: ValidationAction, workspace: Path) -> ValidationEvidence
             code = action.input.get("code")
             if not isinstance(code, str) or not code.strip():
                 raise CourseValidationError("Python 语法验证缺少代码")
-            tree = _validate_python_syntax(code)
+            tree = validate_python_syntax(code)
             status = "passed"
             observations = {
                 "language": "python",
