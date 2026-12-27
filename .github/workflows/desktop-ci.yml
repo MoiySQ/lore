@@ -213,6 +213,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          installer="$(find Lore-app/lore-desktop/desktop/release -type f -name 'Lore-Setup.exe' -print -quit)"
+          test -n "$installer"
+          target="Lore-app/lore-desktop/desktop/release/Lore-Setup.exe"
+          if [ "$installer" != "$target" ]; then cp "$installer" "$target"; fi
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[].name' 2>/dev/null | grep -qx 'Lore-Setup.exe'; then
             echo "Release $RELEASE_TAG already has Lore-Setup.exe; keeping the published installer."
