@@ -8,6 +8,7 @@ import re
 from fastapi import HTTPException
 
 from . import course_research, curriculum_store as cs, llm, course_validation_runtime
+from . import course_fact_verifier
 from . import course_compiler as cc
 from . import course_authenticity as authenticity
 from .course_facts import (
@@ -158,7 +159,7 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
         {**scope, "lesson": {**scope["lesson"], "design": design}} if design else scope
     )
     research = course_research.load(base)
-    research_context = research.model_context() if research and research.evidence_hash() == facts.research_hash else {}
+    research_context = course_fact_verifier.bind_research(research, facts.research_hash)
     signal = previous_signal(slug, index, rows)
     data = dict(scope=teaching_scope, signal=signal, research=research_context,
                 assessment_required=scope["lesson"]["checkpoint"] is not None,
@@ -199,6 +200,8 @@ async def design(base: Path, slug, node_id, provider, emit, *, regenerate=False)
     # Commit the task definitions once. Parallel writers receive only the approved inputs.
     def validate_activities(proposal):
         proposal.validate_for(scope)
+        if problems := course_fact_verifier.verify_result_task(proposal.apply):
+            raise ValueError(problems[0]["detail"])
         if proposal.apply.sample_code.strip():
             try:
                 course_validation_runtime.validate_python_syntax(proposal.apply.sample_code)
