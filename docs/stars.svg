@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 238" role="img" aria-labelledby="title">
-<title id="title">Lore · 2026-12-29 UTC · 2 Stars · 净变化 +2</title>
+<title id="title">Lore · 2026-12-30 UTC · 2 Stars · 净变化 +2</title>
 <rect width="800" height="238" rx="16" fill="#f6f8fe"/>
 <g font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14" fill="#4a5975">
 <text x="34" y="45" fill="#202c50" font-size="24" font-weight="700">Lore · 2 Stars</text>
-<text x="756" y="44" text-anchor="end">净变化 +2 · 10 次采样 · UTC</text>
+<text x="756" y="44" text-anchor="end">净变化 +2 · 11 次采样 · UTC</text>
 <path d="M62 185H756" stroke="#dbe3f2"/><text x="48" y="190" text-anchor="end">0</text><path d="M62 134H756" stroke="#dbe3f2"/><text x="48" y="139" text-anchor="end">1</text><path d="M62 83H756" stroke="#dbe3f2"/><text x="48" y="88" text-anchor="end">2</text>
-<path d="M62.00 185.00 L139.11 185.00 L216.22 185.00 L293.33 185.00 L370.44 185.00 L447.56 185.00 L524.67 185.00 L601.78 185.00 L678.89 134.00 L756.00 83.00" stroke="#4054bd" stroke-width="3" stroke-linejoin="round" fill="none"/>
-<circle cx="62.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="139.11" cy="185.00" r="4" fill="#4054bd"/><circle cx="216.22" cy="185.00" r="4" fill="#4054bd"/><circle cx="293.33" cy="185.00" r="4" fill="#4054bd"/><circle cx="370.44" cy="185.00" r="4" fill="#4054bd"/><circle cx="447.56" cy="185.00" r="4" fill="#4054bd"/><circle cx="524.67" cy="185.00" r="4" fill="#4054bd"/><circle cx="601.78" cy="185.00" r="4" fill="#4054bd"/><circle cx="678.89" cy="134.00" r="4" fill="#4054bd"/><circle cx="756.00" cy="83.00" r="4" fill="#4054bd"/>
-<text x="62" y="215">2026-12-20</text><text x="756" y="215" text-anchor="end">2026-12-29</text>
+<path d="M62.00 185.00 L131.40 185.00 L200.80 185.00 L270.20 185.00 L339.60 185.00 L409.00 185.00 L478.40 185.00 L547.80 185.00 L617.20 134.00 L686.60 83.00 L756.00 83.00" stroke="#4054bd" stroke-width="3" stroke-linejoin="round" fill="none"/>
+<circle cx="62.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="131.40" cy="185.00" r="4" fill="#4054bd"/><circle cx="200.80" cy="185.00" r="4" fill="#4054bd"/><circle cx="270.20" cy="185.00" r="4" fill="#4054bd"/><circle cx="339.60" cy="185.00" r="4" fill="#4054bd"/><circle cx="409.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="478.40" cy="185.00" r="4" fill="#4054bd"/><circle cx="547.80" cy="185.00" r="4" fill="#4054bd"/><circle cx="617.20" cy="134.00" r="4" fill="#4054bd"/><circle cx="686.60" cy="83.00" r="4" fill="#4054bd"/><circle cx="756.00" cy="83.00" r="4" fill="#4054bd"/>
+<text x="62" y="215">2026-12-20</text><text x="756" y="215" text-anchor="end">2026-12-30</text>
 </g>
 </svg>
