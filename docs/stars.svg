@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 238" role="img" aria-labelledby="title">
-<title id="title">Lore · 2027-01-01 UTC · 2 Stars · 净变化 +2</title>
+<title id="title">Lore · 2027-01-02 UTC · 2 Stars · 净变化 +2</title>
 <rect width="800" height="238" rx="16" fill="#f6f8fe"/>
 <g font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14" fill="#4a5975">
 <text x="34" y="45" fill="#202c50" font-size="24" font-weight="700">Lore · 2 Stars</text>
-<text x="756" y="44" text-anchor="end">净变化 +2 · 13 次采样 · UTC</text>
+<text x="756" y="44" text-anchor="end">净变化 +2 · 14 次采样 · UTC</text>
 <path d="M62 185H756" stroke="#dbe3f2"/><text x="48" y="190" text-anchor="end">0</text><path d="M62 134H756" stroke="#dbe3f2"/><text x="48" y="139" text-anchor="end">1</text><path d="M62 83H756" stroke="#dbe3f2"/><text x="48" y="88" text-anchor="end">2</text>
-<path d="M62.00 185.00 L119.83 185.00 L177.67 185.00 L235.50 185.00 L293.33 185.00 L351.17 185.00 L409.00 185.00 L466.83 185.00 L524.67 134.00 L582.50 83.00 L640.33 83.00 L698.17 83.00 L756.00 83.00" stroke="#4054bd" stroke-width="3" stroke-linejoin="round" fill="none"/>
-<circle cx="62.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="119.83" cy="185.00" r="4" fill="#4054bd"/><circle cx="177.67" cy="185.00" r="4" fill="#4054bd"/><circle cx="235.50" cy="185.00" r="4" fill="#4054bd"/><circle cx="293.33" cy="185.00" r="4" fill="#4054bd"/><circle cx="351.17" cy="185.00" r="4" fill="#4054bd"/><circle cx="409.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="466.83" cy="185.00" r="4" fill="#4054bd"/><circle cx="524.67" cy="134.00" r="4" fill="#4054bd"/><circle cx="582.50" cy="83.00" r="4" fill="#4054bd"/><circle cx="640.33" cy="83.00" r="4" fill="#4054bd"/><circle cx="698.17" cy="83.00" r="4" fill="#4054bd"/><circle cx="756.00" cy="83.00" r="4" fill="#4054bd"/>
-<text x="62" y="215">2026-12-20</text><text x="756" y="215" text-anchor="end">2027-01-01</text>
+<path d="M62.00 185.00 L115.38 185.00 L168.77 185.00 L222.15 185.00 L275.54 185.00 L328.92 185.00 L382.31 185.00 L435.69 185.00 L489.08 134.00 L542.46 83.00 L595.85 83.00 L649.23 83.00 L702.62 83.00 L756.00 83.00" stroke="#4054bd" stroke-width="3" stroke-linejoin="round" fill="none"/>
+<circle cx="62.00" cy="185.00" r="4" fill="#4054bd"/><circle cx="115.38" cy="185.00" r="4" fill="#4054bd"/><circle cx="168.77" cy="185.00" r="4" fill="#4054bd"/><circle cx="222.15" cy="185.00" r="4" fill="#4054bd"/><circle cx="275.54" cy="185.00" r="4" fill="#4054bd"/><circle cx="328.92" cy="185.00" r="4" fill="#4054bd"/><circle cx="382.31" cy="185.00" r="4" fill="#4054bd"/><circle cx="435.69" cy="185.00" r="4" fill="#4054bd"/><circle cx="489.08" cy="134.00" r="4" fill="#4054bd"/><circle cx="542.46" cy="83.00" r="4" fill="#4054bd"/><circle cx="595.85" cy="83.00" r="4" fill="#4054bd"/><circle cx="649.23" cy="83.00" r="4" fill="#4054bd"/><circle cx="702.62" cy="83.00" r="4" fill="#4054bd"/><circle cx="756.00" cy="83.00" r="4" fill="#4054bd"/>
+<text x="62" y="215">2026-12-20</text><text x="756" y="215" text-anchor="end">2027-01-02</text>
 </g>
 </svg>
